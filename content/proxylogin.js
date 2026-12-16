@@ -129,7 +129,6 @@
 		}
 		finally { $("pl-check").disabled = false; }
 	}
-	let carried = false;
 	// Ask the proxy for a known DOI and see whether it hands back the publisher or its login page
 	async function checkSession() {
 		if (scholarMode) return checkScholar();
@@ -151,8 +150,7 @@
 				// stays on its own front page after the sign-in instead of going back. The proxy
 				// address is opened here once more, so the page's own scripts carry the sign-in
 				// over, and the session is asked again.
-				if (hop.login && !carried) {
-					carried = true;
+				if (hop.login) {
 					$("pl-status").textContent = t("loginCarrying");
 					let start = proxyBase();
 					browser.loadURI(Services.io.newURI(start), { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() });
@@ -161,7 +159,6 @@
 					if (onProxy()) hop = { login: false, hops: [] };
 					else hop = await ZotPoPProxy.resolveHops(probe, prefix, getText, { deep: true });
 				}
-				else if (!hop.login) carried = false;
 				$("pl-status").textContent = hop.login ? t("loginNotYet") : t("loginOk");
 				$("pl-status").style.color = hop.login ? "var(--warn)" : "var(--ok)";
 				return;
