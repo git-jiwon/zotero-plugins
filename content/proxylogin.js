@@ -56,6 +56,27 @@
 		browser.setAttribute("flex", "1");
 		browser.id = "pl-browser";
 		$("pl-browser-host").appendChild(browser);
+		// The page area is given its size in pixels. On Windows neither flex nor a percentage
+		// height reached the <browser>: the page was drawn 150 px tall in a much taller window.
+		let fit = () => {
+			try {
+				let host = $("pl-browser-host"), bar = $("statusbar");
+				let top = host.getBoundingClientRect().top;
+				let below = (bar ? bar.getBoundingClientRect().height : 0) + 16;
+				let height = Math.max(240, Math.floor((window.innerHeight || document.documentElement.clientHeight) - top - below));
+				let width = Math.max(320, Math.floor(host.getBoundingClientRect().width));
+				host.style.setProperty("flex", "0 0 " + height + "px", "important");
+				host.style.setProperty("height", height + "px", "important");
+				for (let [name, value] of [["height", height], ["min-height", height], ["width", width]]) browser.style.setProperty(name, value + "px", "important");
+				browser.setAttribute("height", String(height));
+				browser.setAttribute("width", String(width));
+			}
+			catch (e) { /* a window that is closing */ }
+		};
+		fit();
+		window.addEventListener("resize", fit);
+		setTimeout(fit, 300);
+		setTimeout(fit, 1500);
 		browser.loadURI(Services.io.newURI(base), {
 			triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal()
 		});
@@ -108,6 +129,7 @@
 		}
 		finally { $("pl-check").disabled = false; }
 	}
+	let carried = false;
 	// Ask the proxy for a known DOI and see whether it hands back the publisher or its login page
 	async function checkSession() {
 		if (scholarMode) return checkScholar();
@@ -125,6 +147,21 @@
 				let getText = async url => (await Zotero.HTTP.request("GET", url, { responseType: "text", timeout: 45000, errorDelayMax: 0, successCodes: false })).responseText || "";
 				let hop = await ZotPoPProxy.resolveHops(probe, prefix, getText, { deep: true });
 				if (hop.error && !hop.hops.length) throw hop.error;
+				// Signed in at the library but the proxy has not been told: the library's page
+				// stays on its own front page after the sign-in instead of going back. The proxy
+				// address is opened here once more, so the page's own scripts carry the sign-in
+				// over, and the session is asked again.
+				if (hop.login && !carried) {
+					carried = true;
+					$("pl-status").textContent = t("loginCarrying");
+					let start = proxyBase();
+					browser.loadURI(Services.io.newURI(start), { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() });
+					let onProxy = () => { try { let at = browser.currentURI?.spec || ""; return at !== start && ZotPoPProxy.viaProxy(at, prefix); } catch (e) { return false; } };
+					for (let i = 0; i < 40 && !onProxy(); i++) await new Promise(done => setTimeout(done, 500));
+					if (onProxy()) hop = { login: false, hops: [] };
+					else hop = await ZotPoPProxy.resolveHops(probe, prefix, getText, { deep: true });
+				}
+				else if (!hop.login) carried = false;
 				$("pl-status").textContent = hop.login ? t("loginNotYet") : t("loginOk");
 				$("pl-status").style.color = hop.login ? "var(--warn)" : "var(--ok)";
 				return;
