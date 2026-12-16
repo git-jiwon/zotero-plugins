@@ -14,7 +14,7 @@
 | 오디오북 인코딩 | `afconvert` (macOS 내장) | macOS 외에는 `ffmpeg` |
 | 빌드 | `sh` + `python3` | `node scripts/py.mjs`가 실제로 동작하는 파이썬을 골라 실행 |
 | 도서관 프록시 | 연세대 기본값 | 경상국립대 기본값 추가, 주소 재작성형 프록시의 스크립트 리다이렉트 처리 |
-| IF 열 최소 너비 | 56px (+여백 16px) | 36px (+여백 16px) |
+| 열 최소 너비 | IF 56px, 나머지 50px (+여백 16px) 고정 | IF·OA 열 기본 36px. **설정 → Style Custom → 열 → 열 최소 너비 (px)** 로 모든 열의 하한을 직접 지정(0 = 기본값, 최소 30) |
 | 자동 업데이트 주소 | 원본 저장소의 `updates/*.json` | 이 포크(`git-jiwon/zotero-plugins`)의 `updates/*.json`. 원본의 새 버전이 Windows 수정을 덮어쓰지 않는다 |
 
 ## 빌드와 설치

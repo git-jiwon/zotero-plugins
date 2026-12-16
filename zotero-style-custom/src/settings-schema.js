@@ -609,6 +609,17 @@
       ]
     },
     {
+      "key": "columnMinWidth",
+      "category": "columns",
+      "label": "열 최소 너비 (px)",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 200,
+      "step": 2,
+      "description": "문헌 목록의 모든 열을 이 너비까지 좁힐 수 있습니다. 0이면 열마다 정해진 기본값(IF 같은 숫자 열 52px, 나머지 66px)을 씁니다. 열이 많아 창이 좁을 때 36~48 정도로 낮추고, 열 경계를 끌거나 두 번 눌러 내용에 맞추세요. 30보다 작은 값은 30으로 봅니다."
+    },
+    {
       "key": "customFields",
       "keepOnReset": true,
       "category": "columns",

@@ -5623,3 +5623,28 @@ test('the folder the phone and the car share is asked for once, and a settings s
  plugin.getSetting=()=>'';
  assert.equal(plugin.audioFolder(),'/Users/test/Dropbox/논문 음성');
 });
+
+test('columnMinWidth: 0 keeps each column its own floor, a value becomes every column\'s floor as drawn', () => {
+  const {plugin, Z} = fixture();
+  // No setting: a figure column may go narrower than a text column, and Zotero's own keep theirs.
+  assert.equal(plugin.ownColumnFloor(), 0);
+  assert.equal(plugin.columnMinWidth('if'), 36);
+  assert.equal(plugin.columnMinWidth('oaCitedness'), 36);
+  assert.equal(plugin.columnMinWidth('tags'), 50);
+  assert.equal(plugin.columnFloor({dataKey: 'title', minWidth: 50}), 66);
+  assert.equal(plugin.columnFloor({dataKey: 'year'}), 36);
+  assert.equal(plugin.columnOptions('if', 'IF', '90').minWidth, 36);
+  // 40 px as drawn: 24 px of content plus Zotero's 16 px of padding, for the plugin's columns and Zotero's alike.
+  Z.Prefs.set('extensions.style-custom.columnMinWidth', 40, true);
+  assert.equal(plugin.ownColumnFloor(), 40);
+  assert.equal(plugin.columnMinWidth('if'), 24);
+  assert.equal(plugin.columnMinWidth('tags'), 24);
+  assert.equal(plugin.columnFloor({dataKey: 'title', minWidth: 50}), 40);
+  assert.equal(plugin.columnOptions('tags', '태그', '140').minWidth, 24);
+  // The one fixed column keeps its own width whatever the floor.
+  assert.equal(plugin.columnOptions('more', '', '28').minWidth, 28);
+  // Zotero draws no cell under 30 px, so a smaller number is read as 30.
+  Z.Prefs.set('extensions.style-custom.columnMinWidth', 12, true);
+  assert.equal(plugin.ownColumnFloor(), 30);
+  assert.equal(plugin.columnMinWidth('if'), 14);
+});

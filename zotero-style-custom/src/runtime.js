@@ -186,6 +186,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   async applySettings(keys=[]) {
     if(!this.active||this.stopping)return;
     this.syncFeatureColumns();
+    // A column's minimum is fixed when it is registered, so a new floor registers each again.
+    if(keys.includes('columnMinWidth'))this.relabelColumns();
     if(keys.includes('feature.styleEditor'))this.setPanelCSS(this.pref('panelCSS',''));
     if(!this.featureEnabled('citedCountColumn'))this.citationJob?.controller.abort();
     for(const [win,state]of this.windows){
@@ -332,7 +334,22 @@ var CustomStyleRuntime = class CustomStyleRuntime {
      narrower than a text column: at 56 the IF column could not be brought under 72 px, twice what its
      figure needs. */
   columnMinWidth(dataKey) {
+    const own=this.ownColumnFloor();
+    if(own)return Math.max(14,own-16);
     return ['if','oaCitedness'].includes(dataKey)?36:50;
+  }
+  /* The reader's own floor for every column of the item list, in pixels as drawn (setting
+     columnMinWidth; 0 leaves each column its built-in floor). Never under 30: Zotero's
+     stylesheet draws no cell narrower than that, whatever width it is given. */
+  ownColumnFloor() {
+    let value=0;try{value=Number(this.getSetting('columnMinWidth'))||0;}catch(_){value=0;}
+    return value>0?Math.max(30,Math.min(200,Math.round(value))):0;
+  }
+  /* The narrowest one column may be dragged or fitted to, as drawn: the reader's floor when
+     one is set (Zotero's own columns included, since the drag and the fit are this plugin's),
+     else the column's own minimum plus Zotero's 16 px of cell padding. */
+  columnFloor(column) {
+    return this.ownColumnFloor()||((column&&column.minWidth)||20)+16;
   }
   columnOptions(dataKey,label,width) {
     return {pluginID:this.id,dataKey,label:this.t(label),width,minWidth:this.columnMinWidth(dataKey),enabledTreeIDs:['main'],hidden:!['journalMark','if','citations','status','rating','time','more'].includes(dataKey),...(dataKey==='more'?{fixedWidth:true,noPadding:true,minWidth:28}:{}),zoteroPersist:['width','hidden','sortDirection','ordinal'],dataProvider:item=>this.isRegular(item)?this.value(dataKey,item):(['if','oaCitedness','citations','time','progress'].includes(dataKey)?this.sortKey(''):''),renderCell:(index,value,column,first,doc)=>this.renderCell(dataKey,index,value,column,doc)};
@@ -7712,7 +7729,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         const cellFor = key => doc.querySelector(`#${tree.props.id} .virtualized-table-header .cell.${win.CSS.escape(key)}`);
         const widths = new Map();
         for (const c of visible) { const cell = c.dataKey === dataKey ? hd : cellFor(c.dataKey) || (c.dataKey === neighbour.dataKey ? next : null); if (cell) widths.set(c.dataKey, cell.getBoundingClientRect().width); }
-        const floor = c => (c.minWidth || MIN) + PAD;
+        const floor = c => this.ownColumnFloor() || (c.minWidth || MIN) + PAD;
         /* A fit changes this one column and nothing else. When the columns no
            longer fit the list, the list rolls sideways (rollTable) instead of
            squeezing the others, as a spreadsheet would. A column still takes
@@ -7791,7 +7808,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         const start = rects[column.dataKey];
         if (!(start > 0)) return;
         event.stopPropagation(); event.preventDefault();
-        drag = { tree, column, visible, startX: event.clientX, start, width: start, min: (column.minWidth || 20) + 16, root };
+        drag = { tree, column, visible, startX: event.clientX, start, width: start, min: this.columnFloor(column), root };
         root?.classList.add('resizing');
       }
       catch (error) { this.Z.logError(error); }
