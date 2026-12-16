@@ -101,3 +101,40 @@ test("the settings pane offers both campuses and the sign-in window loads the pr
 	const I18N = (await import("../content/i18n.js")).default;
 	for (const locale of ["en", "ko"]) assert.notEqual(I18N.make(locale)("prefProxyPresetGnu"), "prefProxyPresetGnu", locale);
 });
+
+test("a proxied article page is read for the PDF it names, and a sign-in is told apart", async () => {
+	const GNU = P.PRESETS.gnu.prefix;
+	assert.equal(P.pdfLinkIn('<meta content="/doi/pdf/10.1/x?a=1&amp;b=2" name="citation_pdf_url">', "https://pubs-acs-org.libproxy.gnu.ac.kr/doi/10.1/x"),
+		"https://pubs-acs-org.libproxy.gnu.ac.kr/doi/pdf/10.1/x?a=1&b=2");
+	assert.equal(P.pdfLinkIn("<html><title>no meta</title></html>", "https://x/"), null);
+
+	// Signed in: the entry hop, then the article page, whose PDF is on the publisher's own host.
+	const entry = GNU + "https://doi.org/10.1038/s41586-020-1";
+	const pages = {
+		[entry]: { text: "<script>window.location='https://doi-org.libproxy.gnu.ac.kr/10.1038/s41586-020-1';</script>" },
+		"https://doi-org.libproxy.gnu.ac.kr/10.1038/s41586-020-1": { url: "https://www-nature-com.libproxy.gnu.ac.kr/articles/s41586-020-1",
+			text: "<html><head>" + "<!-- pad -->".repeat(500) + '<meta name="citation_pdf_url" content="https://www.nature.com/articles/s41586-020-1.pdf"/></head></html>' },
+	};
+	const asked = [];
+	const got = await P.pdfBehind(entry, GNU, async url => { asked.push(url); return pages[url]; });
+	assert.equal(got.login, false);
+	assert.equal(got.url, GNU + "https://www.nature.com/articles/s41586-020-1.pdf");
+	assert.equal(asked.length, 2);
+
+	// A link the proxy already rewrote is used as it is.
+	const rewritten = await P.pdfBehind("https://a-b.libproxy.gnu.ac.kr/x", GNU, async () => ({ text: '<meta name="citation_pdf_url" content="https://a-b.libproxy.gnu.ac.kr/x.pdf">' }));
+	assert.equal(rewritten.url, "https://a-b.libproxy.gnu.ac.kr/x.pdf");
+
+	// Signed out, as measured: the rewritten host answers with a refresh to the campus check.
+	const out = await P.pdfBehind("https://doi-org.libproxy.gnu.ac.kr/10.1/x", GNU, async () => ({ text: "<META HTTP-EQUIV=Refresh CONTENT=\"0; URL='http://www.remotecheck.co.kr/proxy/gnu/proxy_check.asp?off_campus=y'\">" }));
+	assert.deepEqual([out.login, out.url], [true, null]);
+	// Or an HTTP redirect that ends at the library's own sign-in page.
+	const redirected = await P.pdfBehind("https://doi-org.libproxy.gnu.ac.kr/10.1/x", GNU, async () => ({ url: "https://lib.gnu.ac.kr/#/login?url=x", text: "<html></html>" }));
+	assert.equal(redirected.login, true);
+
+	// A page that names no PDF, and a request that fails: nothing to try, no sign-in claimed.
+	const none = await P.pdfBehind("https://a.libproxy.gnu.ac.kr/x", GNU, async () => ({ text: "<html></html>" }));
+	assert.deepEqual([none.login, none.url], [false, null]);
+	const failed = await P.pdfBehind("https://a.libproxy.gnu.ac.kr/x", GNU, async () => { throw new Error("timeout"); });
+	assert.equal(failed.url, null); assert.equal(failed.error.message, "timeout");
+});

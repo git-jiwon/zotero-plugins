@@ -139,6 +139,53 @@ var ZotPoPProxy = (function () {
 		return out;
 	}
 
+	// The PDF an article page names for itself (<meta name="citation_pdf_url">, which Google
+	// Scholar asks publishers for, so nearly every journal page carries it), or null.
+	function pdfLinkIn(html, baseURL) {
+		let text = String(html || "");
+		let tag = /<meta\b[^>]*\bname\s*=\s*["']citation_pdf_url["'][^>]*>/i.exec(text);
+		if (!tag) return null;
+		let m = /\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag[0]);
+		let link = ((m && (m[1] || m[2])) || "").replace(/&amp;/g, "&").trim();
+		if (!link) return null;
+		try { return new URL(link, baseURL || undefined).href; }
+		catch (e) { return /^https?:\/\//i.test(link) ? link : null; }
+	}
+
+	/**
+	 * A proxied article page (a DOI, a landing page) is HTML, not the PDF. Read it with the
+	 * library session, through whatever script hops lie before it, and return the PDF it names,
+	 * routed through the proxy. `getPage(url)` resolves { text, url } with the address the
+	 * request ended at. Returns { url, login, page }.
+	 */
+	async function pdfBehind(url, rawPrefix, getPage, { max = 5 } = {}) {
+		let prefix = normalizePrefix(rawPrefix);
+		let out = { url: null, login: false, page: url };
+		if (!prefix || typeof getPage !== "function") return out;
+		let proxyHost = hostOf(prefix), at = url;
+		for (let i = 0; i < max; i++) {
+			let page;
+			try { page = await getPage(at); }
+			catch (e) { out.error = e; return out; }
+			let here = (page && page.url) || at, text = (page && page.text) || "";
+			out.page = here;
+			// Sent on to the campus sign-in by an HTTP redirect: no session.
+			if (here !== at && isLoginHop(here, prefix)) { out.login = true; return out; }
+			let next = hopTarget(text, here);
+			if (next && next !== at && next !== here) {
+				if (isLoginHop(next, prefix)) { out.login = true; return out; }
+				at = next;
+				continue;
+			}
+			let pdf = pdfLinkIn(text, here);
+			if (!pdf) return out;
+			let host = hostOf(pdf);
+			out.url = (host === proxyHost || host.endsWith("." + proxyHost)) ? pdf : proxify(pdf, prefix);
+			return out;
+		}
+		return out;
+	}
+
 	// Where the sign-in window starts.
 	function loginStartURL(rawPrefix, own = "") {
 		let chosen = String(own || "").trim();
@@ -155,7 +202,7 @@ var ZotPoPProxy = (function () {
 		return proxify(LOGIN_TARGET, prefix);
 	}
 
-	return { PRESETS, LOGIN_TARGET, hostOf, isHopProxy, normalizePrefix, proxify, viaProxy, hopTarget, isLoginHop, resolveHops, loginStartURL };
+	return { PRESETS, LOGIN_TARGET, hostOf, isHopProxy, normalizePrefix, proxify, viaProxy, hopTarget, isLoginHop, resolveHops, pdfLinkIn, pdfBehind, loginStartURL };
 })();
 
 if (typeof module !== "undefined" && module.exports) module.exports = ZotPoPProxy;

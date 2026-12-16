@@ -528,6 +528,12 @@ var ZotPoPImporter = (function () {
 		return xhr.responseText || "";
 	}
 
+	// An article page read with the library session: its text and where the request ended.
+	async function pageText(url) {
+		let xhr = await Zotero.HTTP.request("GET", url, { responseType: "text", timeout: 45000, errorDelayMax: 0, successCodes: false });
+		return { text: xhr.responseText || "", url: xhr.responseURL || url };
+	}
+
 	async function attachPDF(item, rec, opts) {
 		let log = opts.log;
 		// 1) Zotero's own resolvers (Unpaywall, DOI page, PMC, custom resolvers)
@@ -543,7 +549,24 @@ var ZotPoPImporter = (function () {
 		let urls = await ZotPoPSources.pdfCandidates(rec, opts.http, { email: opts.email, proxyPrefix: opts.proxyPrefix });
 		let prefix = (opts.proxyPrefix || "").trim();
 		let proxyLogin = false;
-		for (let listed of urls) {
+		// A proxied DOI or landing page is HTML. When it is not the PDF, the page is read for the
+		// PDF it names (citation_pdf_url) and that address is tried next, once per page.
+		let queue = [...urls], read = new Set(), found = new Set();
+		let behind = async (page) => {
+			if (typeof ZotPoPProxy === "undefined" || !ZotPoPProxy.pdfBehind || read.has(page) || found.has(page) || read.size >= 3) return;
+			read.add(page);
+			let got = await ZotPoPProxy.pdfBehind(page, prefix, pageText);
+			if (got.login) { proxyLogin = true; log?.("Library sign-in needed: " + page); return; }
+			if (got.error) log?.("Article page not read (" + page + "): " + (got.error.message || got.error));
+			if (got.url && !found.has(got.url) && !urls.includes(got.url)) {
+				found.add(got.url);
+				queue.unshift(got.url);
+				log?.("PDF named by the article page: " + got.url);
+			}
+			else if (!got.url && !got.error) log?.("The article page names no PDF: " + got.page);
+		};
+		while (queue.length) {
+			let listed = queue.shift();
 			let att = null;
 			let url = listed;
 			// A rewriting proxy (…/_Lib_Proxy_Url/) answers with a page whose script moves the browser
@@ -567,7 +590,7 @@ var ZotPoPImporter = (function () {
 				// Zotero enforces the requested type and throws for anything that is not a
 				// PDF, so this is where a proxy handing back its sign-in page lands.
 				log?.("PDF download failed (" + url + "): " + e.message);
-				if (ZotPoPSources.viaProxy(url, prefix)) proxyLogin = true;
+				if (ZotPoPSources.viaProxy(url, prefix)) await behind(url);
 				continue;
 			}
 			if (att && await isPDFAttachment(att)) {
@@ -575,12 +598,12 @@ var ZotPoPImporter = (function () {
 			}
 			if (att) {
 				log?.("Not a PDF, discarding: " + url);
-				if (ZotPoPSources.viaProxy(url, prefix)) proxyLogin = true;
 				try { await att.eraseTx(); }
 				catch (e) { log?.("Could not discard the non-PDF attachment: " + e.message); }
+				if (ZotPoPSources.viaProxy(url, prefix)) await behind(url);
 			}
 			else if (ZotPoPSources.viaProxy(url, prefix)) {
-				proxyLogin = true;
+				await behind(url);
 			}
 		}
 		return { ok: false, proxyLogin };
