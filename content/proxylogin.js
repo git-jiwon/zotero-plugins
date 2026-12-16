@@ -1,4 +1,4 @@
-/* global Zotero, ZotPoPI18N */
+/* global Zotero, ZotPoPI18N, ZotPoPProxy */
 "use strict";
 
 (function () {
@@ -15,11 +15,14 @@
 		return m ? m[1].replace(/:\d+$/, "").toLowerCase() : "";
 	}
 
-	// The proxy's own host, derived from the configured prefix
+	const proxyPrefix = () => ZotPoPProxy.normalizePrefix(PREF("proxyPrefix") || "");
+
+	// Where signing in starts. A portal (Yonsei) signs readers in at its own front page; a
+	// rewriting proxy (Gyeongsang's libproxy) shows an error there and only asks for the
+	// sign-in when it is handed a page to fetch, so it is started from a proxied address.
+	// An address in extensions.zotpop.proxyLoginURL always wins.
 	function proxyBase() {
-		let prefix = (PREF("proxyPrefix") || "").trim();
-		let m = prefix.match(/^https?:\/\/[^/?#]+/i);
-		return m ? m[0] : null;
+		return ZotPoPProxy.loginStartURL(proxyPrefix(), PREF("proxyLoginURL") || "");
 	}
 
 	const scholarMode = args.mode === "scholar";
@@ -85,7 +88,7 @@
 	// Ask the proxy for a known DOI and see whether it hands back the publisher or its login page
 	async function checkSession() {
 		if (scholarMode) return checkScholar();
-		let prefix = (PREF("proxyPrefix") || "").trim();
+		let prefix = proxyPrefix();
 		if (!prefix) return;
 		$("pl-check").disabled = true;
 		$("pl-status").textContent = t("loginChecking");
@@ -93,6 +96,16 @@
 			? prefix.replace("%URL%", encodeURIComponent("https://doi.org/10.1126/science.aaf5573"))
 			: prefix + "https://doi.org/10.1126/science.aaf5573";
 		try {
+			// A rewriting proxy answers 200 either way and says where to go in the page itself:
+			// on to the publisher with a session, off to the campus sign-in without one.
+			if (ZotPoPProxy.isHopProxy(prefix)) {
+				let getText = async url => (await Zotero.HTTP.request("GET", url, { responseType: "text", timeout: 45000, errorDelayMax: 0, successCodes: false })).responseText || "";
+				let hop = await ZotPoPProxy.resolveHops(probe, prefix, getText, { deep: true });
+				if (hop.error && !hop.hops.length) throw hop.error;
+				$("pl-status").textContent = hop.login ? t("loginNotYet") : t("loginOk");
+				$("pl-status").style.color = hop.login ? "var(--warn)" : "var(--ok)";
+				return;
+			}
 			let xhr = await Zotero.HTTP.request("GET", probe, { responseType: "text", timeout: 45000, errorDelayMax: 0 });
 			// Judge from where the request ended up, never from the probe URL: the target DOI
 			// is embedded in the request, so matching it back would always look like success.

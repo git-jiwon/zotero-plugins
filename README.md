@@ -199,9 +199,11 @@ cd zotero-style-custom && node --test --test-force-exit test/*.test.mjs
 node --test docs/phone/test/*.test.mjs
 
 # build
-sh scripts/build.sh                                   # build/zotpop-<version>.xpi
-cd zotero-style-custom && python3 scripts/build.py    # build/style-custom-<version>.xpi
+npm run build                                         # build/zotpop-<version>.xpi
+cd zotero-style-custom && npm run build               # build/style-custom-<version>.xpi
 ```
+
+On Windows (build, the local Claude / Codex bridge, the Gyeongsang National University library proxy), see [WINDOWS.md](WINDOWS.md).
 
 Style Custom's reference is [zotero-style-custom/README.md](zotero-style-custom/README.md), and Zotero Link's full mobile guide is [docs/phone/README.md](docs/phone/README.md). Every improvement round of Style Custom is recorded in [zotero-style-custom/docs/improvement-rounds.json](zotero-style-custom/docs/improvement-rounds.json).
 

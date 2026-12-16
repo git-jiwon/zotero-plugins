@@ -22,14 +22,25 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const HOME = os.homedir();
-const SUPPORT = process.env.STYLE_CUSTOM_BRIDGE_DIR || path.join(HOME, 'Library', 'Application Support', 'StyleCustomBridge');
+const WIN = process.platform === 'win32';
+const MAC = process.platform === 'darwin';
+/* Where the bridge keeps its copy, its token and its log. macOS keeps the folder it always had.
+   Windows and Linux use one folder in the home directory, ~/.style-custom-bridge: the plugin has to
+   find bridge.json from inside Zotero, and the home folder is the one place both sides agree on
+   (on Windows, AppData can be redirected for a packaged app, and then the two would not meet). */
+export function supportDir(platform = process.platform, home = HOME, env = process.env) {
+  if (env.STYLE_CUSTOM_BRIDGE_DIR) return env.STYLE_CUSTOM_BRIDGE_DIR;
+  const P = platform === 'win32' ? path.win32 : path.posix;
+  return platform === 'darwin' ? P.join(home, 'Library', 'Application Support', 'StyleCustomBridge') : P.join(home, '.style-custom-bridge');
+}
+const SUPPORT = supportDir();
 const CONFIG = path.join(SUPPORT, 'bridge.json');
 const WORK = path.join(SUPPORT, 'work');             // the CLIs' cwd: always empty
-const LOG = process.env.STYLE_CUSTOM_BRIDGE_LOG || path.join(HOME, 'Library', 'Logs', 'StyleCustomBridge.log');
+const LOG = process.env.STYLE_CUSTOM_BRIDGE_LOG || (MAC ? path.join(HOME, 'Library', 'Logs', 'StyleCustomBridge.log') : path.join(SUPPORT, 'bridge.log'));
 const DEFAULT_PORT = 47823;
 const MAX_CONCURRENT = 2;
 const MAX_QUEUE = 16;
@@ -42,18 +53,80 @@ const MAX_BOOK_CHARS = 600000;                       // a very long paper is 120
 const BAKE_TMP = path.join(SUPPORT, 'bake');         // the scratch WAV while a paper is being made
 
 /* ---------- binaries ---------- */
+/* Windows: the PATH is split on ';', a command has an extension (claude.exe from the native installer in
+   ~\.local\bin, claude.cmd / codex.cmd from npm in %APPDATA%\npm), and those folders are often missing from
+   the PATH a task started at logon is given, so they are looked in as well. */
+export function searchDirs(platform = process.platform, env = process.env, home = HOME) {
+  const win = platform === 'win32', P = win ? path.win32 : path.posix;
+  const dirs = String(env.PATH || env.Path || '').split(win ? ';' : ':');
+  dirs.push(P.join(home, 'bin'), P.join(home, '.local', 'bin'));
+  if (win) {
+    const roaming = env.APPDATA || P.join(home, 'AppData', 'Roaming'), local = env.LOCALAPPDATA || P.join(home, 'AppData', 'Local');
+    dirs.push(P.join(roaming, 'npm'), P.join(home, '.claude', 'local'), P.join(local, 'Programs', 'claude'), P.join(local, 'Programs', 'codex'),
+      P.join(home, '.bun', 'bin'), P.join(home, 'scoop', 'shims'), P.join(local, 'Microsoft', 'WinGet', 'Links'), P.join(local, 'pnpm'), P.join(home, '.volta', 'bin'));
+  } else dirs.push('/opt/homebrew/bin', '/usr/local/bin');
+  return [...new Set(dirs.map(d => d.trim().replace(/^"(.*)"$/, '$1')).filter(Boolean))];
+}
+const WIN_EXTS = ['.exe', '.cmd', '.bat'];
 function which(name, envName) {
   const explicit = process.env[envName];
   if (explicit) return explicit;
-  const dirs = [...String(process.env.PATH || '').split(':'), path.join(HOME, 'bin'), path.join(HOME, '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin'];
-  for (const dir of dirs) {
-    if (!dir) continue;
-    const full = path.join(dir, name);
-    try { fs.accessSync(full, fs.constants.X_OK); return full; } catch (_) {}
+  const names = WIN ? WIN_EXTS.map(ext => name + ext) : [name];
+  for (const dir of searchDirs()) {
+    for (const file of names) {
+      const full = path.join(dir, file);
+      try { fs.accessSync(full, fs.constants.X_OK); if (fs.statSync(full).isFile()) return full; } catch (_) {}
+    }
   }
   return null;
 }
 const BIN = {claude: which('claude', 'CLAUDE_BIN'), codex: which('codex', 'CODEX_BIN')};
+
+/* ---------- Windows: starting a .cmd without a shell ----------
+   Node refuses to start a .cmd or .bat directly (EINVAL since the 2024 argument-injection fix), and going
+   through cmd.exe would put the arguments -- an empty string, JSON with quotes -- through two layers of
+   quoting. npm's shims are three lines that start one script with node, so the script is read out of the
+   shim and started with this same node: no shell, and the arguments arrive exactly as given. A shim that
+   cannot be read that way still runs, through cmd.exe with every argument escaped for both layers. */
+export function shimTarget(text, shimDir, P = path.win32) {
+  const body = String(text || '');
+  // "%dp0%\node_modules\pkg\bin\cli.js" (cmd-shim), or "%~dp0\..." in hand-written and older shims
+  const re = /"(?:%dp0%|%~dp0)[\\/]?([^"\r\n]+?\.(?:js|mjs|cjs|exe))"/ig;
+  let match, script = null, exe = null;
+  while ((match = re.exec(body))) {
+    const rel = match[1];
+    if (/(?:^|[\\/])node\.exe$/i.test(rel)) continue;           // the shim's own copy of node, not the program
+    if (/\.exe$/i.test(rel)) exe = exe || P.join(shimDir, rel); else script = script || P.join(shimDir, rel);
+  }
+  return script ? {kind: 'node', file: script} : exe ? {kind: 'exe', file: exe} : null;
+}
+export function cmdQuote(arg) {
+  // First for the program's own argument parser (backslashes before a quote are doubled), then for cmd.exe.
+  let s = String(arg).replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, '$1$1');
+  s = '"' + s + '"';
+  return s.replace(/([()\][%!^"`<>&|;, *?])/g, '^$1');
+}
+const launchers = new Map();
+export function launcher(bin, {platform = process.platform, read = file => fs.readFileSync(file, 'utf8'), exists = file => fs.existsSync(file)} = {}) {
+  if (platform !== 'win32' || !/\.(cmd|bat)$/i.test(bin)) return {command: bin, prefix: [], shell: false};
+  const P = path.win32;
+  let target = null;
+  try { target = shimTarget(read(bin), P.dirname(bin), P); } catch (_) {}
+  if (target && exists(target.file)) return target.kind === 'node' ? {command: process.execPath, prefix: [target.file], shell: false} : {command: target.file, prefix: [], shell: false};
+  return {command: bin, prefix: [], shell: true};
+}
+function launcherFor(bin) {
+  if (!launchers.has(bin)) launchers.set(bin, launcher(bin));
+  return launchers.get(bin);
+}
+/* Windows has no signals: kill() ends the one process, and a CLI started through a shim or cmd.exe leaves
+   its children running. taskkill /T takes the whole tree. */
+function killTree(child, hard) {
+  if (WIN && child.pid) {
+    try { spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], {stdio: 'ignore', windowsHide: true}).on('error', () => { try { child.kill(); } catch (_) {} }); return; } catch (_) {}
+  }
+  try { child.kill(hard ? 'SIGKILL' : 'SIGTERM'); } catch (_) {}
+}
 const providers = () => ['claude', 'codex'].filter(p => BIN[p]);
 
 /* ---------- config: port + token, mode 600 ---------- */
@@ -142,13 +215,18 @@ function runChild(bin, args, {stdin, ticket, onStdout, env}) {
   return new Promise(resolve => {
     let child;
     try {
-      child = spawn(bin, args, {cwd: WORK, stdio: ['pipe', 'pipe', 'pipe'], env: {...cleanEnv(), ...env}});
+      const how = launcherFor(bin), options = {cwd: WORK, stdio: ['pipe', 'pipe', 'pipe'], env: {...cleanEnv(), ...env}, windowsHide: true};
+      if (how.shell) {
+        // The last resort for a .cmd that is not an npm shim: one command line, quoted here and passed on untouched.
+        const line = [cmdQuote(how.command), ...args.map(cmdQuote)].join(' ');
+        child = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', '"' + line + '"'], {...options, windowsVerbatimArguments: true});
+      } else child = spawn(how.command, [...how.prefix, ...args], options);
     } catch (error) { resolve({code: -1, spawnError: String(error && error.code || error), stderr: ''}); return; }
     let stderr = '', done = false, quiet = null, killedFor = null;
     const kill = reason => {
       if (done) return; killedFor = killedFor || reason;
-      try { child.kill('SIGTERM'); } catch (_) {}
-      setTimeout(() => { try { if (!done) child.kill('SIGKILL'); } catch (_) {} }, 3000).unref();
+      killTree(child, false);
+      setTimeout(() => { if (!done) killTree(child, true); }, 3000).unref();
     };
     const arm = () => { clearTimeout(quiet); quiet = setTimeout(() => kill('timeout'), QUIET_MS); };
     arm();
@@ -374,7 +452,7 @@ let speech = null;
 async function speechModule() {
   if (speech) return speech;
   if (!fs.existsSync(path.join(TTS_DIR, 'speech.mjs'))) return null;
-  const mod = await import(path.join(TTS_DIR, 'speech.mjs'));
+  const mod = await import(pathToFileURL(path.join(TTS_DIR, 'speech.mjs')).href);
   if (!(await mod.installed(TTS_DIR))) return null;
   speech = {mod, engine: mod.create(TTS_DIR)};
   return speech;
@@ -392,8 +470,10 @@ async function voices(res, meta) {
    starts; `"audioOut"` in bridge.json overrides it. */
 function audioOut() {
   const asked = process.env.STYLE_CUSTOM_BRIDGE_AUDIO_OUT || (config0 && config0.audioOut);
-  if (asked) return String(asked).replace(/^~(?=\/|$)/, HOME);
-  for (const base of [path.join(HOME, 'Dropbox'), path.join(HOME, 'Library', 'Mobile Documents', 'com~apple~CloudDocs')]) {
+  if (asked) return String(asked).replace(/^~(?=[\\/]|$)/, HOME);
+  const synced = MAC ? [path.join(HOME, 'Dropbox'), path.join(HOME, 'Library', 'Mobile Documents', 'com~apple~CloudDocs')]
+    : [path.join(HOME, 'Dropbox'), process.env.OneDrive, path.join(HOME, 'OneDrive'), path.join(HOME, 'iCloudDrive')].filter(Boolean);
+  for (const base of synced) {
     if (fs.existsSync(base)) return path.join(base, '논문 음성');
   }
   return path.join(HOME, 'Music', '논문 음성');
@@ -415,7 +495,7 @@ async function bakerFor() {
   if (baker) return baker;
   const s = await speechModule().catch(() => null);
   if (!s) return null;
-  const {createBaker} = await import(path.join(TTS_DIR, 'book.mjs'));
+  const {createBaker} = await import(pathToFileURL(path.join(TTS_DIR, 'book.mjs')).href);
   baker = createBaker({speech: s.engine, outDir: audioOut(), tmpDir: BAKE_TMP, log, waitFor: standAside});
   return baker;
 }

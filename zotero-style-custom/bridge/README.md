@@ -17,6 +17,18 @@ The script copies `ai-bridge.mjs` to `~/Library/Application Support/StyleCustomB
 
 In Zotero, leave **Settings → Translate·AI → AI server address** empty: the plugin finds the bridge by itself and the panel names the account that answered (*Claude 계정 (이 Mac)* or *ChatGPT 계정 (이 Mac)*). An address entered there always takes precedence over the bridge. The **model name** may stay empty (Claude, Sonnet); `opus`, `haiku` or `chatgpt` pick those instead.
 
+### Windows
+
+```powershell
+powershell -ExecutionPolicy Bypass -File bridge\install.ps1              # install or update; starts now and at every sign-in
+powershell -ExecutionPolicy Bypass -File bridge\install.ps1 -Uninstall   # stop it and remove the copy, its token and the startup entry
+powershell -ExecutionPolicy Bypass -File bridge\install.ps1 -NoVoices    # skip the read-aloud voices
+```
+
+On Windows (and Linux) the bridge lives in `%USERPROFILE%\.style-custom-bridge` (`ai-bridge.mjs`, `bridge.json`, `bridge.log`), and the plugin looks for `bridge.json` there. It is started by a shortcut in the Startup folder that runs a small hidden PowerShell loop (`run-bridge.ps1`), which starts the bridge again ten seconds after it stops. No administrator rights.
+
+`claude` and `codex` are looked for as `.exe`, `.cmd` or `.bat` on the `PATH` and in `~\.local\bin`, `%APPDATA%\npm` and the other usual install folders; `CLAUDE_BIN` / `CODEX_BIN` name them outright. An npm shim (`codex.cmd`) is not run through `cmd.exe`: the script it starts is read out of it and run with node directly, so the arguments below arrive untouched. A baked audiobook needs `ffmpeg` on the `PATH` in place of `afconvert`.
+
 ## What it does, exactly
 
 | | |

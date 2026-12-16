@@ -184,6 +184,20 @@ test('with no address in settings, the bridge is found in Application Support an
  assert.deepEqual(h.api.status(),{available:true,source:'bridge',provider:'claude',label:'Claude 계정 (이 Mac)'});
  h.api.stop();
 });
+test('on Windows the bridge is looked for in the home folder, ~/.style-custom-bridge, not in a macOS Library',async()=>{
+ const reads=[],home='C:\\Users\\tester';
+ const paths={homeDir:home,join:(...parts)=>parts.join('\\')};
+ const where=home+'\\.style-custom-bridge\\bridge.json';
+ const io={exists:async p=>(reads.push(p),p===where),readUTF8:async()=>JSON.stringify({port:47823,token:BRIDGE_TOKEN})};
+ const requests=[];
+ const Zotero={isWin:true,isMac:false,debug(){},logError(){},HTTP:{request:async(method,url,options)=>{requests.push({url,options});return {status:200,response:{choices:[{message:{content:'Bridge answer'}}]},getResponseHeader:()=>'claude'};}}};
+ const api=A.create({Zotero,runtime:{pref:()=>''},io,paths});
+ assert.equal(await api.run('summary',{title:'T',abstract:'A'}),'Bridge answer');
+ assert.ok(reads.includes(where));
+ assert.ok(!reads.some(p=>/Library/.test(p)));
+ assert.equal(requests[0].options.headers.Authorization,'Bearer '+BRIDGE_TOKEN);
+ api.stop();
+});
 test('a model name meant for another server is not passed to the bridge; its own names are',async()=>{
  const h=bridgeHarness({aiModel:'gpt-4o-mini'});await h.api.run('translate',{title:'T'});
  assert.equal(JSON.parse(h.requests[0].options.body).model,'claude','gpt-4o-mini would have sent the paper to ChatGPT first');

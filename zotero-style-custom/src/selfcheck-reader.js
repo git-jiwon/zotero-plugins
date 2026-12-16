@@ -1128,7 +1128,7 @@
       let home = null;
       try { home = paths && paths.homeDir; } catch (e) {}
       if (!home) { try { home = Services.dirsvc.get('Home', Ci.nsIFile).path; } catch (e) {} }
-      const logPath = opts.bridgeLog || (paths && home ? paths.join(home, 'Library', 'Logs', 'StyleCustomBridge.log') : null);
+      const logPath = opts.bridgeLog || (paths && home ? (Zotero.isWin === true || Zotero.isLinux === true ? paths.join(home, '.style-custom-bridge', 'bridge.log') : paths.join(home, 'Library', 'Logs', 'StyleCustomBridge.log')) : null);
       const pages = (ai && ai.pages()) || (extraction && extraction.structured && extraction.structured.stats && extraction.structured.stats.pages) || 0;
       const readLog = async () => {
         if (!io || !logPath) throw new Error('no way to read the bridge log');

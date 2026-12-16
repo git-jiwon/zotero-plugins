@@ -521,6 +521,13 @@ var ZotPoPImporter = (function () {
 		finally { filling.delete(item.id); }
 	}
 
+	// The few hundred bytes of a proxy's hop page. Never a PDF: only the proxy's own entry
+	// address is asked, and that always answers with the hop.
+	async function hopText(url) {
+		let xhr = await Zotero.HTTP.request("GET", url, { responseType: "text", timeout: 30000, errorDelayMax: 0, successCodes: false });
+		return xhr.responseText || "";
+	}
+
 	async function attachPDF(item, rec, opts) {
 		let log = opts.log;
 		// 1) Zotero's own resolvers (Unpaywall, DOI page, PMC, custom resolvers)
@@ -536,8 +543,17 @@ var ZotPoPImporter = (function () {
 		let urls = await ZotPoPSources.pdfCandidates(rec, opts.http, { email: opts.email, proxyPrefix: opts.proxyPrefix });
 		let prefix = (opts.proxyPrefix || "").trim();
 		let proxyLogin = false;
-		for (let url of urls) {
+		for (let listed of urls) {
 			let att = null;
+			let url = listed;
+			// A rewriting proxy (…/_Lib_Proxy_Url/) answers with a page whose script moves the browser
+			// on. A download runs no script, so the address is read out of that page first; a hop to
+			// the campus sign-in means there is no session, and nothing is downloaded.
+			if (typeof ZotPoPProxy !== "undefined" && ZotPoPProxy.isHopProxy(prefix) && ZotPoPSources.viaProxy(listed, prefix)) {
+				let hop = await ZotPoPProxy.resolveHops(listed, prefix, hopText, { deep: false });
+				if (hop.login) { proxyLogin = true; log?.("Library sign-in needed: " + listed); continue; }
+				url = hop.url;
+			}
 			try {
 				att = await Zotero.Attachments.importFromURL({
 					libraryID: item.libraryID,

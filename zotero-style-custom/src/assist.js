@@ -35,9 +35,12 @@
       never found), so the directory service's "Home" is the fallback, then $HOME. */
    let home=null;try{home=p.homeDir;}catch(_){}
    if(!home){try{const S=runtime.Services||(typeof Services!=='undefined'?Services:null),C=typeof Ci!=='undefined'?Ci:(typeof Components!=='undefined'?Components.interfaces:null);if(S&&C)home=S.dirsvc.get('Home',C.nsIFile).path;}catch(_){}}
-   if(!home){try{const S=runtime.Services||(typeof Services!=='undefined'?Services:null);home=S?.env?.get?.('HOME')||null;}catch(_){}}
+   if(!home){try{const S=runtime.Services||(typeof Services!=='undefined'?Services:null);home=S?.env?.get?.('HOME')||S?.env?.get?.('USERPROFILE')||null;}catch(_){}}
    if(!home)return null;
-   return p.join(home,'Library','Application Support','StyleCustomBridge','bridge.json');
+   /* macOS keeps its Application Support folder. On Windows and Linux the bridge lives in the home folder
+      (~/.style-custom-bridge, see bridge/ai-bridge.mjs supportDir), the one place both sides agree on. */
+   let mac=true;try{if(Zotero&&(Zotero.isWin===true||Zotero.isLinux===true||Zotero.isMac===false))mac=false;}catch(_){}
+   return mac?p.join(home,'Library','Application Support','StyleCustomBridge','bridge.json'):p.join(home,'.style-custom-bridge','bridge.json');
   }
   function detectBridge(){
    if(bridgeState.loading)return bridgeState.loading;

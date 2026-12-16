@@ -6,16 +6,16 @@
   "description": "Personal Zotero reading workflow and native title scrolling",
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "build": "python3 scripts/build.py",
+    "build": "node ../scripts/py.mjs scripts/build.py",
     "smoke": "node --test test/bootstrap.test.mjs test/workbench.test.mjs",
     "verify:features": "node scripts/verify-features.mjs",
-    "test:installer": "python3 test/install_background_test.py",
-    "smoke:native": "python3 scripts/smoke.py",
+    "test:installer": "node ../scripts/py.mjs test/install_background_test.py",
+    "smoke:native": "node ../scripts/py.mjs scripts/smoke.py",
     "verify:improvements": "node scripts/verify-improvements.mjs",
     "preview:design": "node scripts/design-preview.mjs",
     "preview:reader": "node scripts/reader-preview.mjs",
     "preview:settings": "node scripts/settings-preview.mjs",
-    "build:icons": "python3 scripts/build-icons.py",
+    "build:icons": "node ../scripts/py.mjs scripts/build-icons.py",
     "verify:settings": "node scripts/verify-settings.mjs"
   },
   "devDependencies": {

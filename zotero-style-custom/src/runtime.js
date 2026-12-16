@@ -327,8 +327,15 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   }
   /* What is registered for one of the plugin's columns. Kept in one place so a change of
      language can register the same column again under its new title. */
+  /* The narrowest a column may be dragged or fitted to, before Zotero's 16 px of cell padding. The two
+     journal figures hold one short right-aligned number ("104.6" is about 35 px), so they may go much
+     narrower than a text column: at 56 the IF column could not be brought under 72 px, twice what its
+     figure needs. */
+  columnMinWidth(dataKey) {
+    return ['if','oaCitedness'].includes(dataKey)?36:50;
+  }
   columnOptions(dataKey,label,width) {
-    return {pluginID:this.id,dataKey,label:this.t(label),width,minWidth:['if','oaCitedness'].includes(dataKey)?56:50,enabledTreeIDs:['main'],hidden:!['journalMark','if','citations','status','rating','time','more'].includes(dataKey),...(dataKey==='more'?{fixedWidth:true,noPadding:true,minWidth:28}:{}),zoteroPersist:['width','hidden','sortDirection','ordinal'],dataProvider:item=>this.isRegular(item)?this.value(dataKey,item):(['if','oaCitedness','citations','time','progress'].includes(dataKey)?this.sortKey(''):''),renderCell:(index,value,column,first,doc)=>this.renderCell(dataKey,index,value,column,doc)};
+    return {pluginID:this.id,dataKey,label:this.t(label),width,minWidth:this.columnMinWidth(dataKey),enabledTreeIDs:['main'],hidden:!['journalMark','if','citations','status','rating','time','more'].includes(dataKey),...(dataKey==='more'?{fixedWidth:true,noPadding:true,minWidth:28}:{}),zoteroPersist:['width','hidden','sortDirection','ordinal'],dataProvider:item=>this.isRegular(item)?this.value(dataKey,item):(['if','oaCitedness','citations','time','progress'].includes(dataKey)?this.sortKey(''):''),renderCell:(index,value,column,first,doc)=>this.renderCell(dataKey,index,value,column,doc)};
   }
   /* Item-tree column titles are fixed when a column is registered, and Zotero has no call to
      change one. After a language change each is registered again, immediately (so the tree

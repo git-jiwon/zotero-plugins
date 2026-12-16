@@ -73,9 +73,9 @@ def main():
     inputs = [p for p in catalogs if p.name not in withheld]
     assert inputs, "no openly licensed impact-factor source to build from"
     subprocess.run(["node", str(ROOT / "scripts/verify-if-catalog.mjs"), *map(str, inputs)], check=True)
-    records = [row for path in inputs for row in json.loads(path.read_text())]
-    (ROOT / "data/if-catalog.open.json").write_text(json.dumps(records, ensure_ascii=False, indent=2) + "\n")
-    manifest = json.loads((ROOT / "manifest.json").read_text())
+    records = [row for path in inputs for row in json.loads(path.read_text(encoding="utf-8"))]
+    (ROOT / "data/if-catalog.open.json").write_text(json.dumps(records, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
     validate_manifest(manifest)
     incomplete_manifest = json.loads(json.dumps(manifest))
     del incomplete_manifest["applications"]["zotero"]["update_url"]
@@ -85,7 +85,7 @@ def main():
         pass
     else:
         raise AssertionError("Manifest checker accepted a missing update URL")
-    package = json.loads((ROOT / "package.json").read_text())
+    package = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
     assert manifest["version"] == package["version"], "Version mismatch"
     assert all((ROOT / source_of(name)).is_file() for name in FILES), "Missing source file"
     # Prove the archive checker rejects a real incomplete package.

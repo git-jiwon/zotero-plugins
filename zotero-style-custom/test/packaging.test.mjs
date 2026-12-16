@@ -42,12 +42,15 @@ test('the Style Custom build packs no file a reader has to license for themselve
 });
 
 test('the ZotPoP build packs no file a reader has to license for themselves', () => {
-  const source = read(path.join(REPO, 'scripts/build.sh'));
+  // The build is scripts/build.py on every platform; build.sh only calls it.
+  assert.match(read(path.join(REPO, 'scripts/build.sh')), /scripts\/build\.py/);
+  const source = read(path.join(REPO, 'scripts/build.py'));
   assert.match(source, /skip = \{[^}]*"jcr-2025-data\.js"/, 'the licensed table is skipped by name');
-  // It copies a registry in beside the code, and only the open build of one.
-  assert.match(source, /rm -f content\/journal-registry\.json/);
-  assert.match(source, /journal-registry\.open\.json/);
-  assert.doesNotMatch(source, /cp zotero-style-custom\/data\/journal-registry\.json/);
+  // It copies a registry in beside the code, and only the open build of one: whatever was
+  // there is removed first, and the only table named as a source is the open one.
+  assert.match(source, /registry = ROOT \/ "content" \/ "journal-registry\.json"\s+registry\.unlink\(missing_ok=True\)/);
+  assert.match(source, /"journal-registry\.open\.json"/);
+  assert.doesNotMatch(source, /"data" \/ "journal-registry\.json"/);
 });
 
 test('every journal table that ships says where it came from, and it is not Clarivate', () => {
