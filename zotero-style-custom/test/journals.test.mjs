@@ -101,3 +101,60 @@ test('an ISSN match under a different name with nothing in common is flagged as 
  const abbr=r.lookupDetail(dated('Nat Commun','2020','2041-1723'));
  assert.equal(abbr.record.title,'Nature Communications');assert.equal(abbr.successor,null);
 });
+
+/* The index of ninety thousand journals is built at every Zotero start. The shortcuts that
+   made it quick must give exactly the answers the plain expressions gave. */
+test('a title of plain letters and one of any script are normalised to the same key they always were', () => {
+  const reference = value => String(value || '').normalize('NFKC').toLowerCase().replace(/&/g, ' and ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().replace(/\s+/g, ' ').replace(/^the /, '');
+  const expected = {
+    'The  Journal of A & B': 'journal of a and b', 'A&B': 'a and b', 'x\ty\nz': 'x y z', "O'Reilly's Review": 'o reilly s review',
+    '__a__b__': 'a b', ' the the ': 'the', 'THE': 'the', '': '', '3D Printing & Additive Manufacturing': '3d printing and additive manufacturing',
+    'ｆｕｌｌ ｗｉｄｔｈ': 'full width', 'Nature\u00a0Methods': 'nature methods', 'naïve—journal': 'naïve journal', 'Straße & Weg': 'straße and weg',
+    '한국 미생물학회지': '한국 미생물학회지', 'α-β γ': 'α β γ'
+  };
+  for (const [title, key] of Object.entries(expected)) {
+    assert.equal(reference(title), key, 'the reference itself: ' + JSON.stringify(title));
+    assert.equal(J.name(title), J.name(key), JSON.stringify(title));
+  }
+  // The quick path (plain ASCII) and the full one meet on the same key.
+  assert.equal(J.name('Cell Host & Microbe'), J.name('Cell Host and Microbe'));
+  assert.equal(J.name('ＮＡＴＵＲＥ'), J.name('Nature'));
+  assert.equal(J.name('Nature\u00a0Methods'), J.name('nature   methods'));
+  for (const value of [null, undefined, 0, 42]) assert.equal(J.name(value), reference(value));
+});
+test('an ISSN is checked by its digits, upper or lower case, with or without the hyphen', () => {
+  assert.equal(J.issn('0028-0836'), '00280836');
+  assert.equal(J.issn(' 0028 0836 '), '00280836');
+  assert.equal(J.issn('2434-561x'), '2434561X');
+  assert.equal(J.issn('2434-561X'), '2434561X');
+  assert.equal(J.issn(12345679), '12345679');
+  for (const bad of ['0028-0837', '2434-5610', '1234', '', null, undefined, '0028-08361', 'abcd-efgh', '0028-083X']) assert.equal(J.issn(bad), null, String(bad));
+});
+test('a bulk build normalises each title and ISSN once, and what it keeps is dropped when it ends', () => {
+  const titles = ['The Lancet', 'PLoS ONE', 'Ångström Letters', 'Cell Host & Microbe', 'x\ty\nz', '', 'the the'];
+  const issns = ['0028-0836', '2434-561x', '0028-0837', 'nonsense'];
+  const outside = [titles.map(J.name), issns.map(J.issn)];
+  const inside = J.memoized(() => [titles.map(J.name), issns.map(J.issn), titles.map(J.name), issns.map(J.issn)]);
+  assert.deepEqual(inside.slice(0, 2), outside);
+  assert.deepEqual(inside.slice(2), outside, 'asked twice in one build: the same answers');
+  // Whatever is not a string is answered as before, inside a build as well.
+  assert.deepEqual(J.memoized(() => [J.name(null), J.name(42), J.issn(null), J.issn(12345679)]), ['', '42', null, '12345679']);
+  // A build inside a build shares the one table, a value is handed back, and an error leaves nothing behind.
+  assert.equal(J.memoized(() => J.memoized(() => 7)), 7);
+  assert.throws(() => J.memoized(() => { throw new Error('halfway'); }), /halfway/);
+  assert.equal(J.name('The Lancet'), 'lancet');
+  // The index itself is the one a record at a time would give.
+  const rows = [row('Nature', {issns: ['0028-0836']}), row('Cell Host & Microbe', {aliases: ['Cell Host Microbe'], issns: ['1931-3128']}), row('PLOS ONE')];
+  const index = J.create(rows);
+  assert.equal(index.lookup(item('nature')).title, 'Nature');
+  assert.equal(index.lookup(item('', '19313128')).title, 'Cell Host & Microbe');
+  assert.equal(index.lookup(item('Other', '', 'Cell Host Microbe')).title, 'Cell Host & Microbe');
+  assert.equal(index.lookup(item('PLoS One')).title, 'PLOS ONE');
+});
+test('the same host and date on every record are judged once, and a bad one is refused every time', () => {
+  const good = row('Nature'), evil = row('Nature', {sourceURL: 'https://nature.com.evil.test/foo'});
+  for (let round = 0; round < 3; round++) { assert.equal(J.valid(good), true); assert.equal(J.valid(evil), false); }
+  for (const checkedAt of ['2026-13-45', '2026-9-13', '20260913', 20260913, null, undefined, '', '2026-09-13T00:00:00Z']) assert.equal(J.valid(row('Nature', {checkedAt})), false, String(checkedAt));
+  assert.equal(J.valid(row('Nature', {checkedAt: '2026-09-13'})), true);
+  assert.throws(() => J.create([good, evil]), /Invalid verified IF catalog entry: Nature/);
+});

@@ -229,6 +229,26 @@
   const panel=node('section',null,doc.documentElement,{id:'style-custom-workbench','aria-label':'Style Custom 연구 작업 패널'});panel.hidden=true;
   const sheet=node('link',null,doc.documentElement,{rel:'stylesheet',href:runtime.rootURI+'content/workbench.css'});
   const jcrSheet=node('link',null,doc.documentElement,{rel:'stylesheet',href:runtime.rootURI+'content/jcr-browser.css'});
+  /* The panel can be moved into a window of its own (detach, below). What asks about focus,
+     computed style, frames and size asks the window the panel is in at that moment, not the
+     one it was built in. Inside Zotero's window these are win and doc, as before. */
+  let away=null;
+  const isAway=()=>{try{return !!away&&!away.closed&&panel.dataset.docked==='window';}catch(_){return false;}};
+  const hostWin=()=>isAway()?away:win;
+  const hostDoc=()=>(isAway()&&away.document)||doc;
+  const styleOf=element=>{const view=hostWin();return typeof view.getComputedStyle==='function'?view.getComputedStyle(element):undefined;};
+  /* From a window of its own, what the panel does in Zotero's window (a paper selected in the
+     list, a PDF opened in a tab) happens behind it. Zotero's window is brought forward for those. */
+  const showMain=()=>{if(isAway()){try{win.focus();}catch(_){}}};
+  if(library&&typeof library==='object'){
+   const shelf=library;
+   /* Only when a tab of Zotero's window was selected by it: a note, or a PDF set to open in its own
+      window, already has the focus. Read at each call, so whatever shelf.openItem is then is what runs. */
+   library=Object.create(shelf,{openItem:{enumerable:true,get(){
+    const open=shelf.openItem;if(typeof open!=='function')return open;
+    return async(...args)=>{let before;try{before=win.Zotero_Tabs?.selectedID;}catch(_){}const result=await open.apply(shelf,args);try{if(isAway()&&win.Zotero_Tabs&&win.Zotero_Tabs.selectedID!==before)win.focus();}catch(_){}return result;};
+   }}});
+  }
   panel.dataset.density=ui.density==='compact'?'compact':'comfortable';panel.setAttribute('role','region');
   const head=node('header',null,panel,{class:'sc-header'}),brand=node('div',null,head,{class:'sc-brand'});node('img',null,brand,{src:runtime.rootURI+'content/icons/style-custom.svg',width:24,height:24,alt:'','aria-hidden':'true'});node('strong','Style Custom',brand);node('span','연구 작업 패널',brand,{class:'sc-subtitle'});const headerActions=node('div',null,head,{class:'sc-header-actions'});
   const status=node('div','준비',panel,{class:'sc-status',role:'status','aria-live':'polite'});
@@ -302,20 +322,44 @@
    promise.catch(()=>{if(noticeRead===read)noticeRead=null;});
    return promise;
   }
+  /* The whole library's gaps filled in one go: the same run as 지금 채우기 in the notice row,
+     which only shows after 자료 점검 is opened -- and not at all when the gap is one the count
+     leaves out. The button for it stays in the header; a second press stops the run. */
+  const FILL_STAGES={files:'첨부파일 종류',works:'인용 목록·소속',signals:'철회·공개접근 신호',journals:'저널 지표',authors:'관심 저자 새 논문',patents:'관심 저자 특허'};
+  async function fillLibrary(){
+   if(typeof runtime.runBackfill!=='function')return;
+   if(runtime.backfilling){runtime.stopBackfill?.();message('채우기를 중지했습니다. 지금까지 받은 값은 저장했습니다.');return;}
+   const running=runtime.runBackfill({onProgress:({stage,done,total})=>
+    message(`${FILL_STAGES[stage]||stage} 채우는 중 ${done+1}/${total}`)});
+   syncFill();
+   let report=null;
+   try{report=await running;}finally{syncFill();}
+   if(disposed||!report)return;
+   message(runtime.backfillSummary(report),!!report.budgetGone);
+   await refreshNotice({force:true});
+  }
+  function syncFill(){
+   const busy=!!runtime.backfilling;
+   fillButton.hidden=typeof runtime.runBackfill!=='function';
+   fillButton.textContent=T(busy?'채우기 중지':'빈 칸 채우기');
+   fillButton.setAttribute('aria-pressed',String(busy));
+  }
   async function refreshNotice({force=false}={}){
+   syncFill();
    if(disposed||typeof runtime.backfillPending!=='function'){noticeToggle.hidden=true;return;}
    let pending=null,unlinked=[];
    try{({pending,unlinked}=await noticeData(force));}catch(error){return;}
    if(disposed)return;
-   const total=(pending?.signals||0)+(pending?.journals||0)+(pending?.authors||0)+(pending?.files||0)+unlinked.length;
+   const total=(pending?.signals||0)+(pending?.journals||0)+(pending?.authors||0)+(pending?.files||0)+(pending?.works||0)+unlinked.length;
    if(!total||runtime.backfilling){noticeToggle.hidden=true;notice.hidden=true;return;}
    // The header button says the count without opening anything; only a press opens the row itself.
    // Papers, journals and people do not add up: the button counts the kinds of gap, and names them on hover.
-   const kinds=[pending.files&&T(`종류 미판별 첨부 ${pending.files}편`),pending.signals&&T(`철회 여부 미확인 ${pending.signals}편`),pending.journals&&T(`지표 없는 저널 ${pending.journals}종`),pending.authors&&T(`확인 안 한 관심 저자 ${pending.authors}명`),unlinked.length&&T(`게재본 연결 안 됨 ${unlinked.length}편`)].filter(Boolean);
+   const kinds=[pending.works&&T(`소속 미조회 ${pending.works}편`),pending.files&&T(`종류 미판별 첨부 ${pending.files}편`),pending.signals&&T(`철회 여부 미확인 ${pending.signals}편`),pending.journals&&T(`지표 없는 저널 ${pending.journals}종`),pending.authors&&T(`확인 안 한 관심 저자 ${pending.authors}명`),unlinked.length&&T(`게재본 연결 안 됨 ${unlinked.length}편`)].filter(Boolean);
    noticeToggle.hidden=false;noticeToggle.textContent=T(`자료 점검 ${kinds.length}가지`);noticeToggle.title=kinds.join(' · ');noticeToggle.setAttribute('aria-pressed',String(noticeOpen));
    if(!noticeOpen){notice.hidden=true;return;}
    notice.hidden=false;notice.replaceChildren();
    const parts=[];
+   if(pending.works)parts.push(`소속 미조회 ${pending.works}편`);
    if(pending.files)parts.push(`종류 미판별 첨부 ${pending.files}편`);
    if(pending.signals)parts.push(`철회 여부 미확인 ${pending.signals}편`);
    if(pending.journals)parts.push(`지표 없는 저널 ${pending.journals}종`);
@@ -323,13 +367,9 @@
    if(unlinked.length)parts.push(`게재본 연결 안 됨 ${unlinked.length}편`);
    node('span',parts.join(' · '),notice,{class:'sc-notice-text'});
    const act=node('div',null,notice,{class:'sc-notice-actions'});
-   if(pending.files||pending.signals||pending.journals||pending.authors)button('지금 채우기',()=>run(async()=>{
+   if(pending.works||pending.files||pending.signals||pending.journals||pending.authors)button('지금 채우기',()=>run(async()=>{
     notice.hidden=true;
-    const report=await runtime.runBackfill({onProgress:({stage,done,total})=>
-     message(`${({signals:'철회·공개접근 신호',journals:'저널 지표',authors:'관심 저자 새 논문'})[stage]||stage} 채우는 중 ${done+1}/${total}`)});
-    if(disposed)return;
-    message(runtime.backfillSummary(report),!!report.budgetGone);
-    await refreshNotice({force:true});
+    await fillLibrary();
    }),act);
    button('나중에',()=>{noticeOpen=false;notice.hidden=true;noticeToggle.setAttribute('aria-pressed','false');saveUI({noticeOpen});},act);
    // Preprints whose published version is known: five at a time, each with its one action.
@@ -499,6 +539,8 @@
    maximize:[['path',{d:'M9.5 3h3.5v3.5M13 3l-4 4M6.5 13H3V9.5M3 13l4-4'}]],
    tab:[['rect',{x:2.6,y:4.6,width:10.8,height:8.4,rx:1.2}],['path',{d:'M2.6 7.4h10.8M5.2 4.6V3h4.4v1.6'}]],
    window:[['rect',{x:2.8,y:3,width:10.4,height:10,rx:1.2}],['path',{d:'M2.8 6h10.4'}],['circle',{cx:4.6,cy:4.5,r:.5}]],
+   popout:[['path',{d:'M9.2 3H13v3.8'}],['path',{d:'M13 3 7.6 8.4'}],['path',{d:'M11 9.6V12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h2.4'}]],
+   popin:[['path',{d:'M7.6 4.6v3.8h3.8'}],['path',{d:'M13 3 7.6 8.4'}],['path',{d:'M11 10.2V12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h1.4'}]],
    restore:[['path',{d:'M13 7H9V3M9 7l4-4M3 9h4v4M7 9l-4 4'}]],
    // One drawn shape per tab. Nineteen identical lines of text is a list you
    // read; nineteen distinct silhouettes is a list you recognise, which is the
@@ -676,6 +718,9 @@
   const noticeToggle=button('',()=>{noticeOpen=!noticeOpen;saveUI({noticeOpen});refreshNotice().catch(error=>runtime.Z?.logError?.(error));},head,{class:'sc-notice-toggle','aria-pressed':String(noticeOpen)});
   noticeToggle.hidden=true;
   head.insertBefore(noticeToggle,headerActions);
+  const fillButton=button('빈 칸 채우기',()=>run(()=>fillLibrary()),head,{class:'sc-quiet-action sc-fill-all','aria-pressed':'false','data-opens':'network','data-writes':'cache',title:T('라이브러리 전체의 소속·교신 기관, 철회 신호, 저널 지표, 관심 저자의 새 논문을 한 번에 채웁니다. 다시 누르면 중지합니다.')});
+  fillButton.hidden=typeof runtime.runBackfill!=='function';
+  head.insertBefore(fillButton,headerActions);
   const density=button('',()=>{panel.dataset.density=panel.dataset.density==='compact'?'comfortable':'compact';syncDensity();return saveUI({density:panel.dataset.density});},headerActions,{'aria-label':'화면 밀도 전환',class:'sc-icon-button'});
   setIcon(density,'density');density.title=T('화면 밀도 전환');
   function syncDensity(){const compact=panel.dataset.density==='compact';density.title=T(compact?'간격 넓게':'간격 좁게');density.setAttribute('aria-pressed',String(compact));}syncDensity();
@@ -693,9 +738,103 @@
   const canDock=()=>!!(win.Zotero_Tabs&&typeof win.Zotero_Tabs.add==='function');
   function moveBack(){if(panel.parentNode!==doc.documentElement)doc.documentElement.appendChild(panel);delete panel.dataset.docked;syncDock();}
   let dockError='';
+  /* A window of its own. Floating over Zotero's window the panel could only be sized from
+     one corner and never moved, and it covered the list it was opened from. The same element
+     is moved into content/workbench-window.xhtml, a window the system frames: it is dragged,
+     sized from any edge, maximised and put on another screen like any window, and Zotero
+     remembers where it was (persist, on that document's root). Closing that window brings the
+     panel back into Zotero's window, hidden. Asked for with the setting 「workbenchWindow」
+     (on unless turned off) and with the button beside the tab button; never during a self-check,
+     which may not put a window on the reader's screen. */
+  const WINDOW_URL='chrome://style-custom/content/workbench-window.xhtml',WINDOW_ROOT='style-custom-workbench-window';
+  let awayOpening=null,awayNodes=[],awayError='',awayBroken=false;
+  const windowWanted=()=>!runtime.selfChecking&&setting('workbenchWindow',true)!==false;
+  const canDetach=()=>!awayBroken&&runtime.chromeRegistered===true&&typeof win.openDialog==='function';
+  function detach(){
+   awayError='';
+   if(isAway())return Promise.resolve(true);
+   if(awayOpening)return awayOpening;
+   if(!canDetach()){awayError='no window';return Promise.resolve(false);}
+   awayOpening=(async()=>{
+    let opened=null;
+    try{
+     // One window per panel: a second Zotero window has a panel, and a window, of its own.
+     opened=win.openDialog(WINDOW_URL,'style-custom-workbench-'+WINDOW_ID,'chrome,resizable=yes,dialog=no,centerscreen',{});
+     if(!opened)throw new Error('openDialog returned no window');
+     const ready=()=>{try{const d=opened.document;return !!d&&d.documentElement?.id===WINDOW_ROOT&&(d.readyState==='complete'||d.readyState==='interactive');}catch(_){return false;}};
+     await new Promise((resolve,reject)=>{
+      let done=false,poll=null,limit=null;
+      const finish=ok=>{if(done)return;done=true;if(poll)win.clearInterval(poll);if(limit)win.clearTimeout(limit);if(ok)resolve();else reject(new Error('the window did not load'));};
+      try{opened.addEventListener('load',()=>{if(ready())finish(true);});}catch(_){}
+      poll=win.setInterval(()=>{let gone=false;try{gone=opened.closed;}catch(_){gone=true;}if(gone)finish(false);else if(ready())finish(true);},40);
+      limit=win.setTimeout(()=>finish(ready()),5000);
+      if(ready())finish(true);
+     });
+     if(disposed){try{opened.close();}catch(_){}return false;}
+     const host=opened.document,top=host.documentElement;
+     // The panel's own sheets, by the addresses Zotero's window reads them from, and the reader's own rules beside them.
+     for(const href of [runtime.rootURI+'content/workbench.css',runtime.rootURI+'content/jcr-browser.css']){const link=host.createElementNS(HTML,'link');link.setAttribute('rel','stylesheet');link.setAttribute('href',href);top.appendChild(link);awayNodes.push(link);}
+     const custom=String(runtime.windows?.get?.(win)?.panelStyle?.textContent||'');
+     const own=host.createElementNS(HTML,'style');own.textContent=custom;top.appendChild(own);awayNodes.push(own);
+     // Drawn once its sheet is read, so the panel is never seen unstyled; a sheet that never answers does not hold it back.
+     await new Promise(resolve=>{const first=awayNodes[0];let told=false;const go=()=>{if(told)return;told=true;resolve();};try{first.addEventListener('load',go);first.addEventListener('error',go);}catch(_){}win.setTimeout(go,600);});
+     let gone=false;try{gone=opened.closed;}catch(_){gone=true;}
+     if(disposed||gone){for(const made of awayNodes.splice(0)){try{made.remove();}catch(_){}}try{opened.close();}catch(_){}if(gone&&!disposed)awayError='the window was closed';return false;}
+     if(tabID)undock({save:false});
+     top.appendChild(panel);
+     panel.dataset.docked='window';
+     away=opened;
+     try{opened.addEventListener('unload',onAwayUnload);}catch(_){}
+     try{host.title=T('Style Custom · 연구 작업 패널');}catch(_){}
+     watchNav();syncDock();
+     return true;
+    }catch(error){
+     // One failure is enough to know: the panel opens inside Zotero's window for the rest of the session.
+     awayError=String(error?.message||error);awayBroken=true;runtime.Z.logError?.(error);
+     for(const made of awayNodes.splice(0)){try{made.remove();}catch(_){}}
+     try{opened?.close();}catch(_){}
+     return false;
+    }finally{awayOpening=null;}
+   })();
+   return awayOpening;
+  }
+  /* Back into Zotero's window, as it was before: the window is closed unless it is closing already. */
+  function comeHome({close=true}={}){
+   const left=away;away=null;
+   for(const made of awayNodes.splice(0)){try{made.remove();}catch(_){}}
+   moveBack();watchNav();
+   if(left){try{left.removeEventListener('unload',onAwayUnload);}catch(_){}if(close){try{if(!left.closed)left.close();}catch(error){runtime.Z.logError?.(error);}}}
+  }
+  /* The listener is put on the window only once the panel is in it, and nothing reloads that
+     document, so an unload there is the window going away. */
+  function onAwayUnload(){
+   if(!away)return;
+   const shown=!panel.hidden;
+   comeHome({close:false});
+   // Closing the window closes the panel: the same path as its own close button, so a memo still being typed is written.
+   if(shown&&!disposed)toggle(false).catch(error=>runtime.Z.logError?.(error));
+  }
+  async function setWindowed(on){
+   if(typeof runtime.setSetting==='function'){try{await runtime.setSetting('workbenchWindow',!!on);}catch(error){runtime.Z.logError?.(error);}}
+   if(on){
+    if(isAway()){try{away.focus();}catch(_){}return;}
+    if(!canDetach()){message('별도 창을 열 수 없습니다. Zotero 창 안에서 엽니다.',true);return;}
+    // Asked for by name while it sat in a tab: the tab is given up, and the next open is a window too.
+    if(tabID)undock();
+    if(!(await detach())){if(!disposed)message('별도 창을 열 수 없습니다. Zotero 창 안에서 엽니다.',true);return;}
+    panel.hidden=false;
+    try{away.focus();}catch(_){}
+    await render();
+   }else if(away){
+    comeHome();
+    panel.hidden=false;
+    await render();
+   }
+  }
   function dock({save=true}={}){
    dockError='';
    if(tabID)return true;
+   if(away)comeHome();
    if(!canDock()){dockError='no tab bar';return false;}
    let added;
    try{added=win.Zotero_Tabs.add({type:'style-custom-workbench',title:T('연구 작업 패널'),data:{icon:'journalArticle'},select:true,
@@ -719,7 +858,10 @@
    if(save)saveUI({docked:false});
   }
   const dockButton=button('',()=>{if(tabID)undock();else if(!dock())message('이 창에서는 탭을 열 수 없습니다.',true);},headerActions,{'aria-label':'탭으로 열기 / 창으로 띄우기',title:T('탭으로 열기'),class:'sc-icon-button sc-dock','aria-pressed':'false'});
-  function syncDock(){const docked=!!tabID;dockButton.setAttribute('aria-pressed',String(docked));dockButton.title=T(docked?'창으로 띄우기':'탭으로 열기');dockButton.replaceChildren();setIcon(dockButton,docked?'window':'tab');dockButton.hidden=!canDock();}
+  let windowButton=null;
+  function syncDock(){const docked=!!tabID;dockButton.setAttribute('aria-pressed',String(docked));dockButton.title=T(docked?'창으로 띄우기':'탭으로 열기');dockButton.replaceChildren();setIcon(dockButton,docked?'window':'tab');dockButton.hidden=!canDock();
+   if(windowButton){const out=isAway();windowButton.setAttribute('aria-pressed',String(out));windowButton.title=T(out?'Zotero 창 안으로 되돌리기':'별도 창으로 열기');windowButton.replaceChildren();setIcon(windowButton,out?'popin':'popout');windowButton.hidden=!out&&!canDetach();}}
+  windowButton=button('',()=>setWindowed(!isAway()),headerActions,{'aria-label':'별도 창으로 열기 / Zotero 창 안으로 되돌리기',title:T('별도 창으로 열기'),class:'sc-icon-button sc-window','aria-pressed':'false','data-opens':'window','data-writes':'setting'});
   syncDock();
   const maximize=button('',()=>setMaximized(panel.dataset.maximized!=='true'),headerActions,{'aria-label':'전체 화면 전환',title:T('전체 화면'),class:'sc-icon-button sc-maximize','aria-pressed':'false'});
   function setMaximized(on,{save=true}={}){
@@ -1131,7 +1273,11 @@
    syncNavFade();
   }
   nav.addEventListener('scroll',syncNavFade,{passive:true});
-  try{new win.ResizeObserver(()=>syncNavFade()).observe(nav);}catch{}
+  /* Watched from the window the panel is in: an observer made in one window is only served on
+     that window's frames, so it is made again when the panel moves (watchNav, from detach and comeHome). */
+  let navObserver=null;
+  function watchNav(){try{navObserver?.disconnect?.();}catch(_){}navObserver=null;try{navObserver=new (hostWin().ResizeObserver||win.ResizeObserver)(()=>syncNavFade());navObserver.observe(nav);}catch{}}
+  watchNav();
   async function navigate(id,{focus=false}={}){if(!TABS.some(([key])=>key===id)||hiddenTabs().has(id))return;const request=++navigationEpoch;
    /* An error belongs to the page that raised it. "OpenAlex에서 이 논문의 저자를
       찾지 못했습니다" followed the reader into reading, notes and comparison and
@@ -1155,7 +1301,7 @@
   nav.addEventListener('keydown',event=>{
    if(!['ArrowDown','ArrowUp','Home','End'].includes(event.key))return;
    const shown=[...navButtons.values()].filter(b=>!b.hidden);
-   const at=shown.indexOf(doc.activeElement);if(at<0)return;
+   const at=shown.indexOf(hostDoc().activeElement);if(at<0)return;
    event.preventDefault();
    const next=event.key==='Home'?0:event.key==='End'?shown.length-1:Math.max(0,Math.min(shown.length-1,at+(event.key==='ArrowDown'?1:-1)));
    for(const b of shown)b.setAttribute('tabindex',b===shown[next]?'0':'-1');
@@ -1178,11 +1324,11 @@
      the Zotero window: copy the citations, put the papers in a new collection
      (named here, in the panel), or select them in Zotero's own list. */
   const chosenRefs=()=>[...state.selected].map(id=>runtime.Z.Items.get(Number(id))).filter(Boolean);
-  const citeAction=button('인용 복사',()=>{const refs=chosenRefs();if(!refs.length)throw new Error('인용문을 만들 문헌을 먼저 선택하세요.');return runtime.citationPanel(win,refs);},tasks,{'data-opens':'dialog',title:T('선택한 문헌의 인용문을 APA·MLA·Vancouver 등 형식으로 만들어 복사합니다')});
+  const citeAction=button('인용 복사',()=>{const refs=chosenRefs();if(!refs.length)throw new Error('인용문을 만들 문헌을 먼저 선택하세요.');return runtime.citationPanel(hostWin(),refs);},tasks,{'data-opens':'dialog',title:T('선택한 문헌의 인용문을 APA·MLA·Vancouver 등 형식으로 만들어 복사합니다')});
   const pickAction=button('Zotero에서 선택',async()=>{
    const ids=[...state.selected].map(Number).filter(Number.isFinite);if(!ids.length)throw new Error('먼저 문헌을 선택하세요.');
    if(typeof win.ZoteroPane?.selectItems!=='function')throw new Error('Zotero 목록을 쓸 수 없습니다. Zotero를 다시 시작한 뒤 시도하세요.');
-   await win.ZoteroPane.selectItems(ids);message(`Zotero 목록에서 ${ids.length}편을 선택했습니다.`);
+   await win.ZoteroPane.selectItems(ids);showMain();message(`Zotero 목록에서 ${ids.length}편을 선택했습니다.`);
   },tasks,{'data-opens':'pane',title:T('Zotero 목록에서 같은 문헌들을 선택합니다')});
   const collectRow=node('div',null,footer,{class:'sc-selection-collect'});collectRow.hidden=true;
   const collectName=node('input',null,collectRow,{'aria-label':'새 컬렉션 이름',placeholder:'새 컬렉션 이름'});
@@ -1272,7 +1418,7 @@
    commandResults.children[commandIndex]?.scrollIntoView?.({block:'nearest'});
   }
   const inertBefore=new Map();
-  function openCommands(){navigationEpoch++;commandFocus=doc.activeElement;for(const element of [head,status,controls,filterPanel,filterChips,shell,footer]){inertBefore.set(element,element.inert);element.inert=true;}commands.hidden=false;commandSearch.setAttribute('aria-expanded','true');commandSearch.value='';commandIndex=0;drawCommands();commandSearch.focus?.();}
+  function openCommands(){navigationEpoch++;commandFocus=hostDoc().activeElement;for(const element of [head,status,controls,filterPanel,filterChips,shell,footer]){inertBefore.set(element,element.inert);element.inert=true;}commands.hidden=false;commandSearch.setAttribute('aria-expanded','true');commandSearch.value='';commandIndex=0;drawCommands();commandSearch.focus?.();}
   function closeCommands(restore=true){commands.hidden=true;commandSearch.setAttribute('aria-expanded','false');for(const[element,value]of inertBefore)element.inert=value;inertBefore.clear();if(restore&&commandFocus?.isConnected)commandFocus.focus?.();commandFocus=null;}
   commandSearch.addEventListener('input',()=>{commandIndex=0;drawCommands();});
   commands.addEventListener('keydown',event=>{
@@ -1685,16 +1831,23 @@
    await render();
   }
   async function toggle(show){const wasHidden=panel.hidden,open=show===undefined?wasHidden:!!show;
+   /* In a window of its own the toolbar button brings that window forward; it is closed from its own frame. */
+   if(show===undefined&&!wasHidden&&isAway()){try{away.focus();}catch(_){}return;}
    // Read the pane's selection before docking moves the window to another tab.
    const fromPane=open?runtime.selected(win).map(i=>String(i.id)):[];
-   if(open&&wasHidden){syncDock();if(!tabID&&runtime.cache.workbenchUI?.docked===true&&canDock())dock({save:false});}
+   let windowNote='';
+   if(open&&wasHidden){syncDock();if(!tabID&&runtime.cache.workbenchUI?.docked===true&&canDock())dock({save:false});
+    else if(!tabID&&!isAway()&&windowWanted()&&canDetach()){const moved=await detach();if(disposed)return;if(!moved)windowNote='별도 창을 열 수 없습니다. Zotero 창 안에서 엽니다.';}}
+   if(!open&&away)comeHome();
    if(tabID&&open){try{win.Zotero_Tabs.select(tabID);}catch(error){runtime.Z.logError?.(error);}}
    if(tabID&&!open){const id=tabID;tabID=null;closingSelf=true;moveBack();try{win.Zotero_Tabs.close(id);}catch(error){runtime.Z.logError?.(error);}closingSelf=false;}
-   if(open&&wasHidden)returnFocus=doc.activeElement;panel.hidden=!open;if(open){
+   if(open&&wasHidden)returnFocus=hostDoc().activeElement;panel.hidden=!open;if(open){
     /* A paper ticked in the panel used to be thrown away the moment a tab was
        reached through the menu or ⌘K, because the pane's (empty) selection
        replaced it. The pane wins only when it has something to say. */
+    if(isAway()){try{away.focus();}catch(_){}}
     if(fromPane.length||wasHidden)state.selected=new Set(fromPane);await load();
+    if(windowNote&&!disposed)message(windowNote,true);
     if(!disposed&&!runtime.cache.workbenchUI?.welcomed&&!welcome.childNodes.length){
      // One line, once, on the first open: where the features are and how a paper gets in.
      node('span','처음 여셨네요. 왼쪽 탭이 기능이고 ⌘/Ctrl K로 기능을 찾습니다. 보유 문헌 맨 위 요약과 읽기 진행에서 읽을 것을 고르고, 저자 추적의 새 논문 목록은 ↑↓와 e로 넘기며 확인합니다.',welcome);
@@ -2269,7 +2422,7 @@
      sideways is worse to read than one laid out for the room it has. */
   let graphDrawnWidth=0;
   const graphWidth=()=>{
-   const cs=win.getComputedStyle?.(body);
+   const cs=styleOf(body);
    const inner=(body.clientWidth||0)-(parseFloat(cs?.paddingLeft)||0)-(parseFloat(cs?.paddingRight)||0);
    // No layout (a test DOM, a hidden panel): the old fixed width.
    const width=inner>0?Math.max(280,Math.min(1100,Math.round(inner))):860;
@@ -2289,12 +2442,12 @@
    }
   }
   let graphResize=null,graphResizeTimer=null;
-  if(typeof win.ResizeObserver==='function'){
-   graphResize=new win.ResizeObserver(()=>{
+  if(typeof (hostWin().ResizeObserver||win.ResizeObserver)==='function'){
+   graphResize=new (hostWin().ResizeObserver||win.ResizeObserver)(()=>{
     if(disposed||panel.hidden)return;
     if(state.tab==='notes'){syncNoteOverflow();return;}
     if(state.tab!=='graph'||!graphDrawnWidth)return;
-    const cs=win.getComputedStyle?.(body);
+    const cs=styleOf(body);
     const inner=Math.round((body.clientWidth||0)-(parseFloat(cs?.paddingLeft)||0)-(parseFloat(cs?.paddingRight)||0));
     if(inner<=0||Math.abs(Math.max(280,Math.min(1100,inner))-graphDrawnWidth)<24)return;
     if(graphResizeTimer)win.clearTimeout(graphResizeTimer);
@@ -2463,7 +2616,7 @@
    const from=[svg,...svg.querySelectorAll('*')],to=[copy,...copy.querySelectorAll('*')];
    for(let i=0;i<from.length;i++){
     if(from[i].closest?.('clipPath,title'))continue;
-    const cs=win.getComputedStyle?.(from[i]);if(!cs)continue;
+    const cs=styleOf(from[i]);if(!cs)continue;
     const parts=[];for(const p of GRAPH_STYLE){const v=cs.getPropertyValue(p);if(v)parts.push(`${p}:${v}`);}
     if(cs.getPropertyValue('display')==='none')parts.push('display:none');
     to[i].setAttribute('style',parts.join(';'));
@@ -2475,7 +2628,7 @@
    copy.removeAttribute('class');copy.removeAttribute('data-finding');copy.style?.removeProperty?.('--sc-graph-height');
    const ground=doc.createElementNS(SVG,'rect');
    for(const[k,v]of Object.entries({x:0,y:0,width:W,height:H}))ground.setAttribute(k,String(v));
-   const bg=(frame&&win.getComputedStyle?.(frame)?.backgroundColor)||'';
+   const bg=(frame&&styleOf(frame)?.backgroundColor)||'';
    ground.setAttribute('fill',bg&&!/rgba\(0, 0, 0, 0\)|transparent/.test(bg)?bg:'#ffffff');
    copy.insertBefore(ground,copy.firstChild);
    return new win.XMLSerializer().serializeToString(copy);
@@ -2495,7 +2648,7 @@
    if(io&&CU?.importESModule){
     // Zotero's own save dialog, opened by this press only.
     const {FilePicker}=CU.importESModule('chrome://zotero/content/modules/filePicker.mjs');
-    const fp=new FilePicker();fp.init(win,T('그래프를 그림으로 저장'),fp.modeSave);
+    const fp=new FilePicker();fp.init(hostWin(),T('그래프를 그림으로 저장'),fp.modeSave);
     fp.appendFilter(ext.toUpperCase(),'*.'+ext);fp.defaultString=name;fp.defaultExtension=ext;
     const rv=await fp.show();
     if(rv!==fp.returnOK&&rv!==fp.returnReplace)return;
@@ -3925,7 +4078,7 @@
    more.hidden=!(n.text.length>1200||n.text.split('\n').length>4);
    // An excerpt is always part of the note: the whole of it is one press away.
    if(text.classList.contains('sc-note-excerpt'))more.hidden=false;
-   win.requestAnimationFrame?.(syncNoteOverflow);if(!own&&n.parentID&&paperTitle(n.parentID))button('이 문헌에 노트 쓰기',()=>{state.selected=new Set([String(n.parentID)]);state.query=search.value='';render();},c);button('노트 편집',()=>library.openItem(n.id),c,{'data-opens':'window'});button('내용 복사',()=>copy(n.text),c);
+   hostWin().requestAnimationFrame?.(syncNoteOverflow);if(!own&&n.parentID&&paperTitle(n.parentID))button('이 문헌에 노트 쓰기',()=>{state.selected=new Set([String(n.parentID)]);state.query=search.value='';render();},c);button('노트 편집',()=>library.openItem(n.id),c,{'data-opens':'window'});button('내용 복사',()=>copy(n.text),c);
     // The list had no way to let a note go. Trash, not delete: Zotero's trash keeps it.
     button('휴지통으로',()=>run(async()=>{await library.trashItems([n.id]);noteCache=null;await render();message('노트를 휴지통으로 옮겼습니다. Zotero 휴지통에서 복원할 수 있습니다.');}),c,{class:'sc-danger-soft',title:'삭제하지 않고 Zotero 휴지통으로 옮깁니다'});}
    if(cut)button('더 보기',()=>{state.noteLimit=CAP+40;render();},body,{class:'sc-notes-more'});
@@ -5109,7 +5262,7 @@
    section('copies','같은 DOI·제목으로 여러 번 보유',cleanup.copies.map(group=>({id:group.items[0].id,title:group.items[0].title,year:group.items[0].year,
     why:`${group.items.length}건 · ${group.reason==='doi'?'같은 DOI':'같은 제목·연도'}`,ids:group.items.map(row=>row.id)})),'warn',(row,actions)=>{
     button('Zotero 중복 항목에서 보기',()=>run(async()=>{
-     await runtime.showInDuplicatesPane(win,win.ZoteroPane?.getSelectedLibraryID?.(),row.ids);
+     await runtime.showInDuplicatesPane(win,win.ZoteroPane?.getSelectedLibraryID?.(),row.ids);showMain();
      message('Zotero 중복 항목 화면을 열었습니다. 합치기는 거기서 고르세요.');
     }),actions,{'data-opens':'pane',title:T('Zotero 본창의 중복 항목 화면에서 이 문헌들을 보여 줍니다. 새 창은 열리지 않습니다')});
    });
@@ -5229,7 +5382,7 @@
    // load (a page-annotation fetch, say) finishing and calling this. The
    // save's own commit (blur, or the debounce) calls this again once it is
    // safe to.
-   if(doc.activeElement?.closest?.('.sc-resume-memo-editor'))return;
+   if(hostDoc().activeElement?.closest?.('.sc-resume-memo-editor'))return;
    let drewStrip=false;
    const list=body.querySelector('[data-reading-progress]');if(!list)return;list.replaceChildren();
    const ranked=rows().map(item=>{const ref=runtime.Z.Items.get(Number(item.id));if(!ref)return null;const entry=runtime.entry(ref),p=runtime.pageProgress(ref);return {item,ref,entry,p,seconds:Number(entry.seconds)||0};}).filter(Boolean);
@@ -6031,7 +6184,7 @@
    const moreHint=node('p',T('표가 옆으로 더 이어집니다. 가로로 밀어서 보세요.'),body,{class:'sc-muted sc-matrix-hint'});moreHint.hidden=true;
    // A table wider than the panel says so: a fade at the cut edge and a line under it, until the end is reached.
    const syncMore=()=>{const more=scroll.scrollWidth>scroll.clientWidth+2&&scroll.scrollLeft+scroll.clientWidth<scroll.scrollWidth-2;scroll.dataset.more=String(more);moreHint.hidden=!(scroll.scrollWidth>scroll.clientWidth+2);};
-   scroll.addEventListener('scroll',syncMore);win.requestAnimationFrame?.(syncMore);
+   scroll.addEventListener('scroll',syncMore);hostWin().requestAnimationFrame?.(syncMore);
    const table=node('table',null,scroll,{class:'sc-matrix'});
    table.dataset.fit=String(flip&&n<=4);
    // Figures are compared down a column, so they set flush right in tabular
@@ -6372,7 +6525,7 @@
     const acts=node('div',null,row,{class:'sc-hit-actions'});
     const shelf=mine||work.importedItem||null;
     if(!shelf&&work.doi&&typeof runtime.itemInOtherLibrary==='function'&&runtime.itemInOtherLibrary(work.doi,state.libraryID||undefined))node('span','다른 라이브러리에 있음',acts,{class:'sc-muted sc-held-elsewhere'});
-    if(shelf&&win.ZoteroPane?.selectItem)button('보기',()=>run(async()=>{await win.ZoteroPane.selectItem(shelf.id);message(`목록에서 선택했습니다 — ${String(shelf.getField?.('title')||work.title||'').slice(0,60)}`);}),acts,{title:'Zotero 목록에서 이 논문 선택'});
+    if(shelf&&win.ZoteroPane?.selectItem)button('보기',()=>run(async()=>{await win.ZoteroPane.selectItem(shelf.id);showMain();message(`목록에서 선택했습니다 — ${String(shelf.getField?.('title')||work.title||'').slice(0,60)}`);}),acts,{title:'Zotero 목록에서 이 논문 선택'});
     {/* An unread paper on the shelf can be put by for reading from here, newly added or not. */
      const panelItem=held||work.importedItem||(mine?{id:String(mine.id),key:mine.key,status:runtime.state?.(mine)?.status||'unread'}:null);
      if(panelItem&&panelItem.status!=='done'&&panelItem.status!=='reading'){
@@ -7069,7 +7222,7 @@
     const hidden=steps.filter(step=>step.key!=='tools').reduce((sum,step)=>sum+step.works.length+step.more.length,0)-sectionOf.size;
     const foot=node('div',null,list,{class:'sc-path-foot'});
     button(short?`전체 순서 보기 · ${hidden}편 더`:'짧게 보기',()=>run(async()=>{
-     const focused=doc.activeElement?.closest?.('[data-work]')?.dataset.work;
+     const focused=hostDoc().activeElement?.closest?.('[data-work]')?.dataset.work;
      state.pathDepth=short?'full':'min';await saveUI({pathDepth:state.pathDepth});
      drawPath(plan);
      // The toggle itself was redrawn: keep the reader where they were.
@@ -7187,7 +7340,7 @@
      const acts=node('div',null,body2,{class:'sc-hit-actions'});
      const mine=work.inLibrary&&work.doi&&typeof runtime.itemForDOI==='function'?runtime.itemForDOI(work.doi,state.libraryID||undefined):null;
      if(!work.inLibrary&&work.doi&&typeof runtime.itemInOtherLibrary==='function'&&runtime.itemInOtherLibrary(work.doi,state.libraryID||undefined))node('span','다른 라이브러리에 있음',acts,{class:'sc-muted sc-held-elsewhere'});
-     if(mine&&win.ZoteroPane?.selectItem)button('보기',()=>run(async()=>{await win.ZoteroPane.selectItem(mine.id);message(`목록에서 선택했습니다 — ${String(work.title||'').slice(0,60)}`);}),acts,{title:'Zotero 목록에서 이 논문 선택'});
+     if(mine&&win.ZoteroPane?.selectItem)button('보기',()=>run(async()=>{await win.ZoteroPane.selectItem(mine.id);showMain();message(`목록에서 선택했습니다 — ${String(work.title||'').slice(0,60)}`);}),acts,{title:'Zotero 목록에서 이 논문 선택'});
      if(!work.inLibrary&&work.doi){
       // A milestone worth reading is worth keeping: in, without leaving the panel.
       const add=button(importLabel(),()=>run(async()=>{
@@ -8580,11 +8733,11 @@
      const heads=[...(table?.querySelectorAll('thead th')||[])];
      if(!heads.length)return 8;
      let shown=heads.length;
-     try{shown=heads.filter(th=>win.getComputedStyle(th).display!=='none').length||heads.length;}catch(_){}
+     try{shown=heads.filter(th=>styleOf(th).display!=='none').length||heads.length;}catch(_){}
      return shown;
     };
     const cell=node('td',null,row,{colspan:String(columns())});
-    if(table&&typeof win.ResizeObserver==='function'){try{new win.ResizeObserver(()=>{const n=String(columns());if(cell.getAttribute('colspan')!==n)cell.setAttribute('colspan',n);}).observe(table);}catch(_){}}
+    if(table&&typeof (hostWin().ResizeObserver||win.ResizeObserver)==='function'){try{new (hostWin().ResizeObserver||win.ResizeObserver)(()=>{const n=String(columns());if(cell.getAttribute('colspan')!==n)cell.setAttribute('colspan',n);}).observe(table);}catch(_){}}
     const panel=node('div',null,cell,{class:'sc-watch-expand-body',tabindex:'-1',role:'region','aria-label':T(`${person.name} 상세`)});
     tr.after(row);
     // Opened by a press on the row: the row goes to the top of the scroll area with its panel under it.
@@ -9650,7 +9803,7 @@
     if(!el.isConnected||!body.contains(el)){scrolledInside.delete(el);continue;}
     if(el.scrollTop||el.scrollLeft)place.inner.push({key:scrollerKey(el),top:el.scrollTop||0,left:el.scrollLeft||0});
    }
-   const active=doc.activeElement;
+   const active=hostDoc().activeElement;
    if(active&&active!==body&&body.contains(active)){
     place.focus=controlKey(active);
     if(typeof active.selectionStart==='number')place.focus.selection=[active.selectionStart,active.selectionEnd];
@@ -9688,8 +9841,8 @@
    }
    for(const row of place.inner){const el=findScroller(row.key);if(!el)continue;if(row.top)el.scrollTop=row.top;if(row.left)el.scrollLeft=row.left;}
    if(place.focus){
-    const active=doc.activeElement;
-    if(!active||active===doc.body||active===doc.documentElement||!active.isConnected||active===body){
+    const active=hostDoc().activeElement;
+    if(!active||active===hostDoc().body||active===hostDoc().documentElement||!active.isConnected||active===body){
      const el=findControl(place.focus)||body;
      try{el.focus?.({preventScroll:true});}catch(_){}
      if(place.focus.selection&&el!==body&&typeof el.setSelectionRange==='function')try{el.setSelectionRange(...place.focus.selection);}catch(_){}
@@ -9784,7 +9937,7 @@
   function readingTick(){
    if(disposed||panel.hidden||state.tab!=='reading')return;
    const wait=readingTickAt+10000-Date.now();
-   const busy=()=>!!doc.activeElement?.closest?.('[data-reading-progress]');
+   const busy=()=>!!hostDoc().activeElement?.closest?.('[data-reading-progress]');
    if(wait<=0&&!busy()){readingTickAt=Date.now();refreshReading();return;}
    if(readingTickTimer)return;
    readingTickTimer=win.setTimeout(()=>{readingTickTimer=null;readingTick();},Math.max(wait,2000));
@@ -9828,7 +9981,7 @@
      each pause, and a long list jumped back to the top. While the reader is
      typing in the panel the reload waits, and runs when they leave the field. */
   let reloadPending=false;
-  const typing=()=>{const a=doc.activeElement;return !!a&&panel.contains(a)&&(a.localName==='textarea'||a.isContentEditable===true||(a.localName==='input'&&/^(text|search|)$/.test(a.getAttribute('type')||'')));};
+  const typing=()=>{const a=hostDoc().activeElement;return !!a&&panel.contains(a)&&(a.localName==='textarea'||a.isContentEditable===true||(a.localName==='input'&&/^(text|search|)$/.test(a.getAttribute('type')||'')));};
   /* A notifier reload never rebuilds a memo under the reader: it waits while an editor has an autosave waiting or a save running,
      re-checks after load()'s own lookups (they can take long), and after about 5 s it goes ahead anyway (every unsaved input is
      already a draft, and the panel must not stop refreshing). */
@@ -9852,6 +10005,8 @@
    for(const controller of [...worksFetches]){try{controller.abort();}catch(_){}}worksFetches.clear();
    graphResize?.disconnect?.();if(graphResizeTimer)win.clearTimeout(graphResizeTimer);
    if(tabID){const id=tabID;tabID=null;closingSelf=true;moveBack();try{win.Zotero_Tabs.close(id);}catch(_){}closingSelf=false;}
+   if(away){try{comeHome();}catch(error){runtime.Z.logError?.(error);}}
+   try{navObserver?.disconnect?.();}catch(_){}
    // An edit typed a moment ago is still waiting out its timer. Closing the
    // panel must write it, not discard it.
    for(const entry of memoFields)Promise.resolve(entry.flush()).catch(error=>runtime.Z.logError?.(error));
@@ -9862,7 +10017,7 @@
   // can keep reading while the columns fill in behind them.
   const setStatus=value=>{if(!disposed)message(value);};
   const notify=(text,{error=false,full=''}={})=>{if(disposed)return;message(text,error);status.title=full&&full!==text?full:'';return panel.hidden?toggle(true):undefined;};
-  return {draftStore:{put:(key,text,base,owner,itemID)=>updateDraft(key,text,base,owner,itemID),count:()=>Object.keys(memoStore()).length,texts:()=>Object.values(memoStore()).map(r=>r.text)},memoEditorState:()=>[...body.querySelectorAll('textarea[data-memo-item]')].filter(e=>e.isConnected).map(e=>memoBindings.get(e)?.state?.()).filter(Boolean),filters:{rules:()=>activeRules(),set:list=>{setRules(model.cleanRules(list));return render();},open:()=>{setFiltersOpen(true);},edit:kind=>openRuleEditor({id:newRuleID(),kind,mode:ruleMode,...ruleDefaults(kind)},false,null),editor:()=>ruleDraft},toggle,load,render,refreshReading,refreshMetrics,applyPreferences,destroy,panel,state,setStatus,notify,flushSearch:applySearch,dock:()=>dock({save:false}),undock:()=>undock({save:false}),docked:()=>!!tabID,dockError:()=>dockError,show:async (tab,focus)=>{navigationEpoch++;if(TABS.some(t=>t[0]===tab))state.tab=tab;if(tab==='journals'&&/^journal:/.test(String(focus||''))){state.journalBrowser='openalex';state.journalView=Object.assign(state.journalView||{sort:'if',field:'',pick:{domain:'',field:'',subfield:''},grouped:false,open:new Set(),scope:'library',page:0},{query:String(focus).slice(8),page:0});focus='';}state.focus=focus||'';await toggle(true);if(hiddenTabs().has(tab))message('숨겨진 탭입니다. 스타일 편집에서 켜세요.',true);}};
+  return {draftStore:{put:(key,text,base,owner,itemID)=>updateDraft(key,text,base,owner,itemID),count:()=>Object.keys(memoStore()).length,texts:()=>Object.values(memoStore()).map(r=>r.text)},memoEditorState:()=>[...body.querySelectorAll('textarea[data-memo-item]')].filter(e=>e.isConnected).map(e=>memoBindings.get(e)?.state?.()).filter(Boolean),filters:{rules:()=>activeRules(),set:list=>{setRules(model.cleanRules(list));return render();},open:()=>{setFiltersOpen(true);},edit:kind=>openRuleEditor({id:newRuleID(),kind,mode:ruleMode,...ruleDefaults(kind)},false,null),editor:()=>ruleDraft},toggle,load,render,refreshReading,refreshMetrics,applyPreferences,destroy,panel,state,setStatus,notify,flushSearch:applySearch,dock:()=>dock({save:false}),undock:()=>undock({save:false}),docked:()=>!!tabID,dockError:()=>dockError,detach:()=>detach(),comeHome:()=>{if(away)comeHome();},detached:()=>isAway(),detachError:()=>awayError,panelCSS:text=>{for(const made of awayNodes)if(made.localName==='style')made.textContent=String(text||'');},show:async (tab,focus)=>{navigationEpoch++;if(TABS.some(t=>t[0]===tab))state.tab=tab;if(tab==='journals'&&/^journal:/.test(String(focus||''))){state.journalBrowser='openalex';state.journalView=Object.assign(state.journalView||{sort:'if',field:'',pick:{domain:'',field:'',subfield:''},grouped:false,open:new Set(),scope:'library',page:0},{query:String(focus).slice(8),page:0});focus='';}state.focus=focus||'';await toggle(true);if(hiddenTabs().has(tab))message('숨겨진 탭입니다. 스타일 편집에서 켜세요.',true);}};
  }
  const api={attach,TABS};root.CustomStyleWorkbench=api;if(typeof module!=='undefined'&&module.exports)module.exports=api;
 })(globalThis);

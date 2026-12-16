@@ -4,7 +4,7 @@ const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 // checkout that has not been built yet still finds the file under its own name.
 const shipped=name=>{const open=path.join(root,'data',name.replace(/\.json$/,'.open.json'));
  return fs.existsSync(open)?open:path.join(root,'data',name);};
-async function boot({failJCR=false,invalidJCR=false,licensed=null}={}){
+async function boot({failJCR=false,invalidJCR=false,licensed=null,chrome=null}={}){
  const prefs=new Map(),columns=new Map(),observers=new Map(),registered=new Set(),writes=[],errors=[],debug=[],loaded=[],attached=[],started=[],timers=[];let next=1;
  const Z={initializationPromise:Promise.resolve(),DataDirectory:{dir:'/isolated/data'},Libraries:{userLibraryID:1,get:()=>({editable:true})},Reader:{_readers:[]},getMainWindows:()=>[{testWindow:true}],getMainWindow:()=>null,debug:value=>debug.push(value),logError:e=>errors.push(e),
   Prefs:{get:k=>prefs.get(k),set:(k,v)=>prefs.set(k,v),registerObserver:(k,fn)=>{const id=next++;observers.set(id,{k,fn});return id;},unregisterObserver:id=>observers.delete(id)},
@@ -29,12 +29,29 @@ async function boot({failJCR=false,invalidJCR=false,licensed=null}={}){
    prototype.addWindow=function(window){attached.push({window,catalog:this.jcrCatalog,browser:this.jcrBrowser});};
   }
  }},obs:{addObserver:o=>registered.add(o),removeObserver:o=>registered.delete(o)}};
+ // Gecko's own way of giving a plugin a chrome:// address, which a window of its own needs. Only when asked for:
+ // without it the plugin must still start, and say the panel has no window to open.
+ if(chrome){
+  context.Components={classes:{'@mozilla.org/addons/addon-manager-startup;1':{getService:iface=>{assert.equal(iface,'amIAddonManagerStartup');
+   return {registerChrome:(uri,entries)=>{if(chrome.fail)throw new Error('chrome refused');chrome.registered.push([uri.spec,entries]);return {destruct:()=>{chrome.destructed++;}};}};}}},interfaces:{amIAddonManagerStartup:'amIAddonManagerStartup'}};
+  context.Services.io={newURI:spec=>({spec})};
+ }
  vm.runInContext(fs.readFileSync(path.join(root,'prefs.js'),'utf8'),context);vm.runInContext(fs.readFileSync(path.join(root,'bootstrap.js'),'utf8'),context);
  await vm.runInContext("startup({id:'style-custom@sungjaeyoon.dev',version:'0.8.0',rootURI:'file:///plugin/'})",context);
  return {Z,context,columns,observers,registered,writes,errors,debug,loaded,attached,started,timers};
 }
 test('Gecko-like bootstrap loads the openly licensed catalog before startup or window attachment without UI',async()=>{
- const {Z,context,columns,observers,registered,writes,errors,loaded,attached,started}=await boot();
+ const chrome={registered:[],destructed:0};
+ const {Z,context,columns,observers,registered,writes,errors,debug,loaded,attached,started}=await boot({chrome});
+ // The panel's own window: the address is registered before the runtime is made, and the runtime is told.
+ // (Compared as text: the entries were made inside the plugin's own context, where an Array is another Array.)
+ assert.equal(JSON.stringify(chrome.registered),JSON.stringify([['file:///plugin/manifest.json',[['content','style-custom','file:///plugin/content/']]]]));
+ assert.equal(Z.StyleCustom.chromeRegistered,true);
+ // How long each part of the start took, for the debug log: the three journal tables are indexed on Zotero's own thread.
+ const timings=Z.StyleCustom.startupTimings;
+ for(const part of ['catalog','registry','registryIndex','categories','categoriesIndex','start','windows','total'])assert.equal(typeof timings[part],'number',part);
+ assert.ok(timings.total>=timings.start);
+ assert.ok(debug.some(message=>/^Style Custom: started in \d+ ms \(catalog \d+, /.test(message)));
  assert.equal(columns.size,29);assert.equal(Z.StyleCustom.Workbench.TABS.length,19);assert.equal(typeof Z.StyleCustom.readerTools.setVerticalTabs,'function');assert.equal(typeof Z.StyleCustom.libraryService.graph,'function');assert.equal(registered.size,1);assert.equal(writes.length,0);
  // What ships is what may be passed on. Nothing licensed travels in the archive.
  const packaged=JSON.parse(fs.readFileSync(shipped('journal-catalog.json'),'utf8'));
@@ -47,6 +64,7 @@ test('Gecko-like bootstrap loads the openly licensed catalog before startup or w
  assert.ok(loaded.indexOf('jcr-categories.js')<loaded.indexOf('workbench.js'));assert.ok(loaded.indexOf('jcr-browser.js')<loaded.indexOf('workbench.js'));
  assert.equal(started[0].catalog,Z.StyleCustom.jcrCatalog);assert.equal(attached[0].catalog,Z.StyleCustom.jcrCatalog);assert.equal(typeof attached[0].browser.mount,'function');
  await vm.runInContext('shutdown()',context);assert.equal(columns.size,0);assert.equal(observers.size,0);assert.equal(registered.size,0);assert.equal(Z.StyleCustom,undefined);assert.equal(errors.length,0);
+ assert.equal(chrome.destructed,1,'the address is given back when the plugin stops');
 });
 
 test("a reader's own licensed catalog wins over the one in the archive",async()=>{
@@ -59,7 +77,11 @@ test("a reader's own licensed catalog wins over the one in the archive",async()=
   groups:[{key:'G',name:'G',categoryCount:1,journalCount:1,citableItems:1,categoryKeys:['C']}],
   categories:[{key:'C',name:'C',groupKeys:['G'],editions:['SCIE'],journalCount:1,citableItems:1,totalCitations:1,medianJIF:1.5}],
   journals:[{key:'j1',title:'Journal of Invented Results',abbreviation:'J INVENT RES',issns:['0000-0019'],keyKind:'local-issn-and-exact-title',categoryKeys:['C'],editions:['SCIE'],jif:1.5,jifDisplay:'1.5',year:2026}]}};
- const {Z,context,errors}=await boot({licensed});
+ // A Zotero that will not give the address: the plugin starts all the same, and the panel knows it has no window to open.
+ const chrome={registered:[],destructed:0,fail:true};
+ const {Z,context,errors,debug}=await boot({licensed,chrome});
+ assert.equal(Z.StyleCustom.chromeRegistered,false);
+ assert.ok(debug.some(message=>message.includes('chrome address not registered: chrome refused')));
  assert.equal(Z.StyleCustom.jcrCatalog.source.provider,'Clarivate');
  assert.equal(Z.StyleCustom.jcrCatalog.journals.length,1);
  assert.equal(Z.StyleCustom.journalLayers['jcr-categories.json'],'local');
@@ -70,6 +92,7 @@ test('missing or invalid catalog data stays unavailable without substituting the
  for(const options of [{failJCR:true},{invalidJCR:true}]){
   const {Z,context,columns,errors,debug}=await boot(options);
   assert.equal(Z.StyleCustom.jcrCatalog,null);assert.ok(Z.StyleCustom.jcrCatalogError);assert.equal(columns.size,29);
+  assert.equal(Z.StyleCustom.chromeRegistered,false,'no Components here: nothing registered, nothing thrown');
   assert.ok(debug.some(message=>message.includes('journal category catalog not loaded')));
   assert.ok(vm.runInContext('CustomStyleJournalIdentity.registryRanked().length',context)>0,'the registry is still loaded');
   await vm.runInContext('shutdown()',context);assert.equal(errors.length,0);

@@ -218,7 +218,16 @@
     });
   }
 
-  async function run(Zotero, runtime, {network = true, repair = false, fill = false, shots = false, seed = '', reader = false, readerAI = false} = {}) {
+  /* The check opens the panel on every tab, many times over. None of that may put a window on
+     the reader's screen, so while it runs the panel stays inside Zotero's window whatever the
+     「작업 패널을 별도 창으로 열기」 setting says (workbench.js reads runtime.selfChecking). */
+  async function run(Zotero, runtime, options = {}) {
+    const before = runtime.selfChecking;
+    runtime.selfChecking = true;
+    try { return await check(Zotero, runtime, options); }
+    finally { runtime.selfChecking = before; }
+  }
+  async function check(Zotero, runtime, {network = true, repair = false, fill = false, shots = false, seed = '', reader = false, readerAI = false} = {}) {
     const results = [];
     const win = Zotero.getMainWindow && Zotero.getMainWindow();
     const doc = win && win.document;
@@ -1538,6 +1547,8 @@
     const passed = results.filter(row => row.pass).length;
     return {
       version: runtime.version, when: new Date().toISOString(),
+      // How long each part of this Zotero start took, in ms (bootstrap.js): the one figure about loading that only the real app can give.
+      startup: runtime.startupTimings || null,
       passed, failed: results.length - passed, results
     };
   }

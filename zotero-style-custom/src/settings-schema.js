@@ -617,7 +617,18 @@
       "min": 0,
       "max": 200,
       "step": 1,
-      "description": "문헌 목록의 모든 열을 이 너비까지 좁힐 수 있습니다. 0이면 열마다 정해진 기본값(IF 같은 숫자 열 52px, 나머지 66px)을 씁니다. 열이 많아 창이 좁을 때 36~48 정도로 낮추고, 열 경계를 끌거나 두 번 눌러 내용에 맞추세요. 30보다 작은 값은 30으로 봅니다."
+      "description": "문헌 목록의 열을 끌어서 좁힐 수 있는 한계입니다. 0이면 Zotero가 그릴 수 있는 가장 좁은 너비(30px)까지 줄어듭니다. 좁아진 열은 핵심만 남깁니다(상태는 동그라미, 날짜는 연월일, 피인용은 숫자). 30보다 작은 값은 30으로 봅니다."
+    },
+    {
+      "key": "columnFitMax",
+      "category": "columns",
+      "label": "열 맞춤 최대 너비 (px)",
+      "type": "number",
+      "default": 180,
+      "min": 0,
+      "max": 600,
+      "step": 10,
+      "description": "열을 내용에 맞출 때 기관명·저널명처럼 긴 글은 이 너비까지만 넓힙니다. 같은 열 경계를 한 번 더 두 번 누르면 내용 전체가 보이도록 넓어지고, 다시 누르면 돌아옵니다. 0이면 제한하지 않습니다."
     },
     {
       "key": "customFields",
@@ -679,6 +690,14 @@
       "min": 5,
       "max": 300,
       "step": 1
+    },
+    {
+      "key": "workbenchWindow",
+      "category": "views",
+      "label": "작업 패널을 별도 창으로 열기",
+      "type": "boolean",
+      "default": true,
+      "description": "켜면 연구 작업 패널이 Zotero 창과 따로 움직이는 창으로 열립니다. 창은 끌어서 옮기고 가장자리로 크기를 조절하며, 닫은 자리와 크기를 기억합니다. 끄면 예전처럼 Zotero 창 위에 떠서 열립니다. 패널 오른쪽 위의 창 버튼으로도 바꿀 수 있습니다."
     },
     {
       "key": "workbenchDensity",
@@ -1068,7 +1087,8 @@
       "category": "columns",
       "label": "마우스를 올린 열 강조",
       "type": "boolean",
-      "default": true
+      "default": false,
+      "description": "켜면 마우스가 있는 열 전체와 그 칸을 파란색으로 표시합니다. 기본은 꺼짐입니다."
     },
     {
       "key": "hoverDelay",
@@ -1388,7 +1408,7 @@
       "type": "action",
       "default": null,
       "action": "fitColumns",
-      "description": "지금 보이는 열을 각각 내용 너비로 줄이고, 남는 자리는 제목 열에 줍니다. 열 경계를 Shift를 누른 채 두 번 눌러도 같습니다. 열이 그래도 창보다 넓으면 목록이 옆으로 스크롤됩니다."
+      "description": "지금 보이는 열을 각각 핵심 내용 너비로 줄이고(날짜는 연월일, 상태는 동그라미, 긴 글은 열 맞춤 최대 너비까지), 남는 자리는 제목 열에 줍니다. 열 경계를 Shift를 누른 채 두 번 눌러도 같습니다. 열이 그래도 창보다 넓으면 목록이 옆으로 스크롤됩니다."
     },
     {
       "key": "update-citations",

@@ -14,7 +14,29 @@
   // title on an old paper is sent to the new one (Biotechnology for Biofuels is
   // now "... and Bioproducts", Journal of General Microbiology is Microbiology).
   const SPELLED={'biotechnology for biofuels':'biotechnology for biofuels and bioproducts','bmc evolutionary biology':'bmc ecology and evolution','molecular and general genetics mgg':'molecular genetics and genomics','molecular and general genetics':'molecular genetics and genomics','journal of general microbiology':'microbiology sgm','european journal of biochemistry':'febs journal','journal of applied bacteriology':'journal of applied microbiology','genome announcements':'microbiology resource announcements','agricultural and biological chemistry':'bioscience biotechnology and biochemistry','biotechnology techniques':'biotechnology letters','standards in genomic sciences':'environmental microbiome','current protocols in molecular biology':'current protocols','bioelectrochemistry and bioenergetics':'bioelectrochemistry','angewandte chemie':'angewandte chemie international edition','acta crystallographica section f structural biology and crystallization communications':'acta crystallographica section f structural biology communications','acta crystallographica section f':'acta crystallographica section f structural biology communications','frontiers in bioscience':'frontiers in bioscience landmark','proceedings of the national academy of sciences':'proceedings of the national academy of sciences of the united states of america','pnas':'proceedings of the national academy of sciences of the united states of america'};
-  function plain(value) { return String(value || '').normalize('NFKC').toLowerCase().replace(/&/g,' and ').replace(/[^\p{L}\p{N}]+/gu,' ').trim().replace(/\s+/g,' ').replace(/^the /,''); }
+  /* Building the index reads ninety thousand journals, and each title and ISSN was normalised
+     three times on the way (the key that drops duplicates, the check, the index itself): most of
+     a second of Zotero's start, twice. Inside memoized() an answer is kept for the length of that
+     one call and dropped with it, so nothing stays in memory afterwards. */
+  let memo=null;
+  function memoized(fn) {
+    if(memo)return fn();
+    memo={plain:new Map(),issn:new Map()};
+    try{return fn();}finally{memo=null;}
+  }
+  const ASCII=/^[\x00-\x7f]*$/;
+  function plainOf(value) {
+    const raw=String(value || '');
+    // Plain ASCII is already in normal form and its letters and digits are a-z and 0-9: the same answer without the Unicode tables.
+    if(ASCII.test(raw))return raw.toLowerCase().replace(/&/g,' and ').replace(/[^a-z0-9]+/g,' ').trim().replace(/^the /,'');
+    return raw.normalize('NFKC').toLowerCase().replace(/&/g,' and ').replace(/[^\p{L}\p{N}]+/gu,' ').trim().replace(/\s+/g,' ').replace(/^the /,'');
+  }
+  function plain(value) {
+    if(!memo||typeof value!=='string')return plainOf(value);
+    let out=memo.plain.get(value);
+    if(out===undefined){out=plainOf(value);memo.plain.set(value,out);}
+    return out;
+  }
   function name(value) { const key=plain(value); return SPELLED[key]||key; }
   /* The year the successor title began, for the titles SPELLED sends to a new
      name. A paper older than that was published in a different journal, so the
@@ -28,11 +50,31 @@
     const left=tokens(a),right=tokens(b);
     return left.some(x=>right.some(y=>x.startsWith(y)||y.startsWith(x)));
   }
-  function issn(value) {
+  function issnOf(value) {
     const s=String(value||'').toUpperCase().replace(/[^0-9X]/g,'');
     if(!/^\d{7}[\dX]$/.test(s))return null;
-    const sum=[...s.slice(0,7)].reduce((n,c,i)=>n+Number(c)*(8-i),0)+(s[7]==='X'?10:Number(s[7]));
+    let sum=s[7]==='X'?10:s.charCodeAt(7)-48;
+    for(let i=0;i<7;i++)sum+=(s.charCodeAt(i)-48)*(8-i);
     return sum%11===0?s:null;
+  }
+  function issn(value) {
+    if(!memo||typeof value!=='string')return issnOf(value);
+    let out=memo.issn.get(value);
+    if(out===undefined){out=issnOf(value);memo.issn.set(value,out);}
+    return out;
+  }
+  /* The same few hosts and the same few dates stand on every record of a catalogue: each is
+     judged once. Both tables stay small (a host or a date string per entry) and are capped. */
+  const hostVerdicts=new Map(),dateVerdicts=new Map();
+  function hostAllowed(host) {
+    let out=hostVerdicts.get(host);
+    if(out===undefined){out=hosts.test(host);if(hostVerdicts.size>2000)hostVerdicts.clear();hostVerdicts.set(host,out);}
+    return out;
+  }
+  function dateSound(text) {
+    let out=dateVerdicts.get(text);
+    if(out===undefined){out=/^\d{4}-\d{2}-\d{2}$/.test(text)&&Number.isFinite(Date.parse(text));if(dateVerdicts.size>2000)dateVerdicts.clear();dateVerdicts.set(text,out);}
+    return out;
   }
   function valid(record) {
     const url=/^https:\/\/([a-z0-9.-]+)(?:\/[^\s]*)?$/i.exec(String(record.sourceURL||''));
@@ -41,16 +83,18 @@
       && Array.isArray(record.issns) && record.issns.every(i=>!!issn(i))
       && typeof record.impactFactor==='number' && Number.isFinite(record.impactFactor) && record.impactFactor>=0 && record.impactFactor<1000
       && (record.year===null || Number.isInteger(record.year) && record.year>=2000 && record.year<=new Date().getFullYear())
-      && hosts.test(url[1])
-      && /^\d{4}-\d{2}-\d{2}$/.test(record.checkedAt) && Number.isFinite(Date.parse(record.checkedAt));
+      && hostAllowed(url[1])
+      && dateSound(String(record.checkedAt));
   }
-  function create(records=[]) {
+  function create(records=[]) { return memoized(()=>build(records)); }
+  function build(records) {
     const titles=new Map(), ids=new Map(), all=[];
     const put=(map,key,r)=>{if(!key)return;if(!map.has(key))map.set(key,[]);map.get(key).push(r);};
     for(const original of records) {
       if(!valid(original))throw new Error('Invalid verified IF catalog entry: '+original?.title);
       const r={...original,aliases:[...original.aliases],issns:[...original.issns]};all.push(r);
-      for(const title of [r.title,...r.aliases])put(titles,name(title),r);
+      put(titles,name(r.title),r);
+      for(const title of r.aliases)put(titles,name(title),r);
       for(const id of r.issns)put(ids,issn(id),r);
     }
     function choose(matches) {
@@ -163,6 +207,6 @@
     const newest=Math.max(...found.map(r=>r.year));const values=found.filter(r=>r.year===newest);
     return values.length && new Set(values.map(v=>v.impactFactor)).size===1?values[0]:null;
   }
-  const api={name,issn,valid,create,parsePage,RENAMES};root.CustomStyleJournals=api;
+  const api={name,issn,valid,create,memoized,parsePage,RENAMES};root.CustomStyleJournals=api;
   if(typeof module!=='undefined'&&module.exports)module.exports=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

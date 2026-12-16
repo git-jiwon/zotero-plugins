@@ -2085,7 +2085,8 @@ test('following an author adds them to the panel and surfaces what is new next t
 test('window chrome is icons, but every one still says what it does',async()=>{
  const f=fixture();await f.bench.toggle(true);
  const chrome=[...f.bench.panel.querySelectorAll('.sc-header-actions button')];
- assert.equal(chrome.length,5);
+ // density, tab, own window, maximise, find, close
+ assert.equal(chrome.length,6);
  for(const button of chrome){
   assert.ok(button.textContent.trim().length<=2,'chrome should be a glyph, not a sentence: '+button.textContent);
   // A glyph with no name is unusable by anyone who cannot see it.
@@ -2118,7 +2119,7 @@ test('a journal is listed once, and its impact factor is stated once',async()=>{
 test('chrome icons share one grid and one stroke, so they read as a set',async()=>{
  const f=fixture();await f.bench.toggle(true);
  const icons=[...f.bench.panel.querySelectorAll('.sc-header-actions button svg')];
- assert.equal(icons.length,5,'each chrome button should carry a drawn icon, not a text glyph');
+ assert.equal(icons.length,6,'each chrome button should carry a drawn icon, not a text glyph');
  for(const svg of icons){
   // Unicode glyphs come from different blocks and land at different optical
   // sizes; a shared viewBox and stroke is what makes them look like one set.
@@ -2150,7 +2151,7 @@ test('the toolbar button survives a document that rejects innerHTML on SVG',asyn
   assert.ok(toolbarButton,'attach must reach the toolbar button');
   assert.match(toolbarButton.getAttribute('image'),/style-custom-toolbar\.svg$/);
   // The header icons must still be drawn, not silently skipped.
-  assert.equal(f.bench.panel.querySelectorAll('.sc-header-actions button svg').length,5);
+  assert.equal(f.bench.panel.querySelectorAll('.sc-header-actions button svg').length,6);
   f.bench.destroy();
  } finally {
   if(original)Object.defineProperty(proto,'innerHTML',original);
@@ -10052,5 +10053,167 @@ test('확인 필요 says why each paper is held: no affiliation, a place only on
  assert.match(f.bench.panel.querySelector('.sc-namesake-group').textContent,/ORCID/);
  const yes=[...f.bench.panel.querySelectorAll('.sc-namesake-confirm')][0];
  assert.equal(yes.getAttribute('data-writes'),'cache','본인 논문 writes the cache: the self-check never presses it');
+ f.bench.destroy();
+});
+
+/* ---- the panel in a window of its own ------------------------------------------------- */
+// A stand-in for content/workbench-window.xhtml as Zotero would have loaded it.
+function ownWindow(){
+ const {window:other,document:otherDoc}=parseHTML('<html id="style-custom-workbench-window"><head></head><body></body></html>');
+ Object.defineProperty(otherDoc,'readyState',{configurable:true,get:()=>'complete'});
+ const seen={focus:0,close:0};
+ other.closed=false;
+ other.focus=()=>{seen.focus++;};
+ // Closing a real window unloads its document first; the panel has to be out by then.
+ other.close=()=>{if(other.closed)return;seen.close++;other.dispatchEvent(new other.Event('unload'));other.closed=true;};
+ return {other,otherDoc,seen};
+}
+function windowFixture(){
+ const f=fixture();
+ const opened=[];
+ f.runtime.chromeRegistered=true;
+ f.win.openDialog=(url,name,features,args)=>{const made=ownWindow();opened.push({url,name,features,args,...made});return made.other;};
+ return {f,opened};
+}
+const waitFor=async(test,ms=3000)=>{const end=Date.now()+ms;while(Date.now()<end){if(test())return true;await new Promise(r=>setTimeout(r,20));}return test();};
+
+test('the panel opens in a window of its own: the same element, moved, with its sheets',async()=>{
+ const {f,opened}=windowFixture();
+ const home=f.bench.panel.parentNode;
+ await f.bench.toggle(true);
+ assert.equal(opened.length,1,'one window was asked for');
+ assert.equal(opened[0].url,'chrome://style-custom/content/workbench-window.xhtml');
+ assert.match(opened[0].features,/\bchrome\b/);assert.match(opened[0].features,/resizable/);assert.match(opened[0].features,/dialog=no/);
+ // The system frames it: no size or place is forced, so the place Zotero remembers for it is used.
+ assert.doesNotMatch(opened[0].features,/width=|height=|left=|top=/);
+ const top=opened[0].otherDoc.documentElement;
+ assert.ok(f.bench.panel.parentNode===top,'the panel itself is in that window, not a copy');
+ assert.equal(f.bench.panel.dataset.docked,'window');
+ assert.equal(f.bench.panel.hidden,false);
+ assert.equal(f.bench.detached(),true);
+ const sheets=[...top.querySelectorAll('link')].map(link=>link.getAttribute('href'));
+ assert.deepEqual(sheets,['file:///plugin/content/workbench.css','file:///plugin/content/jcr-browser.css'],'the panel brings its own sheets');
+ assert.ok(opened[0].seen.focus>=1,'and the window is brought forward');
+ assert.ok(f.body().textContent.includes('Paper Alpha'),'the panel is drawn there');
+ // The toolbar button, pressed again, brings the window forward instead of closing it.
+ const before=opened[0].seen.focus;
+ await f.bench.toggle();
+ assert.equal(f.bench.panel.hidden,false);assert.equal(opened[0].seen.focus,before+1);assert.equal(opened[0].seen.close,0);
+ // Closing the window from its own frame is closing the panel.
+ opened[0].other.dispatchEvent(new opened[0].other.Event('unload'));opened[0].other.closed=true;
+ await settle();
+ assert.ok(f.bench.panel.parentNode===home,'the panel is back in Zotero\'s window');
+ assert.equal(f.bench.panel.hidden,true);
+ assert.equal(f.bench.panel.dataset.docked,undefined);
+ assert.equal(f.bench.detached(),false);
+ assert.equal(top.querySelectorAll('link').length,0,'nothing is left behind in the window');
+ // And it opens again, in a new window.
+ await f.bench.toggle(true);
+ assert.equal(opened.length,2);assert.ok(f.bench.panel.parentNode===opened[1].otherDoc.documentElement);
+ // Closed from the panel's side, the window goes with it.
+ await f.bench.toggle(false);
+ assert.equal(opened[1].seen.close,1);assert.ok(f.bench.panel.parentNode===home);assert.equal(f.bench.panel.hidden,true);
+ f.bench.destroy();
+});
+
+test('a self-check, a setting turned off, or a missing chrome address keeps the panel inside Zotero\'s window',async()=>{
+ {
+  const {f,opened}=windowFixture();
+  f.runtime.selfChecking=true;
+  await f.bench.toggle(true);
+  assert.equal(opened.length,0,'the self-check may not put a window on the screen');
+  assert.equal(f.bench.panel.hidden,false);assert.equal(f.bench.detached(),false);
+  f.bench.destroy();
+ }
+ {
+  const {f,opened}=windowFixture();
+  const pref=f.runtime.pref;f.runtime.pref=(key,fallback)=>key==='workbenchWindow'?false:pref(key,fallback);
+  await f.bench.toggle(true);
+  assert.equal(opened.length,0,'the reader turned it off');
+  assert.equal(f.bench.panel.hidden,false);
+  f.bench.destroy();
+ }
+ {
+  const {f,opened}=windowFixture();
+  f.runtime.chromeRegistered=false;
+  await f.bench.toggle(true);
+  assert.equal(opened.length,0,'without the chrome address there is no window to open');
+  assert.equal(f.bench.panel.hidden,false);
+  assert.equal(f.bench.panel.querySelector('.sc-window').hidden,true,'and no button offers one');
+  f.bench.destroy();
+ }
+});
+
+test('a window that will not open leaves the panel where it always was, and says so once',async()=>{
+ const f=fixture();let asked=0;
+ f.runtime.chromeRegistered=true;
+ f.win.openDialog=()=>{asked++;throw new Error('no such chrome package');};
+ await f.bench.toggle(true);
+ assert.equal(asked,1);
+ assert.equal(f.bench.panel.hidden,false,'the panel still opens');
+ assert.ok(f.bench.panel.parentNode===f.doc.documentElement);
+ assert.equal(f.bench.detached(),false);
+ assert.match(f.bench.panel.querySelector('.sc-status').textContent,/별도 창을 열 수 없습니다/);
+ assert.match(f.bench.detachError(),/no such chrome package/);
+ await f.bench.toggle(false);await f.bench.toggle(true);
+ assert.equal(asked,1,'it is not tried again on every open');
+ assert.equal(f.bench.panel.hidden,false);
+ f.bench.destroy();
+});
+
+test('the window button moves an open panel out and back, and remembers the choice',async()=>{
+ const {f,opened}=windowFixture();
+ const set=[];f.runtime.setSetting=async(key,value)=>{set.push([key,value]);};
+ f.runtime.selfChecking=true;           // opened inside Zotero's window first
+ await f.bench.toggle(true);
+ f.runtime.selfChecking=false;
+ const button=f.bench.panel.querySelector('.sc-window');
+ assert.equal(button.hidden,false);assert.equal(button.getAttribute('aria-pressed'),'false');
+ assert.equal(button.getAttribute('data-opens'),'window','it opens a window and says so');
+ button.click();
+ assert.ok(await waitFor(()=>f.bench.detached()),'the panel moved out');
+ await settle();
+ assert.deepEqual(set,[['workbenchWindow',true]]);
+ assert.ok(f.bench.panel.parentNode===opened[0].otherDoc.documentElement);
+ assert.equal(button.getAttribute('aria-pressed'),'true');
+ assert.equal(f.bench.panel.hidden,false);
+ button.click();
+ assert.ok(await waitFor(()=>!f.bench.detached()),'and back');
+ await settle();
+ assert.deepEqual(set,[['workbenchWindow',true],['workbenchWindow',false]]);
+ assert.ok(f.bench.panel.parentNode===f.doc.documentElement);
+ assert.equal(f.bench.panel.hidden,false,'still open, inside Zotero\'s window');
+ assert.equal(opened[0].seen.close,1);
+ f.bench.destroy();
+});
+
+test('destroying the panel closes its window',async()=>{
+ const {f,opened}=windowFixture();
+ await f.bench.toggle(true);
+ assert.equal(f.bench.detached(),true);
+ f.bench.destroy();
+ assert.equal(opened[0].seen.close,1);
+ assert.equal(f.bench.panel.isConnected,false);
+});
+
+test('the fill button is always in the header, runs the whole-library fill and stops it on a second press',async()=>{
+ const f=fixture();let stopped=0;const gate=deferred();
+ f.runtime.backfilling=null;
+ f.runtime.runBackfill=()=>{f.runtime.backfilling=gate.promise.finally(()=>{f.runtime.backfilling=null;});return f.runtime.backfilling;};
+ f.runtime.stopBackfill=()=>{stopped++;};
+ f.runtime.backfillSummary=()=>'인용 목록: 3편';
+ await f.bench.toggle(true);
+ const button=f.bench.panel.querySelector('.sc-fill-all');
+ assert.ok(button,'the button exists without opening 자료 점검');
+ assert.equal(button.hidden,false);
+ assert.equal(button.textContent,'빈 칸 채우기');
+ assert.equal(button.getAttribute('data-opens'),'network','it asks the network and says so');
+ button.click();await settle();
+ assert.equal(button.textContent,'채우기 중지','while it runs the same button stops it');
+ assert.equal(button.getAttribute('aria-pressed'),'true');
+ gate.resolve({budgetGone:false});await settle();await settle();
+ assert.equal(button.textContent,'빈 칸 채우기');
+ assert.match(f.bench.panel.querySelector('.sc-status').textContent,/인용 목록: 3편/);
+ assert.equal(stopped,0);
  f.bench.destroy();
 });

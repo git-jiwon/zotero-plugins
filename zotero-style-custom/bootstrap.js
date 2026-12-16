@@ -5,11 +5,28 @@ var customStyle = null;
 // this folder is ever packaged into the archive or published.
 const JOURNAL_OVERLAY_DIR = "style-custom-journals";
 var readerWindowObserver = null;
+// chrome://style-custom/content/, the address of the window the research panel can be moved into.
+var chromeHandle = null;
 function install() {}
 function uninstall() {}
 async function startup({ id, version, rootURI }) {
   try {
     await Zotero.initializationPromise;
+    /* How long each part of the start took, for the debug log and the self-check report: the
+       three journal tables are ninety megabytes of JSON and are indexed on Zotero's own thread. */
+    const startedAt = Date.now(), timings = {};
+    const timed = async (label, work) => { const from = Date.now(); try { return await work(); } finally { timings[label] = (timings[label] || 0) + Date.now() - from; } };
+    // A turn for Zotero's window between two long pieces of work, so the start is not one freeze.
+    const breathe = () => (Zotero.Promise && typeof Zotero.Promise.delay === "function" ? Zotero.Promise.delay(0) : Promise.resolve());
+    /* A document has to live at a chrome address to be a window with the plugin's own
+       privileges. Without the registration nothing else changes: the panel opens inside
+       Zotero's window, as it always did. */
+    try {
+      if (typeof Components !== "undefined" && Components.classes) {
+        const aomStartup = Components.classes["@mozilla.org/addons/addon-manager-startup;1"].getService(Components.interfaces.amIAddonManagerStartup);
+        chromeHandle = aomStartup.registerChrome(Services.io.newURI(rootURI + "manifest.json"), [["content", "style-custom", rootURI + "content/"]]);
+      }
+    } catch (error) { chromeHandle = null; Zotero.debug("Style Custom: chrome address not registered: " + (error && error.message)); }
     for (const name of ["settings-schema", "data", "journals", "citations", "citation-formats", "supplementary", "discover", "paper-signals", "attention", "legacy-reading", "journal-metrics", "i18n", "strings", "author-portrait", "attachment-kinds", "library-facts", "item-kinds", "patents", "journal-identity", "jcr-categories", "jcr-browser", "affiliations", "paper-graph", "reading-path", "failures", "brand-icons", "selfcheck", "selfcheck-reader", "workspace", "paper-chat", "paper-translate", "read-aloud", "reader-figures", "assist", "library", "reader-assist", "reader-tools", "workbench", "marquee", "item-cells", "reading", "updater", "runtime"]) {
       Services.scriptloader.loadSubScript(rootURI + "src/" + name + ".js", globalThis);
     }
@@ -46,18 +63,22 @@ async function startup({ id, version, rootURI }) {
       journalLayers[localName] = "shipped";
       return shipped;
     };
-    const catalog = await journalData("if-catalog.json");
+    const catalog = await timed("catalog", () => journalData("if-catalog.json"));
+    await breathe();
     // The registry combines the metric with OpenAlex subject paths. Optional for older
     // builds; missing records stay unknown rather than guessed at.
     try {
-      const registry = await journalData("journal-registry.json");
+      const registry = await timed("registry", () => journalData("journal-registry.json"));
+      await breathe();
       if (registry && globalThis.CustomStyleJournalIdentity) {
-        globalThis.CustomStyleJournalIdentity.loadRegistry(registry);
+        await timed("registryIndex", () => globalThis.CustomStyleJournalIdentity.loadRegistry(registry));
       }
     } catch (error) { Zotero.debug("Style Custom: journal registry not loaded: " + (error && error.message)); }
     let jcrCatalog = null, jcrCatalogError = null;
     try {
-      jcrCatalog = globalThis.CustomStyleJCRCategories.create(await journalData("jcr-categories.json", "journal-catalog.json"));
+      const categories = await timed("categories", () => journalData("jcr-categories.json", "journal-catalog.json"));
+      await breathe();
+      jcrCatalog = await timed("categoriesIndex", () => globalThis.CustomStyleJCRCategories.create(categories));
     } catch (error) {
       jcrCatalogError = String(error && error.message || error);
       Zotero.debug("Style Custom: journal category catalog not loaded: " + jcrCatalogError);
@@ -83,9 +104,14 @@ async function startup({ id, version, rootURI }) {
     customStyle.journalLayers = journalLayers;
     customStyle.journalDir = journalDir;
     customStyle.jcrBrowser = globalThis.CustomStyleJCRBrowser;
-    await customStyle.start({ id, version, rootURI });
+    customStyle.chromeRegistered = !!chromeHandle;
+    await breathe();
+    await timed("start", () => customStyle.start({ id, version, rootURI }));
     Zotero.StyleCustom = customStyle;
-    for (const window of Zotero.getMainWindows()) customStyle.addWindow(window);
+    await timed("windows", () => { for (const window of Zotero.getMainWindows()) customStyle.addWindow(window); });
+    timings.total = Date.now() - startedAt;
+    customStyle.startupTimings = timings;
+    Zotero.debug("Style Custom: started in " + timings.total + " ms (" + Object.entries(timings).filter(([label]) => label !== "total").map(([label, ms]) => label + " " + ms).join(", ") + ")");
     for (const reader of Zotero.Reader._readers || []) {
       if (reader._window?.location?.href === "chrome://zotero/content/reader.xhtml") customStyle.addWindow(reader._window);
     }
@@ -157,4 +183,5 @@ async function shutdown(data, reason) {
   customStyle = null;
   if (Zotero.StyleCustom === runtime) delete Zotero.StyleCustom;
   await runtime?.stop({ keepColumns: reason === 'APP_SHUTDOWN' || reason === 2 });
+  if (chromeHandle) { try { chromeHandle.destruct(); } catch (error) { Zotero.logError(error); } chromeHandle = null; }
 }

@@ -178,6 +178,8 @@ ${TREE} .cell .sc-more:hover{background:rgba(255,255,255,.12);color:#F3F4F6}
       const person = key === "firstInstitution" ? picked?.first : (picked?.corresponding || picked?.first);
       const id = person && rt.discoverTools.shortID(person.id);
       const followed = !!id && (rt.watchedAuthors?.() || []).some(row => row.id === id);
+      // The lab itself first: a dash here is the reason the reader opened this menu.
+      out.push({...counted("소속 조회", "선택한 {0}편 소속 조회"), run: () => rt.lookupAffiliations(win, many || [item])});
       out.push({label: followed ? "이미 관심 저자입니다" : "이 저자 팔로우", disabled: !id || followed, run: async () => {
         await rt.watchAuthor({id, name: person.name, institution: person.institution || ""});
         say("{0}을(를) 관심 저자에 추가했습니다.".replace("{0}", person.name));
@@ -250,7 +252,14 @@ ${TREE} .cell .sc-more:hover{background:rgba(255,255,255,.12);color:#F3F4F6}
       const cell = target?.closest?.(".cell");
       const row = cell?.closest?.(".row");
       const tree = row?.closest?.(TREE);
-      if (!cell || !row || !tree) { clear(); return; }
+      if (!cell || !row || !tree) {
+        /* Between two cells -- the edge of a row, the strip between two rows -- the pointer
+           is still in the list. Clearing there and marking again on the next cell made the
+           highlight blink at every row the pointer crossed; the mark stays until the pointer
+           is on another cell or has left the list. */
+        if (rootNode && target?.closest?.(TREE + " .virtualized-table-body")) return;
+        clear(); return;
+      }
       if (cell === lastCell) return;
       const key = keyOf(cell);
       if (!key) { clear(); return; }

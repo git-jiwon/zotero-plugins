@@ -10,7 +10,13 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     this.cache = { schema: 1, items: {} }; this.active = false; this.dirty = false;
     this.journalTools = typeof CustomStyleJournals !== "undefined" ? CustomStyleJournals : require("./journals.js");
     this.catalog = catalog;
-    this.journals = this.journalTools.create(catalog);
+    /* Built when first asked for. start() builds the index again with the journals the reader's
+       cache adds, so building it here as well indexed ninety thousand journals twice on every
+       Zotero start; whoever asks before start() (the tests do) still gets one. */
+    let journals = null;
+    Object.defineProperty(this, 'journals', {configurable: true, enumerable: true,
+      get: () => journals || (journals = this.journalTools.create(this.catalog)),
+      set: value => { journals = value; }});
     this.citationTools = citations || (typeof CustomStyleCitations !== "undefined" ? CustomStyleCitations : require("./citations.js"));
     this.citationFormats = typeof CustomStyleCitationFormats !== "undefined" ? CustomStyleCitationFormats : require("./citation-formats.js");
     this.supplementaryTools = typeof CustomStyleSupplementary !== "undefined" ? CustomStyleSupplementary : require("./supplementary.js");
@@ -342,23 +348,151 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     if(!done)throw new Error('문헌 목록을 찾지 못했습니다. Zotero 문헌 창에서 내 라이브러리를 연 뒤 다시 누르세요.');
     return done;
   }
+  /* The minimum a column of this plugin is registered with; Zotero adds the 16 px of cell
+     padding to it. The reader's own floor when one is set, else the 30 px Zotero draws every
+     cell at least. The columns used to register 36 and 50 (52 and 66 as drawn), so a status
+     that said "읽는 중" or a row of stars could not be made narrower than its widest word. */
   columnMinWidth(dataKey) {
-    const own=this.ownColumnFloor();
-    if(own)return Math.max(14,own-16);
-    return ['if','oaCitedness'].includes(dataKey)?36:50;
+    return Math.max(14,(this.ownColumnFloor()||30)-16);
   }
   /* The reader's own floor for every column of the item list, in pixels as drawn (setting
-     columnMinWidth; 0 leaves each column its built-in floor). Never under 30: Zotero's
-     stylesheet draws no cell narrower than that, whatever width it is given. */
+     columnMinWidth; 0 leaves Zotero's 30 px). Never under 30: Zotero's stylesheet draws no
+     cell narrower than that, whatever width it is given. */
   ownColumnFloor() {
     let value=0;try{value=Number(this.getSetting('columnMinWidth'))||0;}catch(_){value=0;}
     return value>0?Math.max(30,Math.min(200,Math.round(value))):0;
   }
-  /* The narrowest one column may be dragged or fitted to, as drawn: the reader's floor when
-     one is set (Zotero's own columns included, since the drag and the fit are this plugin's),
-     else the column's own minimum plus Zotero's 16 px of cell padding. */
+  /* The narrowest a column may be dragged or fitted to, as drawn: the reader's floor when one
+     is set (Zotero's own columns included, since the drag and the fit are this plugin's), else
+     30 px. What a narrow column leaves out -- the status word, the time of a date, the
+     citation bar -- is decided in tightColumns, so a column at its floor still shows the part
+     that matters. */
   columnFloor(column) {
-    return this.ownColumnFloor()||((column&&column.minWidth)||20)+16;
+    return this.ownColumnFloor()||30;
+  }
+  /* How wide a fit makes a column of long text (an institution, a journal name) the first
+     time: setting columnFitMax, 180 px unless changed, 0 for no limit. A second double-click
+     on the same edge opens the column to everything it holds. */
+  columnFitMax() {
+    let value=180;try{const own=Number(this.getSetting('columnFitMax'));if(Number.isFinite(own))value=own;}catch(_){value=180;}
+    return value>0?Math.max(60,Math.min(600,Math.round(value))):0;
+  }
+  /* The key of a column as this plugin names it (Zotero prefixes a plugin's columns with the
+     plugin's id), or Zotero's own key for one of its columns. */
+  ownColumnKey(column) {
+    const key=column&&column.dataKey;if(!key)return '';
+    for(const [own,namespaced]of this.featureColumns||[])if(namespaced===key)return own;
+    return key;
+  }
+  /* What a column can leave out when it is narrow. A date keeps the day and drops the time, a
+     status keeps its circle and drops the word, a citation count keeps the number and drops
+     its bar. Every such cell marks the part with the class sc-drop, and one rule for each
+     narrow column hides it for the whole column at once (tightColumns): a column never shows
+     the part on some rows and an ellipsis on the others. */
+  compactKind(column) {
+    const key=column&&column.dataKey;if(!key)return null;
+    const own=this.ownColumnKey(column);
+    if(own!==key){
+      if(own==='status'||own==='citations')return own;
+      if(own==='lastRead')return 'stamp';
+      if(own==='added'||own==='modified'){let relative=false;try{relative=this.getSetting('dateDisplay')==='relative';}catch(_){relative=false;}return relative?null:'stamp';}
+      return null;
+    }
+    return ['dateAdded','dateModified','accessDate','lastRead'].includes(key)?'date':null;
+  }
+  /* A date and time as Zotero writes it in a list cell, cut where the time begins:
+     "2026. 12. 16. 오후 7:20:11" is "2026. 12. 16." and " 오후 7:20:11", "12/16/2026, 7:20:11 PM"
+     is "12/16/2026" and ", 7:20:11 PM". The two parts put together are the text again. Null
+     when there is no time in it. */
+  splitStamp(text) {
+    const value=String(text==null?'':text),tokens=value.split(' ');
+    let at=tokens.findIndex(token=>token.includes(':'));
+    if(at<1)return null;
+    // A word for morning or afternoon written before the time belongs to the time.
+    if(at>1&&!/\d/.test(tokens[at-1]))at--;
+    let keep=tokens.slice(0,at).join(' ');
+    if(!/\d/.test(keep))return null;
+    if(/[,،、]$/.test(keep))keep=keep.slice(0,-1);
+    return [keep,value.slice(keep.length)];
+  }
+  /* One of Zotero's own date cells, drawn again as the day and the time in two spans, so the
+     time can be left out when the column is narrow. The whole stamp stays in the tooltip. */
+  paintStamp(cell) {
+    if(!cell||!cell.childNodes||cell.childNodes.length!==1||cell.firstChild.nodeType!==3)return false;
+    const whole=cell.firstChild.textContent,parts=this.splitStamp(whole);
+    if(!parts)return false;
+    const doc=cell.ownerDocument,span=(name,text)=>{const node=doc.createElementNS('http://www.w3.org/1999/xhtml','span');node.className=name;node.textContent=text;return node;};
+    cell.textContent='';
+    cell.append(span('sc-keep',parts[0]),span('sc-drop',parts[1]));
+    cell.title=whole;
+    return true;
+  }
+  /* How wide a column of one of those kinds is with the part it can leave out (full) and
+     without it (compact), as drawn. Worked out from the widest text the kind can hold in the
+     list's own font rather than from the rows on screen: a width that suited the forty rows
+     in view clipped the next page of them. Null for any other column. */
+  compactWidths(win,state,tree,column) {
+    const kind=this.compactKind(column);
+    if(!kind||!tree||!tree.props||!tree.props.id)return null;
+    const doc=win.document,escape=value=>(win.CSS&&win.CSS.escape?win.CSS.escape(value):String(value));
+    let style=null;
+    try{const probe=doc.querySelector(`#${tree.props.id} .virtualized-table-body .cell.${escape(column.dataKey)}`)||doc.getElementById(tree.props.id);style=probe&&win.getComputedStyle?win.getComputedStyle(probe):null;}catch(_){style=null;}
+    const size=parseFloat(style&&style.fontSize)||13,family=(style&&style.fontFamily)||'sans-serif';
+    const words=kind==='status'?[this.t('읽는 중'),this.t('완료')]:[];
+    let sample=[];
+    if(kind==='date'){const D=typeof win.Date==='function'?win.Date:Date;for(const hour of [10,22]){try{sample.push(new D(2028,11,28,hour,58,58).toLocaleString());}catch(_){}}}
+    const signature=[kind,size,family,words.join('/'),sample.join('/')].join('|');
+    const cache=state.compactCache||(state.compactCache=new Map()),known=cache.get(column.dataKey);
+    if(known&&known.signature===signature)return known;
+    let ctx=null;
+    try{ctx=doc.createElementNS('http://www.w3.org/1999/xhtml','canvas').getContext('2d');}catch(_){ctx=null;}
+    if(!ctx||typeof ctx.measureText!=='function')return null;
+    const text=(value,weight=400,px=size)=>{ctx.font=`${weight} ${px}px ${family}`;return ctx.measureText(String(value)).width||0;};
+    const PAD=16,GAP=5,wide=value=>String(value).replace(/\d/g,'8');
+    let compact=0,full=0;
+    if(kind==='status'){
+      const dot=Math.max(text('○',400,11),text('◐',400,11),text('●',400,11));
+      compact=dot+PAD;full=dot+GAP+Math.max(...words.map(word=>text(word,590)))+PAD;
+    }else if(kind==='citations'){
+      const number=Math.max(3.4*size,text('~88888'));
+      compact=number+PAD;full=number+GAP+14+PAD;
+    }else if(kind==='stamp'){
+      const day=text('8888-88-88');
+      compact=day+PAD;full=day+GAP+text('88:88')+PAD;
+    }else{
+      let day=0,whole=0;
+      for(const one of sample){const parts=this.splitStamp(one);if(!parts)continue;day=Math.max(day,text(wide(parts[0])));whole=Math.max(whole,text(wide(one)));}
+      if(!day)return null;
+      compact=day+PAD;full=whole+PAD;
+    }
+    const found={signature,kind,compact:Math.ceil(compact)+1,full:Math.ceil(full)+1};
+    cache.set(column.dataKey,found);
+    return found;
+  }
+  /* Every width this plugin gives a column goes through here. Zotero 10 draws a column at the
+     width it is handed and keeps that width less the 16 px of cell padding, and it builds its
+     columns again from what it kept whenever the list is sorted, a column is shown, hidden or
+     moved, or the app starts. So every column came back 16 px narrower than it had been drawn:
+     the widths that "changed when a header was clicked to sort". Stored once more with the
+     difference added, what Zotero keeps is what is on screen and a rebuild changes nothing.
+     Zotero 7 to 9 keep the width they are given; the difference there is zero and nothing
+     more is written. */
+  applyWidths(tree,widths,store=false) {
+    const columns=tree&&tree._columns;
+    if(!columns||typeof columns.onResize!=='function'||!widths||!Object.keys(widths).length)return false;
+    if(!store){columns.onResize(widths);return true;}
+    columns.onResize(widths,true);
+    const all=typeof columns.getAsArray==='function'?columns.getAsArray()||[]:[];
+    const again={};
+    for(const c of all){
+      if(!c||c.hidden||c.fixedWidth||c.staticWidth||!(c.dataKey in widths))continue;
+      const kept=Number(c.width),given=Number(widths[c.dataKey]);
+      if(!Number.isFinite(kept)||!Number.isFinite(given))continue;
+      const short=given-kept;
+      if(short>=0.5&&short<=40)again[c.dataKey]=given+short;
+    }
+    if(Object.keys(again).length){columns.onResize(again,true);columns.onResize(widths);}
+    return true;
   }
   columnOptions(dataKey,label,width) {
     return {pluginID:this.id,dataKey,label:this.t(label),width,minWidth:this.columnMinWidth(dataKey),enabledTreeIDs:['main'],hidden:!['journalMark','if','citations','status','rating','time','more'].includes(dataKey),...(dataKey==='more'?{fixedWidth:true,noPadding:true,minWidth:28}:{}),zoteroPersist:['width','hidden','sortDirection','ordinal'],dataProvider:item=>this.isRegular(item)?this.value(dataKey,item):(['if','oaCitedness','citations','time','progress'].includes(dataKey)?this.sortKey(''):''),renderCell:(index,value,column,first,doc)=>this.renderCell(dataKey,index,value,column,doc)};
@@ -1222,6 +1356,21 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     entry = { byIssn, byTitle }; CustomStyleRuntime._jcrCatalogIndex.set(catalog, entry);
     return entry;
   }
+  /* Whether the catalog names a quartile or a rank for any journal at all. The shipped OpenAlex
+     table names none, and asking it about one journal meant indexing its ninety thousand titles
+     during the first paint of the item list (about 0.3 s with nothing drawn) for an answer that
+     was always "no standing". One pass over the catalog, once, settles it. */
+  static _jcrCatalogStanding = new WeakMap();
+  _jcrHasStanding(catalog) {
+    if (!catalog || typeof catalog !== 'object') return false;
+    let known = CustomStyleRuntime._jcrCatalogStanding.get(catalog);
+    if (known === undefined) {
+      known = (catalog.journals || []).some(journal => Array.isArray(journal.categoryMetrics)
+        && journal.categoryMetrics.some(m => m.quartile != null || m.rank != null));
+      CustomStyleRuntime._jcrCatalogStanding.set(catalog, known);
+    }
+    return known;
+  }
   _jcrMatch(catalog, venue, issns) {
     if (!catalog || !venue) return null;
     const { byIssn, byTitle } = this._jcrIndex(catalog);
@@ -1262,7 +1411,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
        Q1 8/140 says more, field-by-field, than a tier name derived only from
        the raw number. Nothing invented -- no catalog, no match or no
        quartile recorded all leave this off, the same as before. */
-    const journal = (!estimate && figure != null && this.jcrCatalog)
+    const journal = (!estimate && figure != null && this.jcrCatalog && this._jcrHasStanding(this.jcrCatalog))
       ? this._jcrMatch(this.jcrCatalog, title, [...(identityInfo?.identity?.issns || []), ...(String(this.isRegular(item) ? item.getField('ISSN') || '' : '').match(/\d{4}-?\d{3}[\dXx]/g) || [])]) : null;
     const standing = journal ? this._jcrBestStanding(journal) : null;
     const standingText = standing && standing.quartile != null
@@ -1411,7 +1560,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         const where = this.affiliationOf(item);
         cell.textContent = "—";
         cell.style.color = P.faint;
-        cell.title = where ? this.affiliationNote(where) : this.t("아직 조회하지 않았습니다. 연구 작업 패널 → 정리 › 관계 그래프 → 인용 목록 가져오기");
+        cell.title = where ? this.affiliationNote(where) : this.t("아직 조회하지 않았습니다. 이 칸을 오른쪽 클릭 → 소속 조회, 또는 Style Custom → 빈 칸 채우기");
       }
       // Blank on purpose: an unfiled paper is not an error, so it says nothing
       // in the cell and only names itself in the tooltip.
@@ -1438,6 +1587,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       // 완료, not 읽음: the panel's own status word, so a paper marked done reads the same everywhere.
       text.textContent = label === "unread" ? "" : this.t({unread: "안 읽음", reading: "읽는 중", done: "완료"}[label]);
       text.style.cssText = `color:${label === "unread" ? P.muted : own ? own.ink : tone};font-weight:${label === "unread" ? 400 : 590};`;
+      // The circle says the status alone; a narrow column keeps it and leaves the word out (tightColumns).
+      dot.style.flex = "none"; text.className = "sc-drop";
       cell.append(dot, text);
       if (this.isRegular(item)) {
         cell.title = this.t({unread: "안 읽음", reading: "읽는 중", done: "완료"}[label]) + "\n" + this.t("선택한 행에서 클릭하면 상태를 고릅니다 (여러 행을 선택했으면 모두 바뀝니다)");
@@ -1492,8 +1643,14 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       const when=this.localStamp(value),timestamp=when?when.getTime():NaN,age=Math.max(0,Date.now()-timestamp),minutes=Math.floor(age/60000),hours=Math.floor(minutes/60),days=Math.floor(hours/24);
       cell.textContent=Number.isFinite(timestamp)?days?this.t(`${days}일 전`):hours?this.t(`${hours}시간 전`):minutes?this.t(`${minutes}분 전`):this.t('방금'):value;
     } else if(['added','modified','lastRead'].includes(key)) {
-      const when=this.localStamp(value);
-      cell.textContent=when?this.formatStamp(when):String(value||'');
+      const when=this.localStamp(value),stamp=when?this.formatStamp(when):String(value||'');
+      /* The day and the time in two spans: a narrow column keeps the day and leaves the time
+         out (tightColumns) instead of ending every row in an ellipsis. */
+      if(when&&stamp.length>11){
+        const part=(name,text)=>{const node=doc.createElementNS('http://www.w3.org/1999/xhtml','span');node.className=name;node.textContent=text;return node;};
+        cell.append(part('sc-keep',stamp.slice(0,10)),part('sc-drop',stamp.slice(10)));
+        cell.title=stamp;
+      }else cell.textContent=stamp;
     } else if (key === "time") {
       const seconds = Number(value);
       label = this.formatReadTime(seconds);
@@ -1600,7 +1757,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       if (!where) {
         cell.textContent = "—";
         cell.style.color = P.faint;
-        cell.title = this.t("아직 조회하지 않았습니다. 연구 작업 패널 → 정리 › 관계 그래프 → 인용 목록 가져오기");
+        cell.title = this.t("아직 조회하지 않았습니다. 이 칸을 오른쪽 클릭 → 소속 조회, 또는 Style Custom → 빈 칸 채우기");
         return cell;
       }
       if (key === "institutionTier") {
@@ -1633,7 +1790,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       if (!where) {
         cell.textContent = "—";
         cell.style.color = P.faint;
-        cell.title = this.t("아직 조회하지 않았습니다. 연구 작업 패널 → 정리 › 관계 그래프 → 인용 목록 가져오기");
+        cell.title = this.t("아직 조회하지 않았습니다. 이 칸을 오른쪽 클릭 → 소속 조회, 또는 Style Custom → 빈 칸 채우기");
         return cell;
       }
       const line = (row, role) => this.affiliationLine(doc, row, role, P);
@@ -1689,6 +1846,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       const fill = doc.createElementNS("http://www.w3.org/1999/xhtml", "span");
       fill.style.cssText = `display:block;height:100%;border-radius:100px;width:${(this.citationShare(count) * 100).toFixed(1)}%;background:${this.tint(young ? P.gray : P.blue, young ? 0.7 : 0.9)};`;
       track.title = young ? this.t(`출판 3년 이내 (${year}) — 아직 인용이 쌓이는 중이라 회색 · 길이는 로그 눈금`) : this.t('피인용 수 · 길이는 로그 눈금');
+      track.className = "sc-drop";
       track.appendChild(fill); cell.appendChild(track);
     } else if (key === "collections" && this.isRegular(item)) {
       // The cell keeps only the last two levels of a tree that can run five
@@ -1856,7 +2014,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     if(css.replace(/([^{}]+)\{([^{}]*)\}/g,'').trim())throw new Error('CSS 규칙의 중괄호를 확인하세요.');
     const scoped=blocks.map(([,selectors,body])=>selectors.split(',').map(s=>'#style-custom-workbench '+s.trim()).join(',')+'{'+body+'}').join('\n');
     this.Z.Prefs.set('extensions.style-custom.panelCSS',css,true);
-    for(const [win,state]of this.windows){if(!state.panelStyle){state.panelStyle=win.document.createElementNS('http://www.w3.org/1999/xhtml','style');win.document.documentElement.appendChild(state.panelStyle);state.nodes.push(state.panelStyle);}state.panelStyle.textContent=this.featureEnabled('styleEditor')?scoped:'';}
+    for(const [win,state]of this.windows){if(!state.panelStyle){state.panelStyle=win.document.createElementNS('http://www.w3.org/1999/xhtml','style');win.document.documentElement.appendChild(state.panelStyle);state.nodes.push(state.panelStyle);}state.panelStyle.textContent=this.featureEnabled('styleEditor')?scoped:'';try{state.workbench?.panelCSS?.(state.panelStyle.textContent);}catch(error){this.Z.logError?.(error);}}
     return scoped;
   }
   // A "\u2605\u2605\u2605" tag is a real Zotero tag, so Zotero prints it in front of the
@@ -6645,6 +6803,24 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   // One run at a time, cancellable, and never two windows racing the same sweep.
   // Not async: a second caller must get back the very promise already in
   // flight, not a fresh wrapper around it.
+  /* The lab of the first and the corresponding author, asked again for the papers given
+     (not only the ones never asked): a reader who sees "—" in the institution column wants
+     these rows looked up now, whatever an earlier answer said. One line says what came back. */
+  async lookupAffiliations(win, items) {
+    const papers = (items || []).filter(item => this.isRegular(item));
+    if (!papers.length) throw new Error("문헌을 먼저 선택하세요.");
+    const report = await this.sweepPaperWorks(papers, {refetch: true,
+      onProgress: (done, total) => this.showBackfillProgress(win, 'works', done, total)});
+    // Each part is put into the reader's language on its own: the line as a whole is in no table.
+    const lines = [this.t(`소속 조회: ${report.found}편 확인 · 기관 ${report.institutions}곳`)
+      + (report.missing ? this.t(` · OpenAlex에 없음 ${report.missing}`) : '')
+      + (report.noDOI ? this.t(` · DOI 없음 ${report.noDOI}`) : '')
+      + (report.errors ? this.t(` · 조회 실패 ${report.errors}`) : '')];
+    if (report.noDOI && !report.found) lines.push('소속은 DOI로 찾습니다. 문헌의 DOI 칸을 채운 뒤 다시 조회하세요.');
+    this.say(win, lines.join('\n'), {error: !!report.errors && !report.found});
+    return report;
+  }
+
   runBackfill(options = {}) {
     if (this.backfilling) return this.backfilling;
     const controller = new (this.Z.getMainWindow?.()?.AbortController || globalThis.AbortController)();
@@ -6741,10 +6917,22 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   // What the panel needs to say there is work to do, counted without asking
   // the network anything.
   async backfillPending(libraryID) {
-    let signals = 0, files = 0;
+    let signals = 0, files = 0, works = 0;
     const journals = new Set();
+    let store = null;
+    try { store = this.paperWorks(); } catch (_) { store = null; }
     for (const item of await this.libraryItems(libraryID)) {
       if (!this.isRegular(item)) continue;
+      /* A paper with a DOI that the fill would ask about, by the same test the fill itself
+         uses (sweepPaperWorks): never asked, asked for a DOI it no longer has, or answered
+         before the corresponding author was kept (v 2). Those last ones are the rows whose
+         corresponding institution is blank. */
+      if (store) {
+        try {
+          const doi = this.discoverTools.bareDOI(this.bibliographyRecord(item).DOI), known = store[this.identity(item)];
+          if (doi && !(known && (known.doi || '') === doi && (known.missing || known.v >= 2))) works++;
+        } catch (_) {}
+      }
       if (this.attachmentKinds(item).some(kind => !kind.read)) files++;
       const known = this.entry(item).signals;
       if (this.signalsStale(known) && this.signalTools.bareDOI(this.citationRecord(item).doi)) signals++;
@@ -6756,7 +6944,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       if (!this.journalCache()[key]) journals.add(key);
     }
     const authors = this.watchedAuthors().filter(row => !row.sweptAt).length;
-    return {signals, journals: journals.size, authors, files};
+    return {signals, journals: journals.size, authors, files, works};
   }
 
   async backfill({libraryID, signal, onProgress, pace = 250} = {}) {
@@ -7276,6 +7464,9 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     return job.promise;
   }
   rebuildJournals() {
+    // One pass normalises each title and ISSN once, for the key here and for the index after it.
+    const within = typeof this.journalTools.memoized === 'function' ? fn => this.journalTools.memoized(fn) : fn => fn();
+    within(() => {
     /* One record per title, but a JCR record is never displaced by a publisher-page
        record, whichever comes later in the catalog or the cache. */
     const records = new Map();
@@ -7294,6 +7485,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       if (!previous || (r.year || 0) >= (previous.year || 0) && r.checkedAt >= previous.checkedAt) offer(r);
     }
     this.journals = this.journalTools.create([...records.values()]);
+    });
   }
   async refreshJournalMetrics(items, DOMParser) {
     const rows = new Map(), unknown = new Set();
@@ -7640,22 +7832,28 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     state.columnFit = { seen: 0, fitted: 0, last: '' };
     const onDouble = event => { try { fit(event); } catch (error) { state.columnFit.last = 'error: ' + (error.message || error); this.Z.logError(error); } if (state.columnFit.last && !state.columnFit.last.includes(' → ')) { try { this.Z.Prefs.set('extensions.style-custom.columnFitLast', new Date().toISOString() + ' ' + state.columnFit.last, true); } catch (ignored) {} } };
     const fit = event => {
-      const resizer = event.target?.closest?.('.virtualized-table-header .resizer');
-      if (!resizer) return;
-      state.columnFit.seen++;
       const tree = win.ZoteroPane?.itemsView?.tree;
+      const resizer = event.target?.closest?.('.virtualized-table-header .resizer');
+      // The last column has no handle on its right: a double-click on that edge itself counts.
+      const end = resizer ? -1 : this.trailingEdge(win, tree, event);
+      if (!resizer && end < 0) return;
+      state.columnFit.seen++;
       if (!tree?._columns?.onResize || !tree.props?.id) { state.columnFit.last = 'no tree: ' + [!!tree, !!tree?._columns?.onResize, tree?.props?.id].join(','); return; }
-      const edgeKey = [...resizer.classList].find(name => !['resizer', 'draggable', 'react-draggable'].includes(name) && !name.startsWith('react-draggable-'));
-      if (!edgeKey) { state.columnFit.last = 'no key in ' + resizer.className; return; }
       const visible = tree._getVisibleColumns?.() || [];
-      /* Zotero draws each column's resizer at that column's LEFT edge and
-         names it after that column, so the edge the user sees at the right of
-         "Publication" is the resizer of the column after it. A double-click
-         there fits the column to the LEFT of the edge, as a spreadsheet does;
-         fitting the resizer's own column squeezed Publication instead, since
-         the room came out of its neighbours. */
-      const index = visible.findIndex(column => column.dataKey === edgeKey) - 1;
-      if (!visible[index] || !visible[index + 1]) { state.columnFit.last = 'no pair at ' + edgeKey; return; }
+      let index = end;
+      if (resizer) {
+        const edgeKey = [...resizer.classList].find(name => !['resizer', 'draggable', 'react-draggable'].includes(name) && !name.startsWith('react-draggable-'));
+        if (!edgeKey) { state.columnFit.last = 'no key in ' + resizer.className; return; }
+        /* Zotero draws each column's resizer at that column's LEFT edge and
+           names it after that column, so the edge the user sees at the right of
+           "Publication" is the resizer of the column after it. A double-click
+           there fits the column to the LEFT of the edge, as a spreadsheet does;
+           fitting the resizer's own column squeezed Publication instead, since
+           the room came out of its neighbours. */
+        index = visible.findIndex(column => column.dataKey === edgeKey) - 1;
+        if (!visible[index] || !visible[index + 1]) { state.columnFit.last = 'no pair at ' + edgeKey; return; }
+      }
+      if (!visible[index]) return;
       event.stopPropagation(); event.preventDefault();
       // Shift held: every column at once, as "fit all columns" in the settings does.
       if (event.shiftKey) { fitAll(tree, visible, 0); return; }
@@ -7663,17 +7861,19 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     };
     /* Every column to what it holds, and the title given the room that is left. A window with
        many columns keeps the widths each was once dragged to, and most are wider than their
-       content: fitted together, the same columns take far less of a narrow window. The title
-       is not fitted to its longest line (that would be the whole window); it takes what the
-       others leave, and never less than TITLE_MIN, at which point the list rolls sideways. */
+       content: fitted together, the same columns take far less of a narrow window. Each goes
+       to its tidy width (a date without its time, a long name no wider than columnFitMax). The
+       title is not fitted to its longest line (that would be the whole window); it takes what
+       the others leave, and never less than TITLE_MIN, at which point the list rolls sideways. */
     const TITLE_MIN = 220;
     const fitAll = (tree, visible, pass) => {
-      const flexible = c => !c.fixedWidth && !c.staticWidth;
-      const main = visible.find(c => c.primary) || visible.find(c => c.dataKey === 'title') || null;
+      // A column of fixed width is Zotero's; so is a narrow icon column that only keeps its place.
+      const flexible = c => !c.fixedWidth && !(c.staticWidth && c.iconLabel);
+      const main = this.mainColumn(visible);
       let fitted = 0;
       visible.forEach((c, index) => {
         if (!flexible(c) || c === main) return;
-        try { fitAt(tree, visible, index, { defer: false }); fitted++; } catch (error) { this.Z.logError(error); }
+        try { fitAt(tree, visible, index, { defer: false, tidy: true }); fitted++; } catch (error) { this.Z.logError(error); }
       });
       let title = '';
       if (main) {
@@ -7682,12 +7882,12 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         const viewport = (body && body.clientWidth > 16) ? body.clientWidth - 16 : 0;
         let others = 0;
         for (const c of visible) if (c !== main) others += stored.get(c.dataKey) || 0;
-        const width = Math.round(Math.max(this.columnFloor(main), TITLE_MIN, viewport - others));
+        const width = Math.floor(Math.max(this.columnFloor(main), TITLE_MIN, viewport - others));
         const changes = {};
-        for (const c of visible) { const w = Math.round(stored.get(c.dataKey) || 0); if (flexible(c) && w > 0) changes[c.dataKey] = w; }
+        for (const c of visible) { const w = Math.round(stored.get(c.dataKey) || 0); if (!c.fixedWidth && !c.staticWidth && w > 0) changes[c.dataKey] = w; }
         changes[main.dataKey] = width;
-        tree._columns.onResize(changes, true);
-        this.rollTable(win, state);
+        this.applyWidths(tree, changes, true);
+        this.rollTable(win, state, { own: true });
         title = `, ${main.dataKey} ${width}`;
       }
       state.columnFit.all = (state.columnFit.all || 0) + (pass ? 0 : 1);
@@ -7707,13 +7907,21 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       if (!tree?._columns?.onResize || !tree.props?.id) return null;
       return fitAll(tree, tree._getVisibleColumns?.() || [], 0);
     };
-    const fitAt = (tree, visible, index, { defer = true } = {}) => {
+    /* One column to what it holds. The first fit is the tidy one: a date without its time, a
+       status as its circle, a long name no wider than columnFitMax. The same double-click on a
+       column already there opens it to everything it holds, and the next one tidies it again.
+       A column whose content is short has one width, and a second double-click changes nothing. */
+    const fitAt = (tree, visible, index, { defer = true, tidy = false } = {}) => {
       const column = visible[index], neighbour = visible[index + 1] || null;
       const dataKey = column.dataKey;
       const escape = win.CSS.escape(dataKey);
       const head = doc.querySelector(`#${tree.props.id} .virtualized-table-header .cell.${escape}`);
       const next = neighbour ? doc.querySelector(`#${tree.props.id} .virtualized-table-header .cell.${win.CSS.escape(neighbour.dataKey)}`) : null;
       if (!head || (neighbour && !next)) { state.columnFit.last = 'no header cells for ' + dataKey; return; }
+      // A column with a part it can leave out has two widths of its own, and its rows are not measured.
+      const parts = this.compactWidths(win, state, tree, column);
+      const main = this.mainColumn(visible);
+      let mode = tidy ? 'tidy' : '';
       /* What the cells hold. scrollWidth is the floor, but a cell that clips
          its text behind an ellipsis can report the clipped width, and then
          the fit finds nothing to do. So the text is also measured with the
@@ -7770,26 +7978,29 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       const settle = pass => {
         const hd = pass ? doc.querySelector(`#${tree.props.id} .virtualized-table-header .cell.${escape}`) || head : head;
         let widest = 0, byScroll = 0, cells = 0, widestText = '';
-        for (const cell of doc.querySelectorAll(`#${tree.props.id} .virtualized-table-body .cell.${escape}`)) {
+        if (!parts) for (const cell of doc.querySelectorAll(`#${tree.props.id} .virtualized-table-body .cell.${escape}`)) {
           cells++;
           byScroll = Math.max(byScroll, overflow(cell));
           const width = contentWidth(cell);
           if (width > widest) { widest = width; widestText = String(cell.textContent || '').trim().slice(0, 60); }
         }
-        // The header's own word, measured the same way (its label box grows
-        // with the column, so its scrollWidth would only echo the width back).
+        /* The header's own word, measured the same way (its label box grows
+           with the column, so its scrollWidth would only echo the width back),
+           and the 12 px its sort arrow takes when the list is sorted by it. */
+        const ARROW = 12;
+        let named = 0;
         const label = hd.querySelector('.cell-text, span');
         if (label) {
           let labelWidth = overflow(label);
           const style = styleOf(label);
           if (ctx && style && label.textContent.trim()) { ctx.font = style.font || `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`; labelWidth = Math.max(labelWidth, ctx.measureText(label.textContent).width); }
-          widest = Math.max(widest, labelWidth ? labelWidth + 22 : 0);
+          named = labelWidth ? labelWidth + ARROW : 0;
         }
-        const PAD = 16, MIN = 20, SHARE = 0.6, ALWAYS = 320;
+        const PAD = 16, SHARE = 0.6, ALWAYS = 320;
         const cellFor = key => doc.querySelector(`#${tree.props.id} .virtualized-table-header .cell.${win.CSS.escape(key)}`);
         const widths = new Map();
         for (const c of visible) { const cell = c.dataKey === dataKey ? hd : cellFor(c.dataKey) || (neighbour && c.dataKey === neighbour.dataKey ? next : null); if (cell) widths.set(c.dataKey, cell.getBoundingClientRect().width); }
-        const floor = c => this.ownColumnFloor() || (c.minWidth || MIN) + PAD;
+        const floor = this.columnFloor(column);
         /* A fit changes this one column and nothing else. When the columns no
            longer fit the list, the list rolls sideways (rollTable) instead of
            squeezing the others, as a spreadsheet would. A column still takes
@@ -7797,14 +8008,23 @@ var CustomStyleRuntime = class CustomStyleRuntime {
            the rolled list grows, and may always reach ALWAYS pixels. */
         const body = doc.querySelector(`#${tree.props.id} .virtualized-table-body`);
         const viewport = (body && body.clientWidth > 16) ? body.clientWidth - 16 : [...widths.values()].reduce((a, b) => a + b, 0);
-        const cap = viewport ? Math.max(floor(column), ALWAYS, Math.round(viewport * SHARE)) : Infinity;
-        const want = Math.round(Math.min(Math.max(floor(column), widest + PAD), cap));
+        const cap = viewport ? Math.max(floor, ALWAYS, Math.round(viewport * SHARE)) : Infinity;
+        let open, neat;
+        if (parts) { neat = Math.max(floor, named + PAD, parts.compact); open = Math.max(neat, parts.full); }
+        else {
+          open = Math.min(Math.max(floor, Math.max(widest, named) + PAD), cap);
+          // The title is the list's main column and is never held to the tidy width.
+          const limit = column === main ? 0 : this.columnFitMax();
+          neat = limit ? Math.min(open, Math.max(floor, named + PAD, Math.min(open, limit))) : open;
+        }
+        open = Math.round(open); neat = Math.round(neat);
         const current = widths.get(dataKey);
-        /* Compared with the width the column was given, not the one drawn: a
-           list that fits shares its spare room out, so the drawn width is wider
-           than the fit and a second double-click would move it again. */
         const stored = this.storedWidths(win, tree);
-        const delta = want - (stored.get(dataKey) || current);
+        const given = stored.get(dataKey) || current;
+        // Decided once, at the first pass: already at the tidy width and there is more to show.
+        if (!mode) mode = (open - neat >= 1 && Math.abs(given - neat) < 1) ? 'open' : 'tidy';
+        const want = mode === 'open' ? open : neat;
+        const delta = want - given;
         // Already the right width: the same double-click must leave it alone.
         if (Math.abs(delta) < 1) { if (pass) return; state.columnFit.fitted++; state.columnFit.last = `${dataKey}: ${Math.round(current)} already fits (content ${Math.round(widest)})`; return; }
         /* Every flexible column is stored together with the fitted one, at the
@@ -7815,10 +8035,10 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         for (const c of visible) if (!c.fixedWidth && !c.staticWidth) changes[c.dataKey] = Math.round(stored.get(c.dataKey) || widths.get(c.dataKey) || 0);
         const width = want;
         changes[dataKey] = width;
-        tree._columns.onResize(changes, true);
-        this.rollTable(win, state);
+        this.applyWidths(tree, changes, true);
+        this.rollTable(win, state, { own: true });
         if (pass) { state.columnFit.last += ` · settled ${Math.round(current)} → ${Math.round(width)}`; return; }
-        state.columnFit.fitted++; state.columnFit.last = `${dataKey}: ${Math.round(current)} → ${Math.round(width)} (content ${Math.round(widest)} by text, ${Math.round(byScroll)} by scrollWidth, ${cells} cells, widest "${widestText}", ${state.tableRoll?.rolling ? 'list rolls to ' + Math.round(state.tableRoll.wanted) : 'fits the list'})`;
+        state.columnFit.fitted++; state.columnFit.last = `${dataKey}: ${Math.round(current)} → ${Math.round(width)} (${mode}, content ${Math.round(widest)} by text, ${Math.round(byScroll)} by scrollWidth, ${cells} cells, widest "${widestText}", ${state.tableRoll?.rolling ? 'list rolls to ' + Math.round(state.tableRoll.wanted) : 'fits the list'})`;
         // Left where it can be read without a window, for the next report of a fit that did nothing.
         try { this.Z.Prefs.set('extensions.style-custom.columnFitLast', new Date().toISOString() + ' ' + state.columnFit.last, true); } catch (ignored) {}
         if (!pass && defer && typeof win.setTimeout === 'function') {
@@ -7834,28 +8054,62 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     this.attachColumnDrag(win, state);
   }
 
+  /* The list's main column: the one Zotero marks primary, which is the title. */
+  mainColumn(visible) {
+    return (visible || []).find(c => c.primary) || (visible || []).find(c => c.dataKey === 'title') || null;
+  }
+
+  /* The right edge of the last column. Zotero draws a column's handle at its left edge, so the
+     last column has none on its right; with every column held at its own width there is room
+     after it, and that edge is where a reader reaches to change it. The index of that column
+     when the pointer is within a few pixels of the edge, else -1 (also when the last column is
+     one of fixed width, which no edge changes). */
+  trailingEdge(win, tree, event) {
+    try {
+      if (!tree?.props?.id) return -1;
+      const header = event.target?.closest?.('.virtualized-table-header');
+      const root = win.document.getElementById(tree.props.id);
+      if (!header || !root || !root.contains(header)) return -1;
+      const visible = tree._getVisibleColumns?.() || [], last = visible[visible.length - 1];
+      if (!last || last.fixedWidth) return -1;
+      const cell = header.querySelector(`.cell.${win.CSS?.escape ? win.CSS.escape(last.dataKey) : last.dataKey}`);
+      const right = cell?.getBoundingClientRect?.().right;
+      return Number.isFinite(right) && Math.abs(event.clientX - right) <= 5 ? visible.length - 1 : -1;
+    }
+    catch (ignored) { return -1; }
+  }
+
   /* Dragging a column edge. Zotero trades width between the two columns at
-     the edge, so the columns further right stay where they are; with a list
-     that rolls sideways the user expects a spreadsheet: the column to the
-     left of the edge changes and everything after it follows. The drag is
-     taken over at the document, before Zotero's own handler sees the
-     mousedown; the mouseup is swallowed too, or the header would sort. */
+     the edge and shares any spare room among all of them, so a drag moved
+     every column a little. Here the column to the left of the edge changes
+     and nothing else does: the columns after it follow as they are, the ones
+     before it stay where they are, and what is left over is room at the right
+     (or a list that rolls sideways). The drag is taken over at the document,
+     before Zotero's own handler sees the mousedown; the mouseup is swallowed
+     too, or the header would sort. */
   attachColumnDrag(win, state) {
     const doc = win.document;
     if (typeof doc?.addEventListener !== 'function') return;
     state.columnDrag = { drags: 0, last: '' };
-    let drag = null;
+    let drag = null, hinted = null;
     const treeOf = () => win.ZoteroPane?.itemsView?.tree;
     const onDown = event => {
       try {
         if (event.button !== 0 || drag) return;
         const resizer = event.target?.closest?.('.virtualized-table-header .resizer');
         const tree = treeOf();
-        if (!resizer || !tree?.props?.id || !tree._columns?.onResize || !resizer.closest(`#${tree.props.id}`)) return;
-        const edgeKey = [...resizer.classList].find(name => !['resizer', 'draggable', 'react-draggable'].includes(name) && !name.startsWith('react-draggable-'));
+        if (!tree?.props?.id || !tree._columns?.onResize) return;
         const visible = tree._getVisibleColumns?.() || [];
-        let index = visible.findIndex(c => c.dataKey === edgeKey) - 1;
-        while (index >= 0 && (visible[index].fixedWidth || visible[index].staticWidth)) index--;
+        let index;
+        if (resizer) {
+          if (!resizer.closest(`#${tree.props.id}`)) return;
+          const edgeKey = [...resizer.classList].find(name => !['resizer', 'draggable', 'react-draggable'].includes(name) && !name.startsWith('react-draggable-'));
+          index = visible.findIndex(c => c.dataKey === edgeKey) - 1;
+        }
+        // The last column has no handle on its right: its edge itself is one.
+        else index = this.trailingEdge(win, tree, event);
+        // A column of fixed width cannot change; the edge belongs to the nearest one before it that can.
+        while (index >= 0 && visible[index].fixedWidth) index--;
         const column = visible[index];
         if (!column) return;
         const root = doc.getElementById(tree.props.id);
@@ -7864,22 +8118,36 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         // shows, so nothing jumps when the drag begins.
         const rects = {};
         for (const c of visible) { const cell = cellFor(c.dataKey); if (cell && !c.fixedWidth) rects[c.dataKey] = cell.getBoundingClientRect().width; }
-        tree._columns.onResize(rects);
+        this.applyWidths(tree, rects);
         const start = rects[column.dataKey];
         if (!(start > 0)) return;
         event.stopPropagation(); event.preventDefault();
-        drag = { tree, column, visible, startX: event.clientX, start, width: start, min: this.columnFloor(column), root };
+        // A column already narrower than the floor is not thrown wide by the first move.
+        drag = { tree, column, visible, startX: event.clientX, start, width: start, min: Math.min(start, this.columnFloor(column)), root };
         root?.classList.add('resizing');
       }
       catch (error) { this.Z.logError(error); }
     };
     const onMove = event => {
-      if (!drag) return;
+      if (!drag) {
+        // Over the right edge of the last column the pointer says it can be dragged, as it does over a handle.
+        try {
+          const header = event.target?.closest?.('.virtualized-table-header');
+          if (!header && !hinted) return;
+          const tree = treeOf();
+          const near = !!header && !!tree && this.trailingEdge(win, tree, event) >= 0;
+          const root = near ? doc.getElementById(tree.props.id) : null;
+          if (root && hinted !== root) { hinted?.classList.remove('sc-edge-end'); root.classList.add('sc-edge-end'); hinted = root; }
+          else if (!root && hinted) { hinted.classList.remove('sc-edge-end'); hinted = null; }
+        }
+        catch (error) { this.Z.logError(error); }
+        return;
+      }
       event.stopPropagation(); event.preventDefault();
       const width = Math.round(Math.max(drag.min, drag.start + (event.clientX - drag.startX)));
       if (width === drag.width) return;
       drag.width = width;
-      try { drag.tree._columns.onResize({ [drag.column.dataKey]: width }); this.rollTable(win, state); }
+      try { this.applyWidths(drag.tree, { [drag.column.dataKey]: width }); this.rollTable(win, state, { own: true }); }
       catch (error) { this.Z.logError(error); }
     };
     const onUp = event => {
@@ -7888,12 +8156,12 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       const done = drag; drag = null;
       done.root?.classList.remove('resizing');
       try {
-        // Stored with every flexible column, so the layout on disk is the one on screen.
+        // Stored with every column that can change, so the layout on disk is the one on screen.
         const stored = this.storedWidths(win, done.tree), changes = {};
         for (const c of done.visible) if (!c.fixedWidth && !c.staticWidth && stored.has(c.dataKey)) changes[c.dataKey] = Math.round(stored.get(c.dataKey));
         changes[done.column.dataKey] = done.width;
-        done.tree._columns.onResize(changes, true);
-        this.rollTable(win, state);
+        this.applyWidths(done.tree, changes, true);
+        this.rollTable(win, state, { own: true });
         state.columnDrag.drags++; state.columnDrag.last = `${done.column.dataKey}: ${Math.round(done.start)} → ${done.width}`;
       }
       catch (error) { this.Z.logError(error); }
@@ -7923,7 +8191,9 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       const rule = sheet?.cssRules?.[map[win.CSS.escape(c.dataKey)]]?.style;
       const room = c === visible[0] ? extra : 0;
       let width;
-      if (c.fixedWidth || c.staticWidth) width = parseFloat(rule?.minWidth) || parseFloat(c.width) || 0;
+      // A static column (the year) is held by min-width, written as the same calc in Zotero 10:
+      // read from the rule, so a drag of it is seen while it is still under way.
+      if (c.fixedWidth || c.staticWidth) width = (calc(rule?.minWidth) >= 0 ? calc(rule.minWidth) + room : parseFloat(rule?.minWidth)) || parseFloat(c.width) || 0;
       else if (calc(rule?.flexBasis) >= 0) width = calc(rule.flexBasis) + room;
       else if (rule && parseFloat(rule.flexBasis) >= 0) width = parseFloat(rule.flexBasis) + 16;
       else width = parseFloat(c.width) || 0;
@@ -7937,13 +8207,83 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     return widths;
   }
 
+  /* What is on screen, written to Zotero's own column settings: every visible column that can
+     change, at the width its rule gives it. */
+  storeColumns(win, tree) {
+    const stored = this.storedWidths(win, tree), changes = {};
+    for (const c of tree._getVisibleColumns?.() || []) if (!c.fixedWidth && !c.staticWidth && stored.get(c.dataKey) > 0) changes[c.dataKey] = Math.round(stored.get(c.dataKey));
+    return this.applyWidths(tree, changes, true);
+  }
+
+  /* The title is the one column that gives and takes. A drag or a fit changes the column it
+     was aimed at and nothing else; but when the list itself gets narrower or wider (the
+     window, a pane beside it, a scrollbar, a column shown or hidden), something has to, and
+     it is the title, as far as its minimum. Less room: the title gives up what the list would
+     otherwise roll by, and no more than the room that was lost. More room: a list that filled
+     its width keeps filling it; one the reader left short of the edge stays as it is.
+     Returns how much the title changed. */
+  flexTitle(win, state, tree, visible, widths, wanted, available, own) {
+    const main = this.mainColumn(visible);
+    if (!main || main.fixedWidth || main.staticWidth || !(available > 0) || !widths.has(main.dataKey)) return 0;
+    const title = widths.get(main.dataKey) || 0, room = available - (wanted - title);
+    const layout = state.columnLayout || (state.columnLayout = {});
+    const before = layout.room;
+    layout.room = room;
+    if (own || typeof before !== 'number' || Math.abs(room - before) < 1) return 0;
+    const delta = room - before, slack = room - title;
+    const least = Math.min(title, Math.max(this.columnFloor(main), 220));
+    let next = title;
+    if (delta < 0 && slack < 0) next = Math.max(least, title - Math.min(-slack, -delta));
+    else if (delta > 0 && slack > 0 && slack - delta <= 2) next = room;
+    next = Math.floor(next);
+    if (!(next > 0) || Math.abs(next - title) < 1) return 0;
+    this.applyWidths(tree, { [main.dataKey]: next });
+    widths.set(main.dataKey, next);
+    /* Kept, a moment after the last change: a list sorted before its title was stored would be
+       built again from the old width. */
+    const keep = () => { layout.timer = 0; try { const now = win.ZoteroPane?.itemsView?.tree; if (now?._columns?.onResize) this.storeColumns(win, now); } catch (error) { this.Z.logError(error); } };
+    if (typeof win.setTimeout === 'function') { if (layout.timer) win.clearTimeout(layout.timer); layout.timer = win.setTimeout(keep, 300); }
+    else keep();
+    return next - title;
+  }
+
+  /* The rules that hold the list as it was laid out. One keeps every column at the width it
+     was given: Zotero lets its cells grow into spare room, each by the same amount, so a drag
+     of one edge moved every column. One for each narrow column hides the part its cells can
+     leave out (compactKind). Written again only when the set of narrow columns changes. */
+  tightColumns(win, state, tree, visible, widths) {
+    const doc = win.document, id = tree.props.id;
+    const escape = value => (win.CSS?.escape ? win.CSS.escape(value) : String(value));
+    const tight = [];
+    for (const c of visible) {
+      const parts = this.compactWidths(win, state, tree, c);
+      if (parts && (widths.get(c.dataKey) || 0) < parts.full - 0.5) tight.push(c.dataKey);
+    }
+    let css = `#${id} .cell[class*="-${id}"]{flex-grow:0!important}`
+      + `#${id}.sc-edge-end .virtualized-table-header,#${id}.sc-edge-end .virtualized-table-header .cell{cursor:col-resize!important}`
+      + `#${id} .virtualized-table-body .cell>.sc-keep{flex:none}`;
+    for (const key of tight) css += `#${id} .virtualized-table-body .cell.${escape(key)} .sc-drop{display:none!important}`;
+    let style = state.columnStyle;
+    if (!style || !style.parentNode) {
+      style = state.columnStyle = doc.createElementNS('http://www.w3.org/1999/xhtml', 'style');
+      style.id = 'style-custom-columns';
+      (doc.head || doc.documentElement).appendChild(style);
+      (state.nodes || (state.nodes = [])).push(style);
+    }
+    if (style.textContent !== css) style.textContent = css;
+    (state.columnLayout || (state.columnLayout = {})).tight = tight;
+    return tight;
+  }
+
   /* Zotero's item list has no sideways scroll: columns that do not fit are
      squeezed until nothing in them reads, and a fit had to be paid for by
      another column. When the widths the columns were given add up to more
      than the list, the rows and the header are made that wide, the list
      scrolls sideways and the header follows it. Nothing is squeezed; a
-     narrower window shows a scrollbar instead. */
-  rollTable(win, state) {
+     narrower window shows a scrollbar instead. `own` says the widths were
+     just set on purpose (a drag, a fit), so the title is not moved to make up
+     for them. */
+  rollTable(win, state, { own = false } = {}) {
     const doc = win.document, tree = win.ZoteroPane?.itemsView?.tree;
     if (!tree?.props?.id || !tree._columns) return null;
     const root = doc.getElementById(tree.props.id);
@@ -7952,10 +8292,13 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     const header = root?.querySelector('.virtualized-table-header');
     const body = root?.querySelector('.virtualized-table-body'), list = body?.querySelector('.windowed-list');
     if (!table || !header || !body || !list) { state.tableRoll = { error: 'missing ' + [!table && 'table', !header && 'header', !body && 'body', !list && 'list'].filter(Boolean).join(', ') }; return null; }
+    const visible = tree._getVisibleColumns?.() || [];
+    const widths = this.storedWidths(win, tree);
     let wanted = 0;
-    for (const width of this.storedWidths(win, tree).values()) wanted += width;
+    for (const width of widths.values()) wanted += width;
     const PADDING = 16; // the body's own inline padding
     const available = body.clientWidth - PADDING;
+    try { wanted += this.flexTitle(win, state, tree, visible, widths, wanted, available, own); } catch (error) { this.Z.logError(error); }
     const rolling = wanted > 0 && available > 0 && wanted > available + 1;
     if (rolling) {
       const scrollbar = parseFloat(header.style.getPropertyValue('--scrollbar-width')) || Math.max(0, (body.offsetWidth || 0) - (body.clientWidth || 0));
@@ -7968,6 +8311,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       list.style.removeProperty('min-width'); header.style.removeProperty('width'); header.style.removeProperty('transform'); table.style.removeProperty('overflow');
       if (body.scrollLeft) body.scrollLeft = 0;
     }
+    try { this.tightColumns(win, state, tree, visible, widths); } catch (error) { this.Z.logError(error); }
     const flipped = !!state.tableRoll && state.tableRoll.rolling !== rolling;
     state.tableRoll = { wanted: Math.round(wanted), available: Math.round(available), rolling };
     if (flipped) { try { tree._debouncedRerender?.(); } catch (ignored) {} }
@@ -7980,14 +8324,31 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     let timer = null;
     const schedule = () => { if (timer) return; timer = win.setTimeout(() => { timer = null; try { this.rollTable(win, state); } catch (error) { this.Z.logError(error); } }, 50); };
     const follow = event => { const header = event.target?.parentNode?.querySelector?.('.virtualized-table-header'); if (header && header.style.width) header.style.transform = `translateX(${-(event.target.scrollLeft || 0)}px)`; };
+    /* Zotero's own date cells ("2026. 12. 16. 오후 7:20:11") are one piece of text. Each is drawn
+       again as the day and the time (paintStamp) as its row is filled, so a narrow column can
+       leave the time out. Rows are refilled whenever the list scrolls or redraws; the cells
+       that arrive are the only ones looked at. */
+    const DATES = ['dateAdded', 'dateModified', 'accessDate', 'lastRead'];
+    const stamp = node => {
+      if (node?.nodeType !== 1 || !node.classList) return;
+      if (node.classList.contains('cell')) { if (DATES.some(key => node.classList.contains(key))) this.paintStamp(node); return; }
+      if (node.classList.contains('row') || node.classList.contains('windowed-list')) for (const cell of node.querySelectorAll(DATES.map(key => '.cell.' + key).join(','))) this.paintStamp(cell);
+    };
+    const stampAll = records => { try { for (const record of records) for (const node of record.addedNodes || []) stamp(node); } catch (error) { this.Z.logError(error); } };
     // The list is built after the window: watch for it, then for its columns.
-    let observer = null;
+    let observer = null, rows = null, sized = null;
     const watch = () => {
       const tree = win.ZoteroPane?.itemsView?.tree, root = tree?.props?.id && doc.getElementById(tree.props.id);
       const body = root?.querySelector('.virtualized-table-body'), header = root?.querySelector('.virtualized-table-header');
       if (!body || !header) return false;
       body.addEventListener('scroll', follow); state.listeners.push([body, 'scroll', follow]);
-      if (typeof win.MutationObserver === 'function') { observer = new win.MutationObserver(schedule); observer.observe(header, { childList: true }); }
+      if (typeof win.MutationObserver === 'function') {
+        observer = new win.MutationObserver(schedule); observer.observe(header, { childList: true });
+        rows = new win.MutationObserver(stampAll); rows.observe(body, { childList: true, subtree: true });
+        try { stamp(body.querySelector('.windowed-list')); } catch (error) { this.Z.logError(error); }
+      }
+      // A pane beside the list dragged wider or narrower changes the list without resizing the window.
+      if (typeof win.ResizeObserver === 'function') { try { sized = new win.ResizeObserver(schedule); sized.observe(body); } catch (ignored) { sized = null; } }
       schedule();
       return true;
     };
@@ -7997,7 +8358,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     const onUp = () => schedule();
     doc.addEventListener('mouseup', onUp); state.listeners.push([doc, 'mouseup', onUp]);
     win.addEventListener('resize', schedule); state.listeners.push([win, 'resize', schedule]);
-    state.rollCleanup = () => { observer?.disconnect(); if (timer) win.clearTimeout(timer); const tree = win.ZoteroPane?.itemsView?.tree, root = tree?.props?.id && doc.getElementById(tree.props.id); for (const [node, prop] of [[root?.querySelector('.windowed-list'), 'min-width'], [root?.querySelector('.virtualized-table-header'), 'width'], [root?.querySelector('.virtualized-table-header'), 'transform'], [root?.classList?.contains('virtualized-table') ? root : root?.querySelector('.virtualized-table'), 'overflow']]) node?.style.removeProperty(prop); };
+    state.rollCleanup = () => { observer?.disconnect(); rows?.disconnect(); sized?.disconnect(); if (timer) win.clearTimeout(timer); if (state.columnLayout?.timer) { win.clearTimeout(state.columnLayout.timer); state.columnLayout.timer = 0; } const tree = win.ZoteroPane?.itemsView?.tree, root = tree?.props?.id && doc.getElementById(tree.props.id); root?.classList?.remove('sc-edge-end'); for (const [node, prop] of [[root?.querySelector('.windowed-list'), 'min-width'], [root?.querySelector('.virtualized-table-header'), 'width'], [root?.querySelector('.virtualized-table-header'), 'transform'], [root?.classList?.contains('virtualized-table') ? root : root?.querySelector('.virtualized-table'), 'overflow']]) node?.style.removeProperty(prop); };
   }
 
   attachMotion(win, state, {marquee=true,reading=true}={}) {
@@ -8191,6 +8552,16 @@ var CustomStyleRuntime = class CustomStyleRuntime {
           }
         }catch(error){this.Z.logError(error);}
       });
+      /* Asked for by name and not found: it sat one level down, under 라이브러리 정리. The
+         fill for the whole library and the lookup for the rows selected both stand here. */
+      const fillAll=async()=>{
+        if(this.backfilling){this.stopBackfill();this.say(win,"채우기를 중지했습니다. 지금까지 받은 값은 저장했습니다.");return;}
+        const report=await this.runBackfill({libraryID:win.ZoteroPane?.getSelectedLibraryID?.(),
+          onProgress:({stage,done,total})=>this.showBackfillProgress(win,stage,done,total)});
+        this.say(win,this.backfillSummary(report));
+      };
+      action("빈 칸 채우기",fillAll,body,"fill","라이브러리 전체의 소속·교신 기관, 철회 신호, 저널 지표, 관심 저자의 새 논문을 한 번에 채웁니다. 다시 누르면 중지합니다.");
+      action("소속·교신 기관 조회",()=>this.lookupAffiliations(win,this.selected(win)),body,"authors","선택한 문헌의 1저자·교신저자 소속을 OpenAlex에서 다시 가져옵니다. DOI가 있는 문헌만 찾을 수 있습니다.");
       action("지표·읽기 기록 새로고침",async()=>{state.signature=null;await this.refreshWindows();await this.flush();},body,"refresh","저장된 값을 다시 읽어 열을 새로 그립니다. 네트워크는 쓰지 않습니다.");
       action("선택한 문헌 인용 수 새로고침",async()=>{
         const result=await this.refreshCitations(this.selected(win),{force:true});
@@ -8209,12 +8580,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
           +(result.indexed?`\n본문이 없던 ${result.indexed}개는 Zotero가 먼저 본문을 읽어 두었습니다.`:"")
           +(result.unread?`\n${result.unread}개는 색인을 만든 뒤에도 본문을 읽지 못했습니다(스캔 PDF일 수 있습니다).`:""));
       },body,"attachments","선택한 문헌(선택이 없으면 라이브러리 전체)의 PDF를 첫 페이지로 읽어 본문·보충자료·중복·다른 논문으로 나눕니다.");
-      action("빈 칸 채우기",async()=>{
-        if(this.backfilling){this.stopBackfill();this.say(win,"채우기를 중지했습니다. 지금까지 받은 값은 저장했습니다.");return;}
-        const report=await this.runBackfill({libraryID:win.ZoteroPane?.getSelectedLibraryID?.(),
-          onProgress:({stage,done,total})=>this.showBackfillProgress(win,stage,done,total)});
-        this.say(win,this.backfillSummary(report));
-      },upkeep,"fill","철회 신호·저널 지표·관심 저자의 새 논문을 한 번에 채웁니다.");
+      action("라이브러리 빈 칸 채우기",fillAll,upkeep,"fill","라이브러리 전체의 소속·교신 기관, 철회 신호, 저널 지표, 관심 저자의 새 논문을 한 번에 채웁니다.");
       action("철회·공개접근 확인",async()=>{
         const result=await this.refreshPaperSignals(this.selected(win));
         this.say(win,`신호 확인 ${result.ok}개 · 미확인 ${result["not-found"]}개 · DOI 없음 ${result.unsupported}개 · 조회 오류 ${result.error}개`);

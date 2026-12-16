@@ -232,3 +232,47 @@ test('R9 with several rows selected, refreshing citations and adding a tag act o
   // One paper keeps the short wording.
   assert.equal(Cells.plan({rt, win: window, item: a, items: [a], key: 'citations', text: ''})[0].label, '인용 수 새로고침');
 });
+
+test('between two cells the highlight stays: a row edge or the strip between two rows does not blink it off', async () => {
+  const {document, window} = await page();
+  Cells.attach(window, {listeners: []}, fakeRT(window), {hover: true});
+  const tree = document.getElementById('zotero-items-tree');
+  const over = el => el.dispatchEvent(new window.Event('mouseover', {bubbles: true}));
+  const marked = () => document.querySelectorAll('[data-sc-hover-cell]').length;
+  over(document.querySelector('.row .cell.ext-if .in'));
+  assert.equal(tree.getAttribute('data-sc-hover-col'), 'ext-if'); assert.equal(marked(), 1);
+  // The row itself (its padding, the gap before its first cell) and the list between two rows:
+  // the pointer is still in the list, and the mark stays until it is on another cell.
+  over(document.querySelector('.row'));
+  assert.equal(tree.getAttribute('data-sc-hover-col'), 'ext-if', 'still marked on the edge of a row'); assert.equal(marked(), 1);
+  over(document.querySelector('.virtualized-table-body'));
+  assert.equal(tree.getAttribute('data-sc-hover-col'), 'ext-if', 'and on the strip between two rows'); assert.equal(marked(), 1);
+  // The next cell takes the mark over, with no moment unmarked in between.
+  over(document.querySelectorAll('.row')[1].querySelector('.cell.title'));
+  assert.equal(tree.getAttribute('data-sc-hover-col'), 'title'); assert.equal(marked(), 1);
+  // The header is not the list: there the highlight goes.
+  over(document.querySelector('.virtualized-table-header .cell.title'));
+  assert.equal(tree.hasAttribute('data-sc-hover-col'), false); assert.equal(marked(), 0);
+  // With nothing marked, a row edge marks nothing.
+  over(document.querySelector('.row'));
+  assert.equal(tree.hasAttribute('data-sc-hover-col'), false); assert.equal(marked(), 0);
+});
+
+test('an institution cell offers the affiliation lookup first, for its row or for every selected row', async () => {
+  const {window} = await page();
+  const looked = [];
+  const rt = fakeRT(window, {lookupAffiliations: async (w, list) => { looked.push(list.map(i => i.id)); }, paperWorks: () => ({}), identity: i => String(i.id),
+    affiliationTools: {principals: () => null}, discoverTools: {shortID: id => id}, watchedAuthors: () => []});
+  const a = rt.Z.Items.get(7), b = rt.Z.Items.get(8);
+  const plan = (key, items) => Cells.plan({rt, win: window, item: a, items, key, text: ''});
+  // A dash in the column is why the reader opened this menu: the lookup is the first thing in it.
+  for (const key of ['correspondingInstitution', 'firstInstitution', 'affiliation', 'institutionTier']) {
+    assert.deepEqual(plan(key, [a]).map(e => e.label), ['소속 조회', '이 저자 팔로우', '저자 보기', '소속 복사'], key);
+  }
+  await plan('correspondingInstitution', [a])[0].run();
+  const many = plan('correspondingInstitution', [a, b])[0];
+  assert.equal(many.label, '선택한 2편 소속 조회');
+  await many.run();
+  assert.deepEqual(looked, [[7], [7, 8]]);
+  assert.equal(plan('firstInstitution', [a])[1].disabled, true, 'nobody to follow before the lookup has an answer');
+});

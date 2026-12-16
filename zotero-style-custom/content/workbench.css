@@ -169,6 +169,16 @@
   inset: 6px; width: auto !important; height: auto !important;
   max-width: none; max-height: none; border-radius: var(--sc-radius-card); resize: none;
 }
+/* In a window of its own: the same panel filling that window. The system's frame moves it,
+   sizes it and closes it, so the panel's own corner grip, shadow and window buttons are put away. */
+#style-custom-workbench[data-docked="window"],
+#style-custom-workbench[data-docked="window"][data-maximized="true"] {
+  position: fixed; inset: 0 !important; width: auto !important; height: auto !important;
+  min-width: 0; min-height: 0; max-width: none !important; max-height: none !important;
+  border-radius: 0 !important; box-shadow: none; resize: none;
+}
+#style-custom-workbench[data-docked="window"] .sc-maximize,
+#style-custom-workbench[data-docked="window"] .sc-close { display: none; }
 #style-custom-workbench .sc-header .sc-brand { cursor: default; user-select: none; }
 /* CO₂ in a 13px title set its 2 at 9.75px; the floor holds there too. */
 #style-custom-workbench sub, #style-custom-workbench sup { font-size: max(11px, .75em); line-height: 0; }
@@ -289,6 +299,9 @@
 #style-custom-workbench .sc-notice-toggle { background: var(--sc-amber); color: var(--sc-amber-ink); font-weight: var(--sc-fw-strong); }
 #style-custom-workbench .sc-notice-toggle:hover,
 #style-custom-workbench .sc-notice-toggle[aria-pressed=true] { background: var(--sc-amber); color: var(--sc-amber-ink); opacity: .86; }
+/* 빈 칸 채우기: always in the header, so it is a quiet grey button, not a second attention pill. */
+#style-custom-workbench .sc-fill-all { flex: none; white-space: nowrap; }
+#style-custom-workbench .sc-fill-all[aria-pressed=true] { background: var(--sc-fill-active); }
 /* Window chrome is symbols, not sentences: a round button carrying one glyph. */
 #style-custom-workbench .sc-icon-button {
   min-width: var(--sc-h-icon); width: var(--sc-h-icon); min-height: var(--sc-h-icon); height: var(--sc-h-icon);

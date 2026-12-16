@@ -512,7 +512,9 @@
     const registry = {byExactTitle: new Map(), byTitle: new Map(), byIssn: new Map(), rowKeys: new Map(),
       rows: [...new Set(list)], size: list.length, subjects: names};
     const titleCounts = new Map(), usedKeys = new Set();
-    for (const row of registry.rows) titleCounts.set(flat(row.title), (titleCounts.get(flat(row.title)) || 0) + 1);
+    // A row's flattened title is asked for three times below; it is worked out once.
+    const flats = new Map();
+    for (const row of registry.rows) { const key = flat(row.title); flats.set(row, key); titleCounts.set(key, (titleCounts.get(key) || 0) + 1); }
     const indexUnique = (map, key, row) => {
       if (!key) return;
       if (!map.has(key)) map.set(key, row);
@@ -525,12 +527,13 @@
           .filter(level => level.domain || level.field || level.subfield);
       }
       else if (!Array.isArray(row.levels)) row.levels = [];
-      const key = flat(row.title);
-      const codes = [...new Set((row.issns || []).map(code => String(code).toUpperCase().replace(/[-\s]/g, '')))].sort();
-      const rowKey = titleCounts.get(key) === 1 ? key : 'journal:' + JSON.stringify([exactRegistryTitle(row.title), codes]);
+      const key = flats.has(row) ? flats.get(row) : flat(row.title);
+      const exact = exactRegistryTitle(row.title);
+      const rowKey = titleCounts.get(key) === 1 ? key
+        : 'journal:' + JSON.stringify([exact, [...new Set((row.issns || []).map(code => String(code).toUpperCase().replace(/[-\s]/g, '')))].sort()]);
       if (usedKeys.has(rowKey) && !registry.rowKeys.has(row)) throw new Error('Duplicate journal registry identity: ' + row.title);
       usedKeys.add(rowKey); registry.rowKeys.set(row, rowKey);
-      indexUnique(registry.byExactTitle, exactRegistryTitle(row.title), row);
+      indexUnique(registry.byExactTitle, exact, row);
       indexUnique(registry.byTitle, key, row);
       const abbr = flat(row.abbreviation);
       indexUnique(registry.byTitle, abbr, row);
@@ -559,7 +562,11 @@
     registryRanked(); const row = registryLookup(title);
     return row && REGISTRY.rankByKey ? (REGISTRY.rankByKey.get(REGISTRY.rowKeys.get(row)) || null) : null;
   }
-  function exactRegistryTitle(title) { return String(title || '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase(); }
+  function exactRegistryTitle(title) {
+    const raw = String(title || '');
+    // Plain ASCII is already in normal form.
+    return (/^[\x00-\x7f]*$/.test(raw) ? raw : raw.normalize('NFKC')).trim().replace(/\s+/g, ' ').toLowerCase();
+  }
   /* By title (exact, then flattened, then without a leading "The": "The ISME
      Journal" is filed as "ISME Journal"), and when the title finds nothing, by
      the ISSN the item carries. A string may hold several ISSNs. */
