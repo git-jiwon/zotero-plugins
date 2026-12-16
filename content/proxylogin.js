@@ -47,6 +47,11 @@
 		browser = document.createXULElement("browser");
 		browser.setAttribute("type", "content");
 		browser.setAttribute("remote", "false");
+		// Zotero 10 loads a web page in a content process: a browser that may not change
+		// process has the load dropped and stays on about:blank. Zotero's own viewer
+		// (basicViewer.xhtml) carries the same two attributes.
+		browser.setAttribute("maychangeremoteness", "true");
+		browser.setAttribute("messagemanagergroup", "zotpop-proxylogin");
 		browser.setAttribute("disablehistory", "false");
 		browser.setAttribute("flex", "1");
 		browser.id = "pl-browser";
@@ -61,6 +66,24 @@
 		};
 		browser.addEventListener("load", showURL, true);
 		setInterval(showURL, 1000);
+		// Still blank after a few seconds: this window could not start the page. Zotero's own
+		// viewer shares the same cookies, so the sign-in is opened there instead, and
+		// "Check session" here still tells whether it worked.
+		setTimeout(() => {
+			let at = "";
+			try { at = browser.currentURI?.spec || ""; } catch (e) {}
+			if (at && at !== "about:blank") return;
+			try {
+				Zotero.openInViewer(base);
+				$("pl-status").textContent = t("loginOpenedInViewer");
+				$("pl-status").style.color = "var(--warn)";
+			}
+			catch (e) {
+				try { Zotero.logError(e); } catch (ignored) {}
+				$("pl-status").textContent = t("loginCheckFailed", e.message || String(e));
+				$("pl-status").style.color = "var(--err)";
+			}
+		}, 6000);
 
 		$("pl-back").addEventListener("click", () => { try { browser.goBack(); } catch (e) {} });
 		$("pl-reload").addEventListener("click", () => { try { browser.reload(); } catch (e) {} });
