@@ -209,6 +209,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     const selected=this.selected(win);
     if(action==='workbench')return this.openWorkbench(win);
     if(action==='columns')return this.useColumns(win);
+    if(action==='fitColumns')return this.fitAllColumns(win);
     if(action==='cancelCitations'){this.citationJob?.controller.abort();return;}
     if(action==='updates')return this.checkUpdatesNow();
     if(!selected.length)throw new Error('문헌 목록에서 대상 문헌을 선택하세요.');
@@ -333,6 +334,14 @@ var CustomStyleRuntime = class CustomStyleRuntime {
      journal figures hold one short right-aligned number ("104.6" is about 35 px), so they may go much
      narrower than a text column: at 56 the IF column could not be brought under 72 px, twice what its
      figure needs. */
+  /* Every visible column of the item list fitted to its content at once; the title takes the
+     room that is left. The same thing Shift + double-click on a column edge does. */
+  fitAllColumns(win) {
+    const state=this.windows.get(win);
+    const done=state&&typeof state.fitAllColumns==='function'?state.fitAllColumns():null;
+    if(!done)throw new Error('문헌 목록을 찾지 못했습니다. Zotero 문헌 창에서 내 라이브러리를 연 뒤 다시 누르세요.');
+    return done;
+  }
   columnMinWidth(dataKey) {
     const own=this.ownColumnFloor();
     if(own)return Math.max(14,own-16);
@@ -7646,14 +7655,65 @@ var CustomStyleRuntime = class CustomStyleRuntime {
          fitting the resizer's own column squeezed Publication instead, since
          the room came out of its neighbours. */
       const index = visible.findIndex(column => column.dataKey === edgeKey) - 1;
-      const column = visible[index], neighbour = visible[index + 1];
-      if (!column || !neighbour) { state.columnFit.last = 'no pair at ' + edgeKey; return; }
-      const dataKey = column.dataKey;
+      if (!visible[index] || !visible[index + 1]) { state.columnFit.last = 'no pair at ' + edgeKey; return; }
       event.stopPropagation(); event.preventDefault();
+      // Shift held: every column at once, as "fit all columns" in the settings does.
+      if (event.shiftKey) { fitAll(tree, visible, 0); return; }
+      fitAt(tree, visible, index);
+    };
+    /* Every column to what it holds, and the title given the room that is left. A window with
+       many columns keeps the widths each was once dragged to, and most are wider than their
+       content: fitted together, the same columns take far less of a narrow window. The title
+       is not fitted to its longest line (that would be the whole window); it takes what the
+       others leave, and never less than TITLE_MIN, at which point the list rolls sideways. */
+    const TITLE_MIN = 220;
+    const fitAll = (tree, visible, pass) => {
+      const flexible = c => !c.fixedWidth && !c.staticWidth;
+      const main = visible.find(c => c.primary) || visible.find(c => c.dataKey === 'title') || null;
+      let fitted = 0;
+      visible.forEach((c, index) => {
+        if (!flexible(c) || c === main) return;
+        try { fitAt(tree, visible, index, { defer: false }); fitted++; } catch (error) { this.Z.logError(error); }
+      });
+      let title = '';
+      if (main) {
+        const stored = this.storedWidths(win, tree);
+        const body = doc.querySelector(`#${tree.props.id} .virtualized-table-body`);
+        const viewport = (body && body.clientWidth > 16) ? body.clientWidth - 16 : 0;
+        let others = 0;
+        for (const c of visible) if (c !== main) others += stored.get(c.dataKey) || 0;
+        const width = Math.round(Math.max(this.columnFloor(main), TITLE_MIN, viewport - others));
+        const changes = {};
+        for (const c of visible) { const w = Math.round(stored.get(c.dataKey) || 0); if (flexible(c) && w > 0) changes[c.dataKey] = w; }
+        changes[main.dataKey] = width;
+        tree._columns.onResize(changes, true);
+        this.rollTable(win, state);
+        title = `, ${main.dataKey} ${width}`;
+      }
+      state.columnFit.all = (state.columnFit.all || 0) + (pass ? 0 : 1);
+      state.columnFit.last = `all: ${fitted} columns fitted${title} (${state.tableRoll?.rolling ? 'list rolls to ' + Math.round(state.tableRoll.wanted) : 'fits the list'})`;
+      try { this.Z.Prefs.set('extensions.style-custom.columnFitLast', new Date().toISOString() + ' ' + state.columnFit.last, true); } catch (ignored) {}
+      // Once more when the fitted columns are drawn, as a single fit settles: a clipped cell and an
+      // unclipped one are measured a few pixels apart.
+      if (!pass && typeof win.setTimeout === 'function') {
+        const later = fn => (typeof win.requestAnimationFrame === 'function' ? win.requestAnimationFrame(() => win.setTimeout(fn, 0)) : win.setTimeout(fn, 16));
+        later(() => { try { fitAll(tree, tree._getVisibleColumns?.() || visible, 1); } catch (error) { this.Z.logError(error); } });
+      }
+      return { fitted, rolling: !!state.tableRoll?.rolling };
+    };
+    // For the settings button and the self-check: the same fit, without a double-click.
+    state.fitAllColumns = () => {
+      const tree = win.ZoteroPane?.itemsView?.tree;
+      if (!tree?._columns?.onResize || !tree.props?.id) return null;
+      return fitAll(tree, tree._getVisibleColumns?.() || [], 0);
+    };
+    const fitAt = (tree, visible, index, { defer = true } = {}) => {
+      const column = visible[index], neighbour = visible[index + 1] || null;
+      const dataKey = column.dataKey;
       const escape = win.CSS.escape(dataKey);
       const head = doc.querySelector(`#${tree.props.id} .virtualized-table-header .cell.${escape}`);
-      const next = doc.querySelector(`#${tree.props.id} .virtualized-table-header .cell.${win.CSS.escape(neighbour.dataKey)}`);
-      if (!head || !next) { state.columnFit.last = 'no header cells for ' + dataKey; return; }
+      const next = neighbour ? doc.querySelector(`#${tree.props.id} .virtualized-table-header .cell.${win.CSS.escape(neighbour.dataKey)}`) : null;
+      if (!head || (neighbour && !next)) { state.columnFit.last = 'no header cells for ' + dataKey; return; }
       /* What the cells hold. scrollWidth is the floor, but a cell that clips
          its text behind an ellipsis can report the clipped width, and then
          the fit finds nothing to do. So the text is also measured with the
@@ -7728,7 +7788,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         const PAD = 16, MIN = 20, SHARE = 0.6, ALWAYS = 320;
         const cellFor = key => doc.querySelector(`#${tree.props.id} .virtualized-table-header .cell.${win.CSS.escape(key)}`);
         const widths = new Map();
-        for (const c of visible) { const cell = c.dataKey === dataKey ? hd : cellFor(c.dataKey) || (c.dataKey === neighbour.dataKey ? next : null); if (cell) widths.set(c.dataKey, cell.getBoundingClientRect().width); }
+        for (const c of visible) { const cell = c.dataKey === dataKey ? hd : cellFor(c.dataKey) || (neighbour && c.dataKey === neighbour.dataKey ? next : null); if (cell) widths.set(c.dataKey, cell.getBoundingClientRect().width); }
         const floor = c => this.ownColumnFloor() || (c.minWidth || MIN) + PAD;
         /* A fit changes this one column and nothing else. When the columns no
            longer fit the list, the list rolls sideways (rollTable) instead of
@@ -7761,7 +7821,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         state.columnFit.fitted++; state.columnFit.last = `${dataKey}: ${Math.round(current)} → ${Math.round(width)} (content ${Math.round(widest)} by text, ${Math.round(byScroll)} by scrollWidth, ${cells} cells, widest "${widestText}", ${state.tableRoll?.rolling ? 'list rolls to ' + Math.round(state.tableRoll.wanted) : 'fits the list'})`;
         // Left where it can be read without a window, for the next report of a fit that did nothing.
         try { this.Z.Prefs.set('extensions.style-custom.columnFitLast', new Date().toISOString() + ' ' + state.columnFit.last, true); } catch (ignored) {}
-        if (!pass && typeof win.setTimeout === 'function') {
+        if (!pass && defer && typeof win.setTimeout === 'function') {
           const later = fn => (typeof win.requestAnimationFrame === 'function' ? win.requestAnimationFrame(() => win.setTimeout(fn, 0)) : win.setTimeout(fn, 16));
           later(() => { try { settle(1); } catch (error) { this.Z.logError(error); } });
         }

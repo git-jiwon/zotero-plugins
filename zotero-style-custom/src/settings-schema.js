@@ -1382,6 +1382,15 @@
       "action": "columns"
     },
     {
+      "key": "fit-columns",
+      "category": "columns",
+      "label": "모든 열을 내용 너비에 맞추기",
+      "type": "action",
+      "default": null,
+      "action": "fitColumns",
+      "description": "지금 보이는 열을 각각 내용 너비로 줄이고, 남는 자리는 제목 열에 줍니다. 열 경계를 Shift를 누른 채 두 번 눌러도 같습니다. 열이 그래도 창보다 넓으면 목록이 옆으로 스크롤됩니다."
+    },
+    {
       "key": "update-citations",
       "category": "metrics",
       "label": "선택 문헌 인용 수 조회",

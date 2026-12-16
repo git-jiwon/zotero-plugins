@@ -5648,3 +5648,66 @@ test('columnMinWidth: 0 keeps each column its own floor, a value becomes every c
   assert.equal(plugin.ownColumnFloor(), 30);
   assert.equal(plugin.columnMinWidth('if'), 14);
 });
+
+test('fit all columns: every column goes to its content and the title takes the room that is left', async () => {
+  const {parseHTML} = await import('linkedom');
+  const {document, window} = parseHTML(`<html><body><div id="tbl" class="virtualized-table">
+    <div class="virtualized-table-header">
+      <div class="cell title"><span class="cell-text">Title</span></div>
+      <div class="cell if"><div class="resizer if"></div><span class="cell-text">IF</span></div>
+      <div class="cell year"><div class="resizer year"></div><span class="cell-text">Year</span></div>
+      <div class="cell more"><div class="resizer more"></div><span class="cell-text"></span></div>
+    </div>
+    <div class="virtualized-table-body"><div class="windowed-list"><div class="row">
+      <span class="cell title">A long title of a paper that nobody fits a column to</span>
+      <span class="cell if"><span class="fig">104.6</span></span>
+      <span class="cell year">2024</span>
+      <span class="cell more"></span>
+    </div></div></div>
+  </div></body></html>`);
+  const {plugin} = fixture();
+  const resized = [];
+  const columns = [{dataKey: 'title', minWidth: 50, primary: true}, {dataKey: 'if', minWidth: 20}, {dataKey: 'year', minWidth: 20}, {dataKey: 'more', minWidth: 28, fixedWidth: true, width: '28'}];
+  // What Zotero keeps: the widths the columns were given, here far wider than what they hold.
+  const given = {title: 300, if: 160, year: 180};
+  const tree = {props: {id: 'tbl'}, _getVisibleColumns: () => columns, _columns: {onResize: (widths, store) => { resized.push([widths, store]); Object.assign(given, widths); }}};
+  window.ZoteroPane = {itemsView: {tree}};
+  window.CSS = {escape: s => s};
+  plugin.storedWidths = () => new Map([['title', given.title], ['if', given.if], ['year', given.year], ['more', 28]]);
+  const createElementNS = document.createElementNS.bind(document);
+  document.createElementNS = (ns, tag) => tag === 'canvas' ? {getContext: () => ({font: '', measureText: text => ({width: text.length * 7})})} : createElementNS(ns, tag);
+  window.getComputedStyle = el => ({font: '13px sans-serif', overflow: 'visible', display: el.classList.contains('fig') ? 'block' : 'flex', flexGrow: '0', marginLeft: '0px', marginRight: '0px', paddingLeft: el.classList.contains('cell') ? '8px' : '0px', paddingRight: el.classList.contains('cell') ? '8px' : '0px'});
+  for (const key of ['title', 'if', 'year', 'more']) document.querySelector(`.virtualized-table-header .cell.${key}`).getBoundingClientRect = () => ({width: key === 'more' ? 28 : given[key]});
+  for (const cell of document.querySelectorAll('.virtualized-table-body .cell')) { Object.defineProperty(cell, 'clientWidth', {value: 160, configurable: true}); Object.defineProperty(cell, 'scrollWidth', {value: 160, configurable: true}); }
+  document.querySelector('.fig').getBoundingClientRect = () => ({width: 144});
+  Object.defineProperty(document.querySelector('.virtualized-table-body'), 'clientWidth', {value: 616, configurable: true});
+  const state = {listeners: []};
+  plugin.windows.set(window, state);
+  plugin.attachColumnFit(window, state);
+
+  const done = plugin.fitAllColumns(window);
+  assert.equal(done.fitted, 2, 'the two flexible columns beside the title; the fixed one is left alone');
+  // "104.6" is 35 px of text, 16 of cell padding and 16 of room: 67. "2024" needs 60, but the header
+  // word "Year" with its sort arrow needs 50 + 16 = 66, and a column is never narrower than its title.
+  assert.equal(given.if, 67);
+  assert.equal(given.year, 66);
+  // The list shows 600 px; 67 + 66 + 28 are taken, the title has the other 439 rather than its longest line.
+  assert.equal(given.title, 439);
+  assert.ok(!('more' in resized.at(-1)[0]), 'a fixed column is never given a width');
+  assert.equal(resized.at(-1)[1], true, 'and the layout is stored, so the next launch restores it');
+  assert.match(state.columnFit.last, /^all: 2 columns fitted, title 439/);
+
+  // Shift + double-click on any edge is the same fit; a plain double-click still fits one column.
+  Object.assign(given, {title: 300, if: 160, year: 180});
+  const shifted = new window.Event('dblclick', {bubbles: true}); shifted.shiftKey = true;
+  document.querySelector('.resizer.year').dispatchEvent(shifted);
+  assert.deepEqual([given.if, given.year, given.title], [67, 66, 439]);
+
+  // In a window too narrow for them, the title keeps a readable width and the list rolls instead.
+  Object.defineProperty(document.querySelector('.virtualized-table-body'), 'clientWidth', {value: 316, configurable: true});
+  plugin.fitAllColumns(window);
+  assert.equal(given.title, 220);
+
+  // No item list (a window without one): said, not swallowed.
+  assert.throws(() => plugin.fitAllColumns({}), /문헌 목록을 찾지 못했습니다/);
+});
