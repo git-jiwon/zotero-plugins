@@ -143,7 +143,7 @@ test('duplicate people on stored works are cleaned in memory at load, with no re
 test('startup registers typed, namespaced columns and stop removes all registrations', async () => {
   const { plugin, columns, observers } = fixture();
   await plugin.start({ id: 'test@focus', version: '0.1', rootURI: 'file:///focus/' });
-  assert.equal(columns.size, 29);
+  assert.equal(columns.size, 30);
   assert.equal(observers.size, 7);
   await plugin.stop();
   assert.equal(columns.size, 0);
@@ -542,9 +542,9 @@ test('legacy unbound progress is not assigned to a PDF or another library',()=>{
 });
 test('custom columns are validated and registration failure keeps previous fields intact',async()=>{
  const {plugin,Z,columns,item}=fixture();await plugin.start({id:'custom',version:'0.5',rootURI:'file:///custom/'});
- Z.ItemFields={getID:name=>['volume','issue','pages'].includes(name)};plugin.setCustomFields('volume, issue');assert.equal(columns.size,31);
+ Z.ItemFields={getID:name=>['volume','issue','pages'].includes(name)};plugin.setCustomFields('volume, issue');assert.equal(columns.size,32);
  const original=Z.ItemTreeManager.registerColumn;Z.ItemTreeManager.registerColumn=options=>options.dataKey==='field-pages'?false:original(options);
- assert.throws(()=>plugin.setCustomFields('volume, pages'));assert.equal(columns.size,31);assert.ok(plugin.dynamicFieldMap.has('issue'));
+ assert.throws(()=>plugin.setCustomFields('volume, pages'));assert.equal(columns.size,32);assert.ok(plugin.dynamicFieldMap.has('issue'));
  assert.throws(()=>plugin.setCustomFields('unknown'));const ref=item(1);ref.getField=key=>key==='volume'?'12':'';assert.equal(plugin.value('field-volume',ref),'12');await plugin.stop();
 });
 test('panel CSS is scoped and cannot load remote content or escape its rules',()=>{
@@ -6181,4 +6181,59 @@ test('a catalog that carries no quartile or rank is not indexed for the IF cell:
   assert.doesNotMatch(cell.title, /Q\d/, 'this journal has no standing of its own');
   assert.equal(plugin._jcrHasStanding(null), false);
   assert.equal(plugin._jcrHasStanding({}), false);
+});
+
+test('the corresponding author has a column of their own: the name, muted when only assumed, and a count of the others', async () => {
+  const {parseHTML} = await import('linkedom');
+  const {document, window} = parseHTML('<html><body></body></html>');
+  const {plugin, item} = fixture();
+  await plugin.start({id:'custom',version:'0.4',rootURI:'file:///custom/'});
+  const ref = item(1);
+  window.ZoteroPane = {itemsView: {getRow: () => ({ref})}};
+  const labels = Object.fromEntries(plugin.columnDefinitions.map(([key, label]) => [key, label]));
+  assert.equal(labels.correspondingAuthor, '교신 저자');
+  assert.equal(plugin.columnOptions('correspondingAuthor', '교신 저자', '150').hidden, true, 'hidden until asked for, like the institution columns');
+
+  // Nothing looked up yet: a dash that says how to look it up, and nothing to sort by.
+  assert.equal(plugin.value('correspondingAuthor', ref), '');
+  let cell = plugin.renderCell('correspondingAuthor', 0, '', {}, document);
+  assert.equal(cell.textContent, '—');
+  assert.match(cell.title, /소속 조회/);
+
+  const people = [
+    {id: 'A1', name: 'Sheila Ingemann Jensen', institution: 'DTU', ror: 'dtu', country: 'DK', corresponding: false, position: 'first'},
+    {id: 'A2', name: 'M Middle', institution: '', ror: '', country: '', corresponding: false, position: 'middle'},
+    {id: 'A3', name: 'P I Boss', institution: 'MIT', ror: 'mit', country: 'US', corresponding: true, position: 'last'}];
+  plugin.cache.works = {[plugin.identity(ref)]: {people}};
+  plugin.cache.institutions = {dtu: {ror: 'dtu', name: 'Technical University of Denmark', hIndex: 640}, mit: {ror: 'mit', name: 'MIT', hIndex: 2281}};
+  // The flagged author by name. The sort key is the name and nothing else, so one group's papers stand together.
+  assert.equal(plugin.value('correspondingAuthor', ref), 'P I Boss');
+  cell = plugin.renderCell('correspondingAuthor', 0, '', {}, document);
+  assert.equal(cell.textContent, 'P I Boss');
+  assert.doesNotMatch(cell.firstChild.getAttribute('style'), /color|opacity/, 'a flagged author is drawn in the list\'s own ink');
+  assert.equal(cell.title, '교신저자 P I Boss · MIT (US)\n국제 공동연구');
+
+  // Nobody flagged: the last author stands in, muted, and the tooltip says which rule was used.
+  people[2].corresponding = false;
+  cell = plugin.renderCell('correspondingAuthor', 0, '', {}, document);
+  assert.equal(cell.textContent, 'P I Boss');
+  assert.match(cell.firstChild.getAttribute('style'), /opacity:\s*\.72/, 'an assumed one is the same ink, lighter');
+  assert.doesNotMatch(cell.firstChild.getAttribute('style'), /color/, 'and no fixed grey, which a selected row would hide');
+  assert.match(cell.title, /^교신저자 P I Boss · MIT \(US\)\n교신저자 표시가 없어 마지막 저자를 교신저자로 간주했습니다\./);
+
+  // Several corresponding authors: the one the institution column draws, how many more, and all of them in the tooltip.
+  for (const person of people) person.corresponding = true;
+  assert.equal(plugin.value('correspondingAuthor', ref), 'M Middle');
+  cell = plugin.renderCell('correspondingAuthor', 0, '', {}, document);
+  assert.equal(cell.textContent, 'M Middle+2');
+  assert.equal(cell.children[1].textContent, '+2');
+  assert.equal(cell.title, ['교신저자 Sheila Ingemann Jensen · Technical University of Denmark (DK)', '교신저자 M Middle · 소속 미상',
+    '교신저자 P I Boss · MIT (US)', '1저자가 교신저자를 겸합니다.', '국제 공동연구'].join('\n'));
+
+  // The first author answers alone: the same name as the first author, as the institution column names the same lab again.
+  people.splice(1);
+  assert.equal(plugin.value('correspondingAuthor', ref), 'Sheila Ingemann Jensen');
+  cell = plugin.renderCell('correspondingAuthor', 0, '', {}, document);
+  assert.equal(cell.textContent, 'Sheila Ingemann Jensen');
+  assert.equal(cell.children.length, 1);
 });

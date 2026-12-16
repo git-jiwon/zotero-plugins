@@ -84,7 +84,7 @@ ${TREE} .cell .sc-more:hover{background:rgba(255,255,255,.12);color:#F3F4F6}
   // What each column key asks of the menu.
   const JOURNAL = new Set(["journalMark", "publication", "venue", "publicationTitle", "journalAbbreviation"]);
   const METRIC = new Set(["if", "oaCitedness"]);
-  const AUTHOR = new Set(["affiliation", "firstInstitution", "correspondingInstitution", "institutionTier"]);
+  const AUTHOR = new Set(["affiliation", "firstInstitution", "correspondingInstitution", "institutionTier", "correspondingAuthor"]);
   const FIELDS = {
     title: "title", year: "date", date: "date", publisher: "publisher", publicationTitle: "publicationTitle",
     journalAbbreviation: "journalAbbreviation", language: "language", accessDate: "accessDate",
@@ -185,9 +185,11 @@ ${TREE} .cell .sc-more:hover{background:rgba(255,255,255,.12);color:#F3F4F6}
         say("{0}을(를) 관심 저자에 추가했습니다.".replace("{0}", person.name));
       }});
       out.push({label: "저자 보기", run: () => rt.openWorkbench(win, "authors", "pi")});
-      out.push({label: "소속 복사", run: () => {
-        const value = String(text || rt.value(key, item) || "");
-        rt.Z.Utilities.Internal.copyTextToClipboard(value); say("소속을 복사했습니다.");
+      // The name column copies the name alone: its cell may also carry a count of other corresponding authors.
+      const naming = key === "correspondingAuthor";
+      out.push({label: naming ? "이름 복사" : "소속 복사", run: () => {
+        const value = String((naming ? rt.value(key, item) || text : text || rt.value(key, item)) || "");
+        rt.Z.Utilities.Internal.copyTextToClipboard(value); say(naming ? "이름을 복사했습니다." : "소속을 복사했습니다.");
       }});
     } else {
       const field = key === "firstCreator" || key === "authors" ? "creator" : key.startsWith("field-") ? key.slice(6) : FIELDS[key];

@@ -619,6 +619,9 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       // The same facts as Affiliation, one to a column, so each can be sorted and
       // read on its own: who did the work, who answers for it, and how their lab stands.
       ["firstInstitution","1저자 기관","170"],["correspondingInstitution","교신 기관","170"],["institutionTier","기관 등급","80"],
+      // The corresponding author by name: which group a paper came from, where the columns
+      // above say only which institution. Hidden until asked for, like them.
+      ["correspondingAuthor","교신 저자","150"],
       // Deep collection trees (Defense system › CRISPR-Cas › Type I Cas) made a
       // search result's folder invisible until the sidebar was clicked open.
       ["collections","컬렉션","160"],
@@ -881,6 +884,13 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         const where = this.affiliationOf(item);
         const h = where?.hIndex ?? Math.max(where?.first?.hIndex || 0, where?.corresponding?.hIndex || 0);
         return h > 0 ? String(h).padStart(5, "0") : "";
+      }
+      if (key === "correspondingAuthor") {
+        // The name alone, so a sort stands one person's papers together. The first author
+        // stands in when nobody else answers for the paper, as in the institution column.
+        const where = this.affiliationOf(item);
+        const row = where?.corresponding || where?.first;
+        return row ? row.name : "";
       }
       if (key === "publication") return this.publicationTags(item).join(' · ');
       if (key === "venue") return ['publicationTitle','proceedingsTitle','university','publisher'].map(field=>item.getField(field)).find(Boolean)||'';
@@ -1504,6 +1514,17 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       where.international ? this.t("국제 공동연구") : null
     ].filter(Boolean).join("\n");
   }
+  /* The tooltip of the name column: everyone who answers for the paper, one to a line (the
+     institution columns name only the one they draw), and how that was decided. */
+  correspondingNote(where) {
+    const rows = where.correspondingAll && where.correspondingAll.length ? where.correspondingAll : [where.corresponding || where.first].filter(Boolean);
+    return [
+      ...rows.map(row => `${this.t("교신저자")} ${row.name} · ${row.institution || this.t("소속 미상")}` + (row.country ? ` (${row.country})` : "")),
+      where.correspondingKnown ? null : this.t("교신저자 표시가 없어 마지막 저자를 교신저자로 간주했습니다."),
+      where.firstIsCorresponding ? this.t("1저자가 교신저자를 겸합니다.") : null,
+      where.international ? this.t("국제 공동연구") : null
+    ].filter(Boolean).join("\n");
+  }
   /* One line saying why a status is shown, for the status cell's tooltip. */
   statusWhy(item) {
     const state = this.state(item);
@@ -1556,7 +1577,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       }
       // "Not looked up" and "no lab" are different answers, and a single-author
       // paper has a first author but nobody else to answer for it.
-      if (["affiliation", "firstInstitution", "correspondingInstitution", "institutionTier"].includes(key) && this.isRegular(item)) {
+      if (["affiliation", "firstInstitution", "correspondingInstitution", "institutionTier", "correspondingAuthor"].includes(key) && this.isRegular(item)) {
         const where = this.affiliationOf(item);
         cell.textContent = "—";
         cell.style.color = P.faint;
@@ -1784,6 +1805,26 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       const line = this.affiliationLine(doc, row, "first", P);
       if (line) cell.appendChild(line);
       cell.title = this.affiliationNote(where);
+      return cell;
+    } else if (key === "correspondingAuthor" && this.isRegular(item)) {
+      /* Who answers for the paper, by name. A name nobody flagged -- the last author, by the
+         convention of the field -- is drawn muted, and the tooltip says which rule was used.
+         The figure after it counts the other corresponding authors when there are several.
+         Muted is the row's own ink made lighter, not a fixed grey: a selected row turns its
+         text white, and a grey name on its blue could not be read. */
+      const where = this.affiliationOf(item);
+      const name = doc.createElementNS("http://www.w3.org/1999/xhtml", "span");
+      name.textContent = label;
+      name.style.cssText = "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;"
+        + (where && !where.correspondingKnown ? "opacity:.72;" : "");
+      cell.appendChild(name);
+      if (where?.extraCorresponding) {
+        const more = doc.createElementNS("http://www.w3.org/1999/xhtml", "span");
+        more.textContent = `+${where.extraCorresponding}`;
+        more.style.cssText = "flex:none;font-size:11px;font-variant-numeric:tabular-nums;opacity:.72;";
+        cell.appendChild(more);
+      }
+      cell.title = where ? this.correspondingNote(where) : label;
       return cell;
     } else if (key === "affiliation" && this.isRegular(item)) {
       const where = this.affiliationOf(item);

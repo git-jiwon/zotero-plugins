@@ -276,3 +276,28 @@ test('an institution cell offers the affiliation lookup first, for its row or fo
   assert.deepEqual(looked, [[7], [7, 8]]);
   assert.equal(plan('firstInstitution', [a])[1].disabled, true, 'nobody to follow before the lookup has an answer');
 });
+
+test('the corresponding-author cell offers the lookup first, follows that author and copies the name alone', async () => {
+  const {window} = await page();
+  const looked = [], watched = [];
+  const people = [{id: 'A1', name: 'First Author', institution: 'DTU', position: 'first'}, {id: 'A3', name: 'P I Boss', institution: 'MIT', corresponding: true, position: 'last'}];
+  const rt = fakeRT(window, {lookupAffiliations: async (w, list) => { looked.push(list.map(i => i.id)); }, paperWorks: () => ({7: {people}}), identity: i => String(i.id),
+    affiliationTools: {principals: list => ({first: list[0], corresponding: list[1]})}, discoverTools: {shortID: id => id}, watchedAuthors: () => [],
+    watchAuthor: async who => { watched.push(who); }, value: key => key === 'correspondingAuthor' ? 'P I Boss' : ''});
+  const a = rt.Z.Items.get(7);
+  // The cell's own text carries the count of the other corresponding authors; the name is what is copied.
+  const entries = Cells.plan({rt, win: window, item: a, items: [a], key: 'correspondingAuthor', text: 'P I Boss+2'});
+  assert.deepEqual(entries.map(e => e.label), ['소속 조회', '이 저자 팔로우', '저자 보기', '이름 복사']);
+  await entries[0].run();
+  assert.deepEqual(looked, [[7]]);
+  // The person followed is the one the column names, not the first author.
+  assert.equal(entries[1].disabled, false);
+  await entries[1].run();
+  assert.deepEqual(watched, [{id: 'A3', name: 'P I Boss', institution: 'MIT'}]);
+  await entries[3].run();
+  assert.deepEqual(rt.calls.filter(c => c[0] === 'copy'), [['copy', 'P I Boss']]);
+  assert.ok(rt.calls.some(c => c[0] === 'say' && c[1] === '이름을 복사했습니다.'));
+  // The institution cells still copy what they show.
+  const inst = Cells.plan({rt, win: window, item: a, items: [a], key: 'correspondingInstitution', text: 'MIT'});
+  assert.equal(inst[3].label, '소속 복사');
+});
