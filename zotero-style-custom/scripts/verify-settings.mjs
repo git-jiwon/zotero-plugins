@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import Schema from '../src/settings-schema.js';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
-const files=['src/runtime.js','src/workbench.js','src/reader-tools.js','src/reading.js','src/assist.js','src/library.js'];
+const files=['src/runtime.js','src/workbench.js','src/reader-tools.js','src/reading.js','src/assist.js','src/library.js','src/reader-assist.js'];
 const source=Object.fromEntries(files.map(file=>[file,fs.readFileSync(path.join(root,file),'utf8')]));
 const baseline=JSON.parse(fs.readFileSync(path.join(root,'data/style-baseline.json'),'utf8'));
 const rows=Schema.schema.settings;

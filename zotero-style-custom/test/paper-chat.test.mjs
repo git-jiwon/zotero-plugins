@@ -204,7 +204,11 @@ test('quick prompts come with the panel\'s own words and say whether they need t
  assert.match(PC.quickPrompt('claim',t).question,/^T:이 논문의 핵심 주장/);
  assert.equal(PC.quickPrompt('figure',t).forcePage,true);assert.equal(PC.quickPrompt('mine',t).mine,true);
  assert.equal(PC.quickPrompt('nope'),null);
- assert.deepEqual(Object.keys(PC.QUICK),['claim','methods','limits','figure','mine']);
+ assert.deepEqual(Object.keys(PC.QUICK),['claim','methods','limits','figure','mine','tldr3','glossary']);
+ // A drawn region has its own standing question: about that page, its caption first, and never a chip.
+ const region=PC.quickPrompt('region',t);
+ assert.match(region.question,/^T:첨부한 그림은/);assert.equal(region.forcePage,true);assert.deepEqual(region.intent,{parts:['caption']});
+ assert.equal(PC.QUICK.region,undefined);assert.equal(PC.QUICK.passage,undefined);
 });
 
 test('a page reference in parentheses becomes a link to that page; numbers elsewhere do not',()=>{

@@ -4,7 +4,7 @@
    WHITE pill on a soft grey track that slides to it (the reader asked for this on 2026-10-11:
    solid black fills were too loud). Counts as small rounded badges, outline icons. No coloured
    bar along the edge of a rounded row, no decoration. Text is at least 11px and keeps 4.5:1. */
-.sc-ra,.sc-fig,.sc-pin,.sc-lb,.sc-cite-pop{
+.sc-ra,.sc-fig,.sc-pin,.sc-lb,.sc-cite-pop,.sc-ra-inline,.sc-ra-snip{
  --sc-canvas:var(--color-sidepane,#f2f2f2);--sc-card:var(--color-background,#fff);
  --sc-ink:var(--fill-primary,rgba(0,0,0,0.85));--sc-muted:color-mix(in srgb,var(--sc-ink) 82%,transparent);
  --sc-line:var(--color-border,rgba(0,0,0,0.15));--sc-soft:var(--fill-quinary,rgba(0,0,0,0.05));--sc-soft2:var(--fill-quarternary,rgba(0,0,0,0.1));
@@ -29,13 +29,13 @@
  display:flex;box-sizing:border-box;
  background:var(--sc-canvas);color:var(--sc-ink);border-inline-start:1px solid var(--sc-line);overflow:hidden;
 }
-.sc-ra *,.sc-fig *,.sc-pin *,.sc-lb *,.sc-cite-pop *{box-sizing:border-box}
-.sc-ra[hidden],.sc-fig[hidden],.sc-pin[hidden],.sc-lb[hidden],.sc-cite-pop[hidden],.sc-ra [hidden],.sc-fig [hidden],.sc-pin [hidden],.sc-lb [hidden],.sc-cite-pop [hidden]{display:none !important}
+.sc-ra *,.sc-fig *,.sc-pin *,.sc-lb *,.sc-cite-pop *,.sc-ra-inline *,.sc-ra-snip *{box-sizing:border-box}
+.sc-ra[hidden],.sc-fig[hidden],.sc-pin[hidden],.sc-lb[hidden],.sc-cite-pop[hidden],.sc-ra-inline[hidden],.sc-ra [hidden],.sc-fig [hidden],.sc-pin [hidden],.sc-lb [hidden],.sc-cite-pop [hidden],.sc-ra-inline [hidden],.sc-ra-snip [hidden]{display:none !important}
 /* The reset carries no class weight (:where), so every .sc-ra-* rule after it wins: with ".sc-ra button" here the
    dark pills inherited dark ink and the play icon was invisible (1.2:1). */
 :where(.sc-ra,.sc-fig) button{margin:0;max-height:none;min-width:0;font:inherit;color:inherit;cursor:pointer;-moz-user-select:none;user-select:none}
-:where(.sc-pin,.sc-lb,.sc-cite-pop) button{margin:0;max-height:none;min-width:0;font:inherit;color:inherit;cursor:pointer;-moz-user-select:none;user-select:none}
-.sc-ra button:disabled,.sc-fig button:disabled,.sc-pin button:disabled,.sc-lb button:disabled,.sc-cite-pop button:disabled{opacity:.45;cursor:default}
+:where(.sc-pin,.sc-lb,.sc-cite-pop,.sc-ra-inline) button{margin:0;max-height:none;min-width:0;font:inherit;color:inherit;cursor:pointer;-moz-user-select:none;user-select:none}
+.sc-ra button:disabled,.sc-fig button:disabled,.sc-pin button:disabled,.sc-lb button:disabled,.sc-cite-pop button:disabled,.sc-ra-inline button:disabled{opacity:.45;cursor:default}
 .sc-ra-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:var(--sc-gap);padding:var(--sc-pad) var(--sc-pad) var(--sc-gap)}
 .sc-ra[data-collapsed="true"] .sc-ra-main,.sc-ra:not([data-collapsed="true"]) .sc-ra-rail{display:none}
 .sc-ra-rail{flex:1;display:flex;flex-direction:column;align-items:center;gap:var(--sc-row-gap);padding:var(--sc-gap) 0}
@@ -44,7 +44,7 @@
 .sc-ra-resizer:hover,.sc-ra-resizer:focus-visible{background:var(--sc-soft2);outline:none}
 .sc-ra[data-collapsed="true"] .sc-ra-resizer{display:none}
 .sc-ra-banner{margin:0;padding:var(--sc-row-gap) var(--sc-pad);border-radius:14px;background:var(--sc-card);color:var(--sc-bad);font-size:12px;overflow-wrap:anywhere}
-.sc-ra svg,.sc-fig svg,.sc-pin svg,.sc-lb svg,.sc-cite-pop svg{flex:none}
+.sc-ra svg,.sc-fig svg,.sc-pin svg,.sc-lb svg,.sc-cite-pop svg,.sc-ra-inline svg{flex:none}
 
 .sc-ra-head{display:flex;align-items:center;gap:8px;min-height:30px}
 .sc-ra-title{font-size:15px;font-weight:650;letter-spacing:-0.01em}
@@ -219,6 +219,40 @@
 .sc-cite-entry:last-child{padding-bottom:0;border-bottom:0}
 .sc-cite-entry-text{margin:0;font-size:12px;line-height:1.5;color:var(--sc-ink);overflow-wrap:anywhere;-moz-user-select:text;user-select:text}
 .sc-cite-entry-actions{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
+
+/* ---- The answer card over the paper (reader-assist.js openInline) ----
+   설명 · 번역 · 질문 on a selection and 영역 설명 on a drawn box answer here, beside what they are about. A white
+   card with soft corners like the citation popover; it sits over the paper and never under the panel. The quoted
+   passage is a soft grey block, not a bar down its edge. The head is the handle it is dragged by. */
+.sc-ra-inline{
+ position:fixed;z-index:45;width:420px;max-width:calc(100vw - 24px);max-height:560px;min-height:0;
+ display:flex;flex-direction:column;background:var(--sc-card);color:var(--sc-ink);
+ border-radius:16px;border:1px solid var(--sc-line);box-shadow:0 12px 32px rgba(0,0,0,0.22);overflow:hidden;
+ animation:sc-pop-in 140ms cubic-bezier(.2,.8,.2,1);
+}
+.sc-ra-inline[data-dragging="true"]{-moz-user-select:none;user-select:none;animation:none}
+/* After the card's own rule: the same weight, so the later one is the one that counts. */
+@media (prefers-reduced-motion:reduce){.sc-ra-inline{animation:none}}
+.sc-ra-inline-head{display:flex;align-items:center;gap:8px;min-height:40px;padding:6px 8px 6px 14px;border-bottom:1px solid var(--sc-line);background:var(--sc-canvas);flex:none;cursor:grab}
+.sc-ra-inline[data-dragging="true"] .sc-ra-inline-head{cursor:grabbing}
+.sc-ra-inline-title{font-size:13px;font-weight:700;white-space:nowrap}
+.sc-ra-inline-where{flex:1;min-width:0;font-size:12px;color:var(--sc-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.sc-ra-inline-quote{margin:10px 12px 0;padding:8px 10px;border-radius:10px;background:var(--sc-soft);font-size:12px;line-height:1.45;color:var(--sc-muted);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;flex:none;overflow-wrap:anywhere;-moz-user-select:text;user-select:text}
+.sc-ra-inline-shot{margin:10px 12px 0;border-radius:10px;background:var(--sc-soft);display:flex;align-items:center;justify-content:center;overflow:hidden;flex:none;max-height:150px}
+.sc-ra-inline-canvas{display:block;max-width:100%;max-height:150px;width:auto;height:auto;object-fit:contain;background:#fff}
+.sc-ra-inline-body{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:10px 12px 6px;display:flex;flex-direction:column;gap:var(--sc-row-gap)}
+.sc-ra-inline-body:empty{display:none}
+.sc-ra-inline-msg{max-width:100%;font-size:13px}
+.sc-ra-inline-user{align-self:flex-end;max-width:92%;padding:6px 11px;border-radius:14px;border-end-end-radius:5px;background:var(--sc-soft2);overflow-wrap:anywhere}
+.sc-ra-inline-note{flex:none;padding:4px 12px 0}
+.sc-ra-inline-note:empty{display:none}
+.sc-ra-inline-foot{flex:none;padding:8px 12px 10px}
+
+/* ---- 영역 설명: the layer a box is drawn on (reader-assist.js startSnip) ----
+   Over the paper and under the panel and the rail (their z-index is 20 and 19), so both stay in reach while it is up. */
+.sc-ra-snip{position:fixed;top:41px;bottom:0;left:0;right:0;z-index:18;cursor:crosshair;background:rgba(0,0,0,0.06);touch-action:none;-moz-user-select:none;user-select:none}
+.sc-ra-snip-hint{position:absolute;top:12px;left:50%;transform:translateX(-50%);margin:0;padding:6px 14px;border-radius:999px;background:var(--sc-card);color:var(--sc-ink);font-size:12px;font-weight:600;box-shadow:0 4px 14px rgba(0,0,0,0.18),0 0 0 1px var(--sc-line);pointer-events:none;white-space:nowrap;max-width:calc(100% - 24px);overflow:hidden;text-overflow:ellipsis}
+.sc-ra-snip-box{position:absolute;border:1.5px solid var(--sc-link);border-radius:3px;background:color-mix(in srgb,var(--sc-link) 12%,transparent);pointer-events:none}
 
 /* buttons */
 .sc-ra-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:0;background:transparent;border-radius:10px;padding:0 8px;height:28px;color:var(--sc-ink)}

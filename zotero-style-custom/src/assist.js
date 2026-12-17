@@ -5,18 +5,47 @@
  /* Seconds without a byte before a paper request is given up. Not a total: a slow local model that keeps
     streaming is never cut off mid-answer, and one that is still thinking about a long prompt gets minutes. */
  const QUIET_STREAM_MS=180000,QUIET_WHOLE_MS=300000;
+ /* One picture of a page region, as a data: URL. The bridge takes 8 MiB of base64; this stays well inside it. */
+ const MAX_IMAGE_CHARS=6000000;
  /* The local AI bridge (bridge/ai-bridge.mjs): with no address in settings, the plugin looks for
     ~/Library/Application Support/StyleCustomBridge/bridge.json and talks to 127.0.0.1:<port> with the
     token kept there. The bridge answers with the Claude account first and the ChatGPT account when Claude
     cannot, and says which one answered in the x-bridge-provider header. An address in settings always wins. */
  const BRIDGE_LABEL={claude:'Claude 계정 (이 Mac)',codex:'ChatGPT 계정 (이 Mac)'};
- const BRIDGE_MODELS=/^(?:claude|sonnet|opus|haiku|fable|chatgpt)$/i;
+ const BRIDGE_MODELS=/^(?:claude|sonnet|opus|haiku|fable|chatgpt|codex)$/i;
+ /* A model named in full, for "직접 입력": a Claude id goes to claude --model, a GPT, o-series or codex name to codex -m. */
+ const BRIDGE_NAMED=/^(?:claude-[a-z0-9.-]{1,60}|gpt-[a-z0-9._-]{1,60}|o\d[a-z0-9._-]{0,40}|codex-[a-z0-9._-]{1,60})$/i;
+ const EFFORTS=['low','medium','high','xhigh','max'];
+ /* What the bridge is asked for. The model is the one chosen in 설정 → 번역·AI → 로컬 AI 모델; on "자동" an alias
+    typed in the model box still counts, as it did before that setting existed, and "직접 입력" takes the name in
+    the box as written. The reasoning level is null on "자동": each CLI then uses its own default. */
+ function bridgeChoice(pref){
+  const read=(key,fallback)=>{try{const v=pref(key,fallback);return v===undefined||v===null?fallback:v;}catch(_){return fallback;}};
+  const local=String(read('aiLocalModel','auto')||'auto').trim().toLowerCase(),typed=String(read('aiModel','')||'').trim();
+  let model='claude';
+  if(local==='custom'){if(BRIDGE_MODELS.test(typed)||BRIDGE_NAMED.test(typed))model=typed.toLowerCase();}
+  else if(local&&local!=='auto'){if(BRIDGE_MODELS.test(local))model=local;}
+  else if(BRIDGE_MODELS.test(typed))model=typed.toLowerCase();
+  const effort=String(read('aiEffort','auto')||'auto').trim().toLowerCase();
+  return {model,effort:EFFORTS.includes(effort)?effort:null};
+ }
+ /* 1.3.0 is the first bridge that reads reasoning_effort, a named Codex model and images. An older one takes the
+    request and ignores them without a word, so the panel has to know which one is running. */
+ const BRIDGE_FEATURES_FROM='1.3.0';
+ function versionAtLeast(version,want){
+  const a=String(version||'').split('.').map(n=>parseInt(n,10)||0),b=String(want).split('.').map(n=>parseInt(n,10)||0);
+  for(let i=0;i<3;i++){if((a[i]||0)!==(b[i]||0))return (a[i]||0)>(b[i]||0);}
+  return true;
+ }
  const BRIDGE_RECHECK_MS=30000;
  function bridgeConfig(text){
   let json;try{json=JSON.parse(String(text||''));}catch(_){return null;}
   const port=Number(json&&json.port),token=json&&json.token;
   if(!Number.isInteger(port)||port<1024||port>65535||typeof token!=='string'||!/^[A-Za-z0-9_-]{32,256}$/.test(token))return null;
-  return {port,token,url:`http://127.0.0.1:${port}/v1/chat/completions`};
+  const config={port,token,url:`http://127.0.0.1:${port}/v1/chat/completions`};
+  // Not enumerable: what the address and token are does not change with it, and nothing that lists a config needs it.
+  Object.defineProperty(config,'version',{value:typeof json.version==='string'&&/^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(json.version)?json.version:'',enumerable:false});
+  return config;
  }
  function providerOf(response){
   try{const value=String(response&&response.getResponseHeader&&response.getResponseHeader('x-bridge-provider')||'').trim().toLowerCase();return value==='codex'||value==='claude'?value:null;}catch(_){return null;}
@@ -84,7 +113,7 @@ Do not invent findings; where the abstracts are silent, say so. Preserve numbers
    if(task==='tags')prompts.tags=String(runtime.pref('aiTagsPrompt',prompts.tags)||prompts.tags);
    if(task==='remark')prompts.remark=String(runtime.pref('aiRemarkPrompt',prompts.remark)||prompts.remark)+'\nOutput language: '+language;
    let target=resolve();if(typeof target.then==='function')target=await target;
-   const {model,url,headers,bridge}=target;
+   const {model,url,headers,bridge,effort}=target;
    if(task==='compare'){
     const list=Array.isArray(item)?item:[];
     if(list.length<2)throw new Error('비교하려면 문헌을 둘 이상 선택하세요.');
@@ -105,7 +134,7 @@ Do not invent findings; where the abstracts are silent, say so. Preserve numbers
      const finish=(fn,value)=>{if(settled)return;settled=true;fn(value);};
      job.abort=()=>{job.cancelled=true;cancelTransport();finish(reject,new Error('요청이 중지되었습니다.'));};
      try{
-      Promise.resolve(Zotero.HTTP.request('POST',url,{headers,body:JSON.stringify({model,messages:[{role:'system',content:prompts[task]},{role:'user',content}],store:false}),responseType:'json',timeout:60000,successCodes:false,errorDelayMax:0,cancellerReceiver:fn=>{job.cancel=fn;if(!active||job.cancelled)cancelTransport();}}))
+      Promise.resolve(Zotero.HTTP.request('POST',url,{headers,body:JSON.stringify({model,messages:[{role:'system',content:prompts[task]},{role:'user',content}],store:false,...(bridge&&effort?{reasoning_effort:effort}:{})}),responseType:'json',timeout:60000,successCodes:false,errorDelayMax:0,cancellerReceiver:fn=>{job.cancel=fn;if(!active||job.cancelled)cancelTransport();}}))
        .then(value=>finish(resolve,value),error=>finish(reject,error));
      }catch(error){finish(reject,error);}
     });
@@ -134,9 +163,10 @@ Do not invent findings; where the abstracts are silent, say so. Preserve numbers
    const headers={'Content-Type':'application/json'},key=runtime.pref('aiKey','');if(key)headers.Authorization='Bearer '+key;
    return {model,url,headers,bridge:false};
   }
+  const choice=()=>bridgeChoice((key,fallback)=>runtime.pref(key,fallback));
   function bridgeRequest(config){
-   const chosen=String(runtime.pref('aiModel','')||'').trim();
-   return {model:BRIDGE_MODELS.test(chosen)?chosen.toLowerCase():'claude',url:config.url,headers:{'Content-Type':'application/json',Authorization:'Bearer '+config.token},bridge:true};
+   const chosen=choice();
+   return {model:chosen.model,effort:chosen.effort,version:config.version||'',url:config.url,headers:{'Content-Type':'application/json',Authorization:'Bearer '+config.token},bridge:true};
   }
   /* Synchronous for an address in settings, so a request starts in the same tick as the call (cancel() right
      after run() must find it). The bridge needs one file read; a cancel() during that read still counts. */
@@ -177,15 +207,31 @@ Do not invent findings; where the abstracts are silent, say so. Preserve numbers
    const provider=bridgeState.provider||'claude';
    return {available:true,source:'bridge',provider,label:BRIDGE_LABEL[provider]};
   }
+  /* What the local bridge will be asked for, and whether the one running can do it: {model, effort, version, current}.
+     null when requests go to an address in the settings (the model box alone decides there). */
+  function local(){
+   if(!active||explicitEndpoint()||!bridgeState.config)return null;
+   const chosen=choice(),version=bridgeState.config.version||'';
+   return {model:chosen.model,effort:chosen.effort,version,current:versionAtLeast(version,BRIDGE_FEATURES_FROM)};
+  }
   /* `signal` is the caller's own cancel token ({cancelled, onCancel(fn)}): Stop on one chat cancels that request
      only, not a summary or a translation running beside it. `quietMs` is the inactivity limit (see QUIET_*). */
   /* onFinish({incomplete}) is told, before the text is returned, whether the answer is whole: 'error' (the server
      said it stopped), 'length' (the model hit its output limit), 'cut' (the stream ended without its end), or null. */
   async function transport(messages,{stream=false,onDelta=null,signal=null,onFinish=null,quietMs=stream?QUIET_STREAM_MS:QUIET_WHOLE_MS}={}){
    let target=resolve();if(typeof target.then==='function')target=await target;
-   const {model,url,headers,bridge}=target;
-   const total=messages.reduce((n,m)=>n+String(m.content||'').length,0);
+   const {model,url,headers,bridge,effort,version}=target;
+   /* A message is text, or (a region of a page) a list of parts: text and image_url with a data: URL. The length
+      limit is on the words; a picture has its own. */
+   const partsOf=m=>Array.isArray(m&&m.content)?m.content:null;
+   const total=messages.reduce((n,m)=>{const parts=partsOf(m);return n+(parts?parts.reduce((k,part)=>k+(part&&part.type==='text'?String(part.text||'').length:0),0):String(m.content||'').length);},0);
    if(total>120000)throw new Error('선택한 텍스트가 너무 깁니다. 50,000자 이하로 줄이세요.');
+   const pictures=messages.flatMap(m=>(partsOf(m)||[]).filter(part=>part&&part.type==='image_url'));
+   if(pictures.length){
+    if(pictures.some(part=>String(part.image_url&&part.image_url.url||'').length>MAX_IMAGE_CHARS)){const e=new Error('고른 영역의 그림이 너무 큽니다. 더 작게 고르거나 화면을 축소한 뒤 다시 고르세요.');e.own=true;throw e;}
+    // An older bridge drops the picture and answers anyway, about a figure it never saw.
+    if(bridge&&!versionAtLeast(version,BRIDGE_FEATURES_FROM)){const e=new Error('그림을 보내려면 AI 브리지 1.3.0 이상이 필요합니다. 플러그인 폴더의 bridge 설치 스크립트(Windows는 install.ps1, macOS·Linux는 install.sh)를 다시 실행하세요.');e.own=true;throw e;}
+   }
    if(signal&&signal.cancelled)throw new Error('요청이 중지되었습니다.');
    const job={cancel:null,cancelled:false,transportCancelled:false,quiet:null,timedOut:false};jobs.add(job);
    const cancelTransport=()=>{if(job.cancel&&!job.transportCancelled){job.transportCancelled=true;try{job.cancel();}catch(_){}}};
@@ -200,7 +246,7 @@ Do not invent findings; where the abstracts are silent, say so. Preserve numbers
       const e=new Error('AI 서버가 한동안 아무것도 보내지 않아 중단했습니다. 서버가 켜져 있는지, 모델이 너무 크지 않은지 확인하세요.');e.own=true;finish(reject,e);},quietMs);};
      if(signal)off=signal.onCancel(()=>job.abort());
      // timeout 0: no limit on the whole request; the quiet timer above is the limit, reset by every byte that arrives.
-     const options={headers,body:JSON.stringify({model,messages,store:false,...(stream?{stream:true}:{})}),timeout:0,successCodes:false,errorDelayMax:0,
+     const options={headers,body:JSON.stringify({model,messages,store:false,...(stream?{stream:true}:{}),...(bridge&&effort?{reasoning_effort:effort}:{})}),timeout:0,successCodes:false,errorDelayMax:0,
       cancellerReceiver:fn=>{job.cancel=fn;if(!active||job.cancelled)cancelTransport();}};
      options.requestObserver=xhr=>{
       const read=()=>{
@@ -249,12 +295,21 @@ Do not invent findings; where the abstracts are silent, say so. Preserve numbers
    const text=String(input&&input.text||'').trim();
    if(!text||!String(input.abstract||input.title||'').trim())throw new Error('먼저 논문의 제목과 초록을 가져오세요.');
    const user=text+(String(input.library||'').trim()?'\n\n'+String(input.library).trim():'');
-   return transport([{role:'system',content:chatTools().summaryPrompt(language)},{role:'user',content:user}],{signal,stream:typeof onDelta==='function',onDelta,onFinish});
+   return transport(withOwnRules([{role:'system',content:chatTools().summaryPrompt(language)},{role:'user',content:user}]),{signal,stream:typeof onDelta==='function',onDelta,onFinish});
+  }
+  /* The reader's own standing instructions (설정 → 번역·AI → AI 공통 지시문) go after the rules a summary or a
+     conversation already carries, and never before them: the page citations and the "do not invent" stay first. */
+  function withOwnRules(messages){
+   const own=String(runtime.pref('aiSystemPrompt','')||'').trim().slice(0,2000);if(!own)return messages;
+   const extra='ADDITIONAL INSTRUCTIONS FROM THE READER (follow them where they do not conflict with the rules above):\n'+own;
+   const at=messages.findIndex(m=>m&&m.role==='system'&&typeof m.content==='string');
+   if(at<0)return [{role:'system',content:extra},...messages];
+   return messages.map((m,i)=>i===at?{...m,content:m.content+'\n\n'+extra}:m);
   }
   /* `messages` come from paper-chat.chatMessages(); onDelta(piece, all) is called as text arrives. */
   async function chat(messages,{onDelta=null,stream=true,signal=null,onFinish=null}={}){
    if(!Array.isArray(messages)||!messages.length)throw new Error('질문을 입력하세요.');
-   return transport(messages,{stream,onDelta,signal,onFinish});
+   return transport(withOwnRules(messages),{stream,onDelta,signal,onFinish});
   }
   function parseTranslations(output,count){
    let parsed;try{parsed=JSON.parse(String(output).replace(/^```(?:json)?\s*|\s*```$/g,''));}catch(_){return null;}
@@ -288,7 +343,7 @@ Do not invent findings; where the abstracts are silent, say so. Preserve numbers
   async function refresh(){if(explicitEndpoint())return status();await detectBridge().catch(()=>null);return status();}
   /* The local bridge's address and token, for the read-aloud voices it also serves (reader-assist.js). */
   async function bridge(){const config=await detectBridge();return config?{port:config.port,token:config.token,base:`http://127.0.0.1:${config.port}`}:null;}
-  return {run,chat,paperSummary,translateParagraphs,available,status,refresh,cancel,stop,bridge};
+  return {run,chat,paperSummary,translateParagraphs,available,status,local,refresh,cancel,stop,bridge};
  }
- const api={create,endpoint,bridgeConfig,BRIDGE_LABEL};root.CustomStyleAssist=api;if(typeof module!=='undefined'&&module.exports)module.exports=api;
+ const api={create,endpoint,bridgeConfig,bridgeChoice,versionAtLeast,BRIDGE_LABEL,BRIDGE_FEATURES_FROM,EFFORTS,MAX_IMAGE_CHARS};root.CustomStyleAssist=api;if(typeof module!=='undefined'&&module.exports)module.exports=api;
 })(globalThis);

@@ -158,3 +158,25 @@ test('an unreadable PDF colour pair is saved on the way to another but the pane 
  assert.equal(note.hidden,true,'white on black reads, and the note goes');
  pane.destroy();
 });
+
+test('0.59.70 the local AI model, the reasoning level and the two instruction boxes are typed settings whose defaults change nothing',async()=>{
+ const {default:Assist}=await import('../src/assist.js');
+ const row=key=>Schema.schema.settings.find(s=>s.key===key);
+ for(const key of ['aiLocalModel','aiEffort','aiSystemPrompt','aiExplainPrompt'])assert.equal(row(key).category,'ai',key);
+ assert.equal(row('aiLocalModel').type,'select');assert.equal(row('aiLocalModel').default,'auto');
+ assert.deepEqual(row('aiLocalModel').options.map(o=>o.value),['auto','sonnet','opus','haiku','fable','chatgpt','custom']);
+ assert.equal(row('aiEffort').type,'select');assert.equal(row('aiEffort').default,'auto');
+ assert.deepEqual(row('aiEffort').options.map(o=>o.value),['auto',...Assist.EFFORTS],'every level offered is one the request may carry');
+ for(const key of ['aiSystemPrompt','aiExplainPrompt']){assert.equal(row(key).type,'textarea');assert.equal(row(key).default,'');}
+ assert.equal(Schema.validate('aiEffort','xhigh'),'xhigh');assert.equal(Schema.validate('aiLocalModel','custom'),'custom');
+ assert.throws(()=>Schema.validate('aiEffort','ultra'),/목록의 값/);assert.throws(()=>Schema.validate('aiLocalModel','gpt-4o'),/목록의 값/);
+ assert.equal(Schema.validate('aiSystemPrompt','존댓말로 답하기'),'존댓말로 답하기');
+ // The picker sits above the model box it refers to, with the level right under it.
+ const keys=Schema.schema.settings.filter(s=>s.category==='ai').map(s=>s.key);
+ assert.ok(keys.indexOf('aiLocalModel')<keys.indexOf('aiEffort')&&keys.indexOf('aiEffort')<keys.indexOf('aiModel'));
+ // Each choice of the picker means that model to the bridge, and the defaults ask for what was asked before.
+ for(const o of row('aiLocalModel').options.filter(o=>!['auto','custom'].includes(o.value)))assert.equal(Assist.bridgeChoice(k=>({aiLocalModel:o.value})[k]).model,o.value);
+ assert.deepEqual(Assist.bridgeChoice(k=>row(k)?row(k).default:undefined),{model:'claude',effort:null});
+ const prefs=fs.readFileSync(new URL('../prefs.js',import.meta.url),'utf8');
+ for(const [key,value] of [['aiLocalModel','auto'],['aiEffort','auto'],['aiSystemPrompt',''],['aiExplainPrompt','']])assert.ok(prefs.includes(`pref("extensions.style-custom.${key}", "${value}");`),key+' has its default in prefs.js');
+});

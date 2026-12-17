@@ -146,8 +146,30 @@ test('every top-level overlay respects its own hidden attribute (display:none !i
     Without .sc-xxx[hidden]{display:none !important}, closed modals (lightbox, pin drawer, citation popover,
     left navigator rail) render on top of every PDF tab at startup. */
  const allRules=rules(css);
- for(const cls of ['sc-ra','sc-fig','sc-pin','sc-lb','sc-cite-pop']){
+ for(const cls of ['sc-ra','sc-fig','sc-pin','sc-lb','sc-cite-pop','sc-ra-inline']){
   const hideRule=allRules.find(r=>r.sel===`.${cls}[hidden]`&&/^none\s*!important$/i.test(String(r.decls.display||'')));
   assert.ok(hideRule,`.${cls}[hidden] must declare display:none !important`);
  }
+});
+
+test('0.59.70 the answer card and the region layer carry the panel\'s variables, readable sizes and no black fill; the layer sits under the panel',()=>{
+ // `decl`: a property of a selector wherever it is declared (the selector is also in the shared lists: variables, reduced motion).
+ const all=rules(css),px=v=>Number((/(-?[\d.]+)px/.exec(String(v||''))||[])[1]);
+ const declsOf=sel=>Object.assign({},...all.filter(r=>r.sel===sel&&!('--sc-card' in r.decls)).map(r=>r.decls)),decl=(sel,prop)=>declsOf(sel)[prop];
+ const vars=all.filter(r=>'--sc-card' in r.decls).map(r=>r.sel);
+ assert.ok(vars.includes('.sc-ra-inline')&&vars.includes('.sc-ra-snip'),'without the variables every colour in the card is empty');
+ assert.equal(all.find(r=>'--sc-card' in r.decls).sel,'.sc-ra','the panel is still the first to define them');
+ for(const sel of ['.sc-ra-inline-title','.sc-ra-inline-where','.sc-ra-inline-quote','.sc-ra-inline-msg','.sc-ra-snip-hint'])assert.ok(px(decl(sel,'font-size'))>=11,sel+' is at least 11px');
+ // A soft grey block for what is quoted and for the reader's own turn: no black fill, no bar along a rounded edge.
+ for(const sel of ['.sc-ra-inline-quote','.sc-ra-inline-user']){
+  assert.match(decl(sel,'background'),/^var\(--sc-soft2?\)$/,sel);
+  assert.ok(!Object.keys(declsOf(sel)).some(k=>/^border-(inline-start|left|inline-end|right)/.test(k)),sel+' has no edge bar');
+ }
+ assert.equal(decl('.sc-ra-inline','background'),'var(--sc-card)');
+ // Over the paper, under the rail (19) and the panel (20), which stay in reach; the card is over all three.
+ assert.ok(Number(decl('.sc-ra-snip','z-index'))<19);assert.ok(Number(decl('.sc-ra-inline','z-index'))>20);
+ assert.equal(decl('.sc-ra-snip','top'),'41px','below the reader\'s own toolbar');
+ assert.equal(decl('.sc-ra-inline','animation'),'none','still under reduced motion');
+ // The buttons of the card take the panel's reset: the reader's own button rule would otherwise unset them.
+ assert.match(css,/:where\([^)]*\.sc-ra-inline[^)]*\) button\{/);
 });

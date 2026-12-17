@@ -1244,9 +1244,42 @@
       "default": ""
     },
     {
+      "key": "aiLocalModel",
+      "category": "ai",
+      "label": "로컬 AI 모델 (AI 브리지)",
+      "type": "select",
+      "default": "auto",
+      "description": "AI 서버 주소를 비워 두고 이 컴퓨터의 AI 브리지를 쓸 때 답할 모델입니다. Claude 모델은 claude 명령(Claude Code)에, ChatGPT는 codex 명령에 로그인된 계정으로 답합니다. ‘자동’은 Claude Sonnet이 답하고, 한도에 걸리거나 답하지 못하면 ChatGPT가 대신합니다. ‘직접 입력’은 아래 ‘모델 이름’ 칸에 적은 이름을 그대로 넘깁니다 (예: claude-opus-5-5, 또는 Codex가 받는 gpt-로 시작하는 이름).",
+      "options": [
+        { "value": "auto", "label": "자동 (Claude Sonnet, 안 되면 ChatGPT)" },
+        { "value": "sonnet", "label": "Claude Sonnet" },
+        { "value": "opus", "label": "Claude Opus" },
+        { "value": "haiku", "label": "Claude Haiku (가장 빠름)" },
+        { "value": "fable", "label": "Claude Fable" },
+        { "value": "chatgpt", "label": "ChatGPT (Codex 기본 모델)" },
+        { "value": "custom", "label": "직접 입력 (‘모델 이름’ 칸)" }
+      ]
+    },
+    {
+      "key": "aiEffort",
+      "category": "ai",
+      "label": "추론 수준 (AI 브리지)",
+      "type": "select",
+      "default": "auto",
+      "description": "모델이 답하기 전에 얼마나 깊이 생각할지입니다. 높을수록 어려운 질문에 강하지만 답이 늦고 계정 사용량이 늘어납니다. Claude에는 --effort로, ChatGPT(Codex)에는 model_reasoning_effort로 넘기며, Codex는 ‘최대’를 ‘매우 높음’으로 받습니다. ‘자동’은 아무것도 넘기지 않아 각 명령의 기본값을 씁니다. AI 브리지 1.3.0 이상에서 적용되고, AI 서버 주소를 직접 넣었을 때는 보내지 않습니다.",
+      "options": [
+        { "value": "auto", "label": "자동 (명령의 기본값)" },
+        { "value": "low", "label": "낮음 (가장 빠름)" },
+        { "value": "medium", "label": "보통" },
+        { "value": "high", "label": "높음" },
+        { "value": "xhigh", "label": "매우 높음" },
+        { "value": "max", "label": "최대 (가장 느림)" }
+      ]
+    },
+    {
       "key": "aiModel",
       "keepOnReset": true,
-      "description": "서버가 받는 모델 이름 그대로. 예: gpt-4o-mini, llama3. AI 브리지를 쓸 때는 비워 두면 Claude, chatgpt를 넣으면 ChatGPT 계정에 먼저 묻습니다.",
+      "description": "서버가 받는 모델 이름 그대로. 예: gpt-4o-mini, llama3. AI 브리지를 쓸 때는 위 ‘로컬 AI 모델’에서 고르세요. 이 칸의 이름은 거기서 ‘직접 입력’을 골랐을 때 쓰입니다 (‘자동’에서는 전에 적어 둔 sonnet·opus·chatgpt 같은 별칭도 그대로 통합니다).",
       "category": "ai",
       "label": "모델 이름",
       "type": "text",
@@ -1362,6 +1395,22 @@
       "type": "textarea",
       "default": "",
       "description": "쉼표나 줄바꿈으로 나눠 적습니다 (예: Notch, sonic hedgehog). 문단 번역에서 이 용어는 그대로 둡니다. TP53·IL-6 같은 유전자·단백질 이름, Escherichia coli·E. coli 같은 종 이름, 5 µM·10 mg/mL 같은 단위는 적지 않아도 그대로 둡니다. DeepL과 Translate for Zotero에 적용되며, AI 번역은 지시문으로 같은 규칙을 따릅니다."
+    },
+    {
+      "key": "aiSystemPrompt",
+      "category": "ai",
+      "label": "AI 공통 지시문 (선택)",
+      "type": "textarea",
+      "default": "",
+      "description": "리더 패널의 요약·대화와, PDF에서 고른 부분·영역의 설명·질문에 항상 덧붙일 지시입니다 (예: 존댓말로 답하기, 수식은 LaTeX로 쓰기, 비전공자도 알 수 있게 풀기). 쪽 번호 인용과 ‘지어내지 말 것’ 같은 기본 규칙 뒤에 붙으며, 2,000자까지 보냅니다."
+    },
+    {
+      "key": "aiExplainPrompt",
+      "category": "ai",
+      "label": "고른 부분 설명 지시문 (선택)",
+      "type": "textarea",
+      "default": "",
+      "description": "PDF에서 글을 고르고 ‘설명’을 누를 때 보낼 질문입니다. 비워 두면 기본 질문(고른 부분을 쉽게 풀어 설명하고 논문의 주장에서 맡은 역할을 알려 달라는 것)을 씁니다."
     },
     {
       "key": "aiTagsPrompt",

@@ -176,6 +176,45 @@
   return [A*ux+C*uy+E,B*ux+D*uy+F];
  }
 
+ /* A box drawn on the reader's document, placed on one page of the view inside it. `frame` is the view's iframe as
+    the reader's document sees it (null: the same origin); `pages` are the page boxes in the iframe's own viewport
+    ({page, rect}). The page is the one under the middle of the box, else the one the box covers most. The box is
+    clipped to that page and returned as fractions of the page's box; null when it touches no page. */
+ function regionOnPage(box,frame,pages){
+  const ox=frame?Number(frame.left)||0:0,oy=frame?Number(frame.top)||0:0;
+  const b={left:box.left-ox,top:box.top-oy,right:box.right-ox,bottom:box.bottom-oy};
+  const cx=(b.left+b.right)/2,cy=(b.top+b.bottom)/2;
+  let best=null,most=0;
+  for(const p of pages||[]){
+   const r=p&&p.rect;if(!r||!(r.width>0&&r.height>0))continue;
+   const w=Math.min(b.right,r.right)-Math.max(b.left,r.left),h=Math.min(b.bottom,r.bottom)-Math.max(b.top,r.top);
+   if(!(w>0&&h>0))continue;
+   const score=w*h*(cx>=r.left&&cx<=r.right&&cy>=r.top&&cy<=r.bottom?1e6:1);
+   if(score>most){best=p;most=score;}
+  }
+  if(!best)return null;
+  const r=best.rect,l=Math.max(b.left,r.left),t=Math.max(b.top,r.top),rt=Math.min(b.right,r.right),bt=Math.min(b.bottom,r.bottom);
+  return {page:best.page,fx0:(l-r.left)/r.width,fy0:(t-r.top)/r.height,fx1:(rt-r.left)/r.width,fy1:(bt-r.top)/r.height,pageWidth:r.width,pageHeight:r.height};
+ }
+ /* That box in the pixels of a rendering of the page (`canvas`: its width and height), and in the extraction's page
+    space (`space`: [x, y, w, h], top left, scale 1) when the page's size is known. The page on screen may be shown
+    turned: the live viewport takes the box back to the page as pdf.js draws it. */
+ function regionPixels(region,canvas,size,live){
+  let space=null,x0=region.fx0*canvas.width,y0=region.fy0*canvas.height,x1=region.fx1*canvas.width,y1=region.fy1*canvas.height;
+  if(size&&size.width>0&&size.height>0){
+   const a=pointToPage(region.fx0,region.fy0,live,size),b=pointToPage(region.fx1,region.fy1,live,size);
+   if(a&&b){
+    space=[Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.abs(b[0]-a[0]),Math.abs(b[1]-a[1])];
+    const sx=canvas.width/size.width,sy=canvas.height/size.height;
+    x0=space[0]*sx;y0=space[1]*sy;x1=x0+space[2]*sx;y1=y0+space[3]*sy;
+   }
+  }
+  const x=Math.max(0,Math.min(canvas.width-1,Math.round(x0))),y=Math.max(0,Math.min(canvas.height-1,Math.round(y0)));
+  return {x,y,width:Math.max(1,Math.min(canvas.width-x,Math.round(x1-x0))),height:Math.max(1,Math.min(canvas.height-y,Math.round(y1-y0))),space};
+ }
+ /* Zotero's order key of an annotation: page | characters before it | distance from the top of the page. */
+ const sortIndexFor=(pageIndex,top)=>[String(Math.max(0,Math.round(Number(pageIndex)||0))).padStart(5,'0'),'000000',String(Math.max(0,Math.min(99999,Math.round(Number(top)||0)))).padStart(5,'0')].join('|');
+
  /* Find tight non-white content bounds of an RGBA pixel buffer (stride 2-3px for speed).
     Returns {x, y, width, height} only when cropping removes >= minShrink (12%) of wasted PDF
     page margins while keeping at least 22% width and 18% height — so full-bleed figures,
@@ -254,7 +293,9 @@
   splitH:['M4 5h16v14H4z','M4 13h16'],
   splitV:['M4 5h16v14H4z','M12 5v14'],
   zoomIn:['M11 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12z','M20 20l-4.2-4.2','M11 8v6','M8 11h6'],
-  zoomOut:['M11 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12z','M20 20l-4.2-4.2','M8 11h6']
+  zoomOut:['M11 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12z','M20 20l-4.2-4.2','M8 11h6'],
+  highlight:['M5 20h14','M9 16l-1-4 8-8 4 4-8 8z','M8 12l4 4'],
+  crop:['M4 9V5h4','M16 5h4v4','M20 15v4h-4','M8 19H4v-4','M12 9v6','M9 12h6']
  };
  function icon(doc,name,size=16){
   const svg=doc.createElementNS(SVG,'svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('width',String(size));svg.setAttribute('height',String(size));
@@ -285,9 +326,9 @@
   const target=event.target;let tag='',editable=false;
   try{tag=String(target&&target.nodeName||'').toUpperCase();editable=!!(target&&typeof target.getAttribute==='function'&&target.getAttribute('contenteditable')==='true');}catch(_){}
   if(editable||/^(INPUT|TEXTAREA|SELECT)$/.test(tag))return null;
-  return {KeyK:'toggle',Space:'toggle',KeyJ:'prev',KeyL:'next'}[String(event.code||'')]||null;
+  return {KeyK:'toggle',Space:'toggle',KeyJ:'prev',KeyL:'next',KeyE:'snip'}[String(event.code||'')]||null;
  }
- const KEY_HINTS={mac:{toggle:'⌥⇧K',prev:'⌥⇧J',next:'⌥⇧L'},other:{toggle:'Alt+Shift+K',prev:'Alt+Shift+J',next:'Alt+Shift+L'}};
+ const KEY_HINTS={mac:{toggle:'⌥⇧K',prev:'⌥⇧J',next:'⌥⇧L',snip:'⌥⇧E'},other:{toggle:'Alt+Shift+K',prev:'Alt+Shift+J',next:'Alt+Shift+L',snip:'Alt+Shift+E'}};
 
  /* ---- what the voice menu remembers of this Mac's own voices ----
     A list once given stands for ten minutes, so a bridge too busy to answer -- baking a paper, every
@@ -356,7 +397,34 @@
   /* What an AI result was made with: model, language, server and prompt revision. Taken in the same tick as the
      request starts (assist.js resolves its own config synchronously then), and filed under it on completion. */
   const endpointTag=()=>{const e=String(runtime.pref('aiEndpoint','')||'').trim();return e?TR.hash(e).slice(0,8):'bridge';};
-  const aiSettings=()=>({model:String(runtime.pref('aiModel','')).trim(),language:language(),endpoint:endpointTag(),rev:String(PC.PROMPT_REVISION||'1')});
+  const ASSIST=need('CustomStyleAssist','./assist.js')||{};
+  /* The model an answer is filed under. With an address in the settings that is the model box. With the local bridge
+     it is the box too while 로컬 AI 모델 and 추론 수준 are both on 자동 (so what was saved before those settings
+     existed is still found), and "opus·high" once either is chosen: another model or level is another answer. */
+  const modelTag=()=>{
+   const typed=String(runtime.pref('aiModel','')).trim();
+   try{
+    if(String(runtime.pref('aiEndpoint','')||'').trim()||typeof ASSIST.bridgeChoice!=='function')return typed;
+    if(String(runtime.pref('aiLocalModel','auto')||'auto')==='auto'&&String(runtime.pref('aiEffort','auto')||'auto')==='auto')return typed;
+    const chosen=ASSIST.bridgeChoice((key,fallback)=>runtime.pref(key,fallback));
+    return chosen.model+(chosen.effort?'·'+chosen.effort:'');
+   }catch(_){return typed;}
+  };
+  const aiSettings=()=>({model:modelTag(),language:language(),endpoint:endpointTag(),rev:String(PC.PROMPT_REVISION||'1')});
+  /* What the local bridge is asked for, in a few words: "opus · 추론 높음". '' for an address in the settings. */
+  const EFFORT_LABEL={low:'낮음',medium:'보통',high:'높음',xhigh:'매우 높음',max:'최대'};
+  const localAI=()=>{try{return runtime.assist&&typeof runtime.assist.local==='function'?runtime.assist.local():null;}catch(_){return null;}};
+  const LOCAL_NAMES={claude:'Claude Sonnet',sonnet:'Claude Sonnet',opus:'Claude Opus',haiku:'Claude Haiku',fable:'Claude Fable',chatgpt:'ChatGPT',codex:'ChatGPT'};
+  const localLine=()=>{const l=localAI();return l?(LOCAL_NAMES[l.model]||l.model)+(l.effort?' · '+T('추론 {0}',t(EFFORT_LABEL[l.effort]||l.effort)):''):'';};
+  // What a saved answer was filed under ("opus·high"), in the same words.
+  const tagLabel=tag=>{const [m,e]=String(tag||'').split('·');return m?(LOCAL_NAMES[m]||m)+(e?' · '+T('추론 {0}',t(EFFORT_LABEL[e]||e)):''):'';};
+  /* A bridge installed before 1.3.0 takes the request and ignores the reasoning level and the newer model names
+     without a word. Said where an answer is asked for, and only when a setting it ignores has been chosen. */
+  const bridgeNotice=()=>{
+   const l=localAI();if(!l||l.current)return '';
+   const named=!/^(?:claude|sonnet|opus|haiku|chatgpt|codex)$/.test(String(l.model||''));
+   return l.effort||named?t('설치된 AI 브리지가 오래되어 추론 수준과 일부 모델 설정이 적용되지 않습니다. 플러그인 폴더의 bridge 설치 스크립트를 다시 실행하세요.'):'';
+  };
   const summaryKeyOf=a=>[a.model,a.language,a.endpoint,a.rev].join('|');
   /* Which account of the local bridge answered (it says so in a header, assist.js keeps it): 'claude', 'codex' when
      Claude could not (its limit, or an error) and ChatGPT stood in, or null for an address in the settings. */
@@ -566,9 +634,9 @@
   function button(session,parent,{label,title,iconName,cls='',mark,onClick,disabled=false,keys=''}){
    const doc=session.doc;
    const b=el(doc,'button',{type:'button','class':'sc-ra-btn '+cls,title:title?t(title)+(keys?' ('+keys+')':''):(label?t(label):undefined),'aria-label':t(title||label||''),'aria-keyshortcuts':keys?keys.replace('⌥⇧','Alt+Shift+'):undefined},parent);
-   // The mark is one of: view | audio | ai | network | memo | note | cache
+   // The mark is one of: view | audio | ai | network | memo | note | cache | bake | library (an annotation)
    if(['view'].includes(mark))b.setAttribute('data-safe','view');
-   else if(['memo','note','cache','bake'].includes(mark))b.setAttribute('data-writes',mark);
+   else if(['memo','note','cache','bake','library'].includes(mark))b.setAttribute('data-writes',mark);
    else b.setAttribute('data-opens',mark);
    if(iconName)b.appendChild(icon(doc,iconName));
    if(label){const s=el(doc,'span',{'class':'sc-ra-btn-text'},b);s.textContent=t(label);}
@@ -682,6 +750,7 @@
      let closedMenu=false;
      for(const m of session.menus){if(m.list&&!m.list.hidden){m.close();closedMenu=true;}}
      if(closedMenu){stopIt(event);return;}
+     if(session.snip){stopIt(event);cancelSnip(session);return;}
      if(session.lb&&!session.lb.root.hidden){stopIt(event);closeLightbox(session);return;}
      if(session.citePop&&!session.citePop.hidden){stopIt(event);closeCitationPopover(session);return;}
      if(session.figOpen&&session.fig&&session.fig.search&&session.fig.search.value){
@@ -691,6 +760,7 @@
       try{event.target.blur&&event.target.blur();}catch(_){}
       return;
      }
+     if(session.inline&&!session.inline.root.hidden){stopIt(event);closeInline(session);return;}
      if(hasPins(session)){stopIt(event);clearPins(session);return;}
      if(session.figOpen){stopIt(event);setFigureOpen(session,false);return;}
      return;
@@ -916,9 +986,11 @@
    }
    else if(entry){
     renderMarkdown(session.doc,ui.summaryBody,entry.text,{pages:pageCount(session.reader),onPage:page=>goToPage(session,page)});
-    ui.summaryNote.textContent=T('{0} · {1}',byLabel(entry.by)||entry.model||t('모델 미표기'),new Date(entry.at).toLocaleDateString())+(entry.by==='codex'?' · '+t(FALLBACK_NOTE):'')+(entry.truncated?' · '+t('긴 논문이라 일부만 읽혔습니다'):'')+(entry.incomplete?' · '+t('요약이 중간에 끊겼습니다. 다시 만들어 보세요.'):'');
+    // The account that answered, and (with the bridge) the model and level it was filed under: "Claude 계정 · opus·high".
+    const who=[byLabel(entry.by),entry.by?tagLabel(entry.model):''].filter(Boolean).join(' · ')||entry.model||t('모델 미표기');
+    ui.summaryNote.textContent=T('{0} · {1}',who,new Date(entry.at).toLocaleDateString())+(entry.by==='codex'?' · '+t(FALLBACK_NOTE):'')+(entry.truncated?' · '+t('긴 논문이라 일부만 읽혔습니다'):'')+(entry.incomplete?' · '+t('요약이 중간에 끊겼습니다. 다시 만들어 보세요.'):'');
    }else if(state==='error'){el(session.doc,'p',{'class':'sc-ra-error',text:session.summaryError||''},ui.summaryBody);}
-   else ui.summaryNote.textContent=configured?(aiPlace()?T('눌러야 보냅니다 · {0}. 본문 일부, 제목·초록, 이 논문의 태그·메모와 같은 컬렉션 논문 제목을 보냅니다.',aiPlace()):t('눌러야 AI 서버로 보냅니다. 본문 일부, 제목·초록, 이 논문의 태그·메모와 같은 컬렉션 논문 제목을 보냅니다.')):t(NO_AI);
+   else ui.summaryNote.textContent=(configured?(aiPlace()?T('눌러야 보냅니다 · {0}. 본문 일부, 제목·초록, 이 논문의 태그·메모와 같은 컬렉션 논문 제목을 보냅니다.',aiPlace()):t('눌러야 AI 서버로 보냅니다. 본문 일부, 제목·초록, 이 논문의 태그·메모와 같은 컬렉션 논문 제목을 보냅니다.')):t(NO_AI))+(configured&&localLine()?' '+T('모델: {0}.',localLine()):'')+(configured&&bridgeNotice()?' '+bridgeNotice():'');
   }
   async function runSummary(session,{force=false,auto=false}={}){
    if(session.summaryState==='loading')return;
@@ -1069,7 +1141,7 @@
     const library=mine?libraryContext(item):'';
     const {messages,picked}=PC.chatMessages({question,history,chunks:session.chunks,summary:entry?entry.text:'',language:frozen.language,viewing,mine:own,forcePage,intent,passage,library});
     answer.picked=picked.map(c=>c.id);
-    session.ui.chatNote.textContent=notice;
+    session.ui.chatNote.textContent=[notice,bridgeNotice()].filter(Boolean).join(' ');
     if(session.destroyed||chatToken.cancelled)throw cancelledError();
     const text=await runtime.assist.chat(messages,{signal:chatToken,onFinish:f=>{if(f&&f.incomplete)answer.incomplete=f.incomplete;},onDelta:(piece,all)=>{answer.content=all;if(timer===null&&!session.destroyed&&session.doc.defaultView)timer=session.doc.defaultView.setTimeout(refresh,90);}});
     // The suggested follow-ups are kept apart from the answer: copied, saved and sent back without them.
@@ -1121,8 +1193,8 @@
     const helper=Z.Utilities?.Internal?.copyTextToClipboard;
     if(typeof helper==='function')helper.call(Z.Utilities.Internal,text);
     else await session.doc.defaultView.navigator.clipboard.writeText(text);
-    say(session,t('복사했습니다.'));
-   }catch(error){log(error);say(session,t('복사하지 못했습니다.'),true);}
+    say(session,t('복사했습니다.'));return true;
+   }catch(error){log(error);say(session,t('복사하지 못했습니다.'),true);return false;}
   }
   function say(session,message,isError=false){
    const s=session.ui&&session.ui.status;if(!s)return;
@@ -1198,7 +1270,7 @@
     }catch(_){return {status:0,json:null};}
     finally{off();}
    };
-   const service=TR.create({http,now:()=>new Date(),pref:key=>runtime.pref(key,''),cache,
+   const service=TR.create({http,now:()=>new Date(),pref:key=>key==='aiModel'?modelTag():runtime.pref(key,''),cache,
     usageStore:{get:()=>runtime.cache.deeplUsage,set:v=>{runtime.cache.deeplUsage=v;persistUI();}},
     pdfTranslate:()=>Z.PDFTranslate&&Z.PDFTranslate.api,
     // Translate for Zotero's own settings, read only: which service it is set to, and its target language.
@@ -1842,6 +1914,7 @@
   function onShortcut(session,event){
    if(session.destroyed||stopped)return;
    const action=shortcutOf(event);if(!action)return;
+   if(action==='snip'){try{event.preventDefault();event.stopPropagation();}catch(_){}startSnip(session);return;}
    if(action!=='toggle'&&(!session.player||session.player.state().status==='idle'))return;
    try{event.preventDefault();event.stopPropagation();}catch(_){}
    const run=action==='toggle'?togglePlay(session):withPlayer(session,p=>p[action]());
@@ -2143,7 +2216,7 @@
    const r=Array.from(position.rects[0]).map(Number),pageIndex=position.pageIndex;
    /* "AI에게 묻기" beside it when text is selected: the passage goes to the chat with its page. */
    const selected=clean(params&&params.annotation&&params.annotation.text);
-   let ask=null;
+   let ask=null,row=null;
    if(selected){
     ask=el(doc,'button',{type:'button','class':'sc-ra-selection-ask','data-opens':'ai','data-tabstop':'1',title:t('선택한 부분을 AI에게 묻기')});
     ask.textContent=t('AI에게 묻기');ask.style.cssText=b.style.cssText;
@@ -2151,6 +2224,23 @@
      const session=sessions.get(reader)||createSession(reader);if(!session)return;
      Promise.resolve(askPassage(session,selected,pageIndex+1)).catch(error=>say(session,describe(error),true));
     });
+    /* 설명 · 번역 · 질문: answered in a card beside the selection (openInline), with the panel left as it is. One
+       tab stop for the three, the arrow keys between them, as the reader's own popups do it. */
+    row=el(doc,'div',{'class':'sc-ra-selection-row',role:'group','aria-label':t('선택한 부분을 그 자리에서'),'data-tabstop':'1'});
+    row.style.cssText='display:flex;gap:4px;width:100%;margin-top:4px;';
+    const passage=passageOf(params.annotation,selected);
+    for(const [kind,label,tip] of INLINE_BUTTONS){
+     const x=el(doc,'button',{type:'button','class':'sc-ra-selection-do','data-opens':'ai','data-kind':kind,tabindex:'-1',title:t(tip)},row);
+     x.textContent=t(label);
+     x.style.cssText=`flex:1 1 auto;min-width:0;padding:4px 6px;border-radius:${BUTTON_RADIUS};text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--fill-primary);background:var(--material-button);box-shadow:0 .5px 2.5px rgba(0,0,0,.3),0 0 0 .5px rgba(0,0,0,.05);`;
+     x.addEventListener('click',()=>{
+      const session=sessions.get(reader)||createSession(reader);if(!session)return;
+      // Where the popup is: the card comes up under it (or over it), clear of the selected lines.
+      let anchor=null;try{anchor=rectOf((row.closest&&row.closest('.selection-popup,.view-popup'))||row);}catch(_){}
+      if(anchor&&!(anchor.width>0))anchor=null;
+      Promise.resolve(openInline(session,{kind,passage,anchor})).catch(log);
+     });
+    }
    }
    b.addEventListener('click',()=>{
     const session=sessions.get(reader)||createSession(reader);if(!session)return;
@@ -2160,8 +2250,441 @@
      return playAt(session,pageIndex,a*x+c*y+e,b_*x+d*y+f);
     }).catch(error=>say(session,describe(error),true));
    });
-   if(ask)append(b,ask);else append(b);
+   if(ask)append(row,b,ask);else append(b);
   }
+
+  /* ---- the answer card over the paper --------------------------------------
+     설명 · 번역 · 질문 in the selection popup, and 영역 설명 from the toolbar, answer in a small card that floats
+     beside what was selected, so the eye stays on the paper and the side panel can stay shut. One card per
+     reader, with its own short thread (a follow-up stays about the same passage or picture) and its own cancel
+     token: it neither waits behind the panel's conversation nor stops it. Nothing of it is kept until the
+     reader presses 대화로 보내기 (the paper's saved conversation), 하위 노트로 저장 or 주석으로 저장 (a Zotero
+     annotation on what was selected). */
+  const INLINE_KINDS={explain:'설명',translate:'번역',ask:'질문',region:'영역 설명'};
+  const INLINE_BUTTONS=[['explain','설명','선택한 부분을 그 자리에서 AI가 설명합니다'],['translate','번역','선택한 부분을 그 자리에서 번역합니다'],['ask','질문','선택한 부분에 대해 그 자리에서 직접 묻습니다']];
+  const INLINE_W=420,INLINE_MAX_H=560,INLINE_MIN_H=260,INLINE_TEXT=8000,INLINE_TRANSLATE=6000,COMMENT_LIMIT=6000,ANNOTATION_TEXT=7500,ANNOTATION_COLOR='#ffd400';
+  const SNIP_MIN=14,SNIP_SIDE=1600;
+  const clip=(text,n)=>{const s=clean(text);return s.length>n?s.slice(0,n)+'…':s;};
+  const viewHeight=session=>{try{return Number(session.doc.documentElement.clientHeight)||Number(session.doc.defaultView.innerHeight)||700;}catch(_){return 700;}};
+  /* The saved work of this paper is read once, in the background. What writes to it waits for that read. */
+  async function whenLoaded(session){for(let i=0;i<120&&!session.loaded&&!session.destroyed;i++)await sleepIn(session.doc.defaultView,25);}
+  /* The question behind 설명: the reader's own (설정 → 번역·AI → 고른 부분 설명 지시문), else the standing one. */
+  const explainQuestion=()=>clean(setting('aiExplainPrompt','')).slice(0,1000)||PC.quickPrompt('passage',t).question;
+  /* What was selected, as plain data: nothing of the reader's own objects is kept past the popup. */
+  function passageOf(annotation,text){
+   const p=annotation.position,rects=list=>Array.from(list||[]).map(r=>Array.from(r).map(Number)).filter(r=>r.length>=4&&r.every(Number.isFinite));
+   const position={pageIndex:Number(p.pageIndex),rects:rects(p.rects)};
+   try{if(p.nextPageRects&&p.nextPageRects.length)position.nextPageRects=rects(p.nextPageRects);}catch(_){}
+   const sortIndex=String(annotation.sortIndex||''),color=String(annotation.color||'');
+   return {text:String(text).slice(0,INLINE_TEXT),page:position.pageIndex+1,position,sortIndex:/^\d{5}\|\d{6}\|\d{5}$/.test(sortIndex)?sortIndex:'',color:/^#[0-9a-f]{6}$/i.test(color)?color:''};
+  }
+  function buildInline(session){
+   const doc=session.doc,card=session.inline={thread:[],kind:'explain',passage:null,image:null,busy:false,token:null,anchor:null,moved:false,sayTimer:null,line:''};
+   const root_=el(doc,'section',{'class':'sc-ra-inline','data-sc-ra':'1',role:'dialog','aria-label':t('선택한 부분의 AI 답변'),hidden:true});
+   card.root=root_;
+   const head=el(doc,'header',{'class':'sc-ra-inline-head',title:t('끌어서 옮길 수 있습니다')},root_);
+   card.title=el(doc,'strong',{'class':'sc-ra-inline-title'},head);
+   card.where=el(doc,'span',{'class':'sc-ra-inline-where'},head);
+   const tools=el(doc,'div',{'class':'sc-ra-actions'},head);
+   card.stop=button(session,tools,{title:'중지',label:'중지',cls:'sc-ra-link',mark:'view',onClick:()=>stopInline(session)});card.stop.hidden=true;
+   button(session,tools,{title:'답변 카드 닫기',iconName:'close',cls:'sc-ra-icon',mark:'view',onClick:()=>closeInline(session)});
+   card.quote=el(doc,'blockquote',{'class':'sc-ra-inline-quote',hidden:true},root_);
+   card.shot=el(doc,'div',{'class':'sc-ra-inline-shot',hidden:true},root_);
+   card.body=el(doc,'div',{'class':'sc-ra-inline-body',role:'log','aria-live':'polite'},root_);
+   card.note=el(doc,'p',{'class':'sc-ra-note sc-ra-inline-note'},root_);
+   const foot=el(doc,'div',{'class':'sc-ra-inline-foot'},root_);
+   const composer=el(doc,'div',{'class':'sc-ra-composer'},foot);
+   // An editable <div>, for the reason the panel's question box is one (see buildAsk): Zotero reads keys in a textarea as shortcuts.
+   card.input=el(doc,'div',{'class':'sc-ra-input',contenteditable:'true',role:'textbox','aria-multiline':'true',spellcheck:'false','data-placeholder':t('이 부분에 대해 더 물어보세요'),'aria-label':t('이 부분에 대한 질문 입력')},composer);
+   const plain=(event,data)=>{
+    const text=data&&typeof data.getData==='function'?String(data.getData('text/plain')||''):'';
+    event.preventDefault();if(!text)return;
+    let done=false;try{done=!!doc.execCommand('insertText',false,text);}catch(_){}
+    if(!done)card.input.appendChild(doc.createTextNode(text));
+    syncInlineSend(session);
+   };
+   card.input.addEventListener('paste',event=>plain(event,event.clipboardData));
+   card.input.addEventListener('drop',event=>plain(event,event.dataTransfer));
+   card.composing=false;card.clearOnCommit=false;
+   card.input.addEventListener('compositionstart',()=>{card.composing=true;card.clearOnCommit=false;});
+   card.input.addEventListener('compositionend',()=>{card.composing=false;if(card.clearOnCommit){card.clearOnCommit=false;setInlineText(session,'');}syncInlineSend(session);});
+   card.input.addEventListener('blur',()=>{card.composing=false;card.clearOnCommit=false;});
+   card.input.addEventListener('input',()=>syncInlineSend(session));
+   card.send=button(session,composer,{title:'보내기',iconName:'send',cls:'sc-ra-send',mark:'ai',onClick:()=>sendInlineTyped(session)});
+   card.input.addEventListener('keydown',event=>{
+    if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing&&event.keyCode!==229){event.preventDefault();sendInlineTyped(session);}
+   });
+   wireInlineDrag(session,head);
+   syncInlineSend(session);
+   return root_;
+  }
+  const inlineText=session=>{const n=session.inline.input;const v=typeof n.innerText==='string'?n.innerText:n.textContent;return String(v||'');};
+  const setInlineText=(session,text)=>{session.inline.input.textContent=text||'';syncInlineSend(session);};
+  const syncInlineSend=session=>{const card=session.inline;if(card&&card.send)card.send.disabled=!clean(inlineText(session))||!!card.busy;};
+  /* A line under the answer that goes away by itself: the panel's own status line is out of sight while the panel is shut. */
+  function inlineSay(session,message){
+   const card=session.inline;if(!card)return;
+   const win=session.doc.defaultView;
+   if(card.sayTimer){try{win.clearTimeout(card.sayTimer);}catch(_){}card.sayTimer=null;}
+   if(!message){card.note.textContent=card.line||'';return;}
+   card.note.textContent=message;
+   card.sayTimer=win.setTimeout(()=>{card.sayTimer=null;card.note.textContent=card.line||'';},5000);
+  }
+  /* The line that stays under the answer (who answered, a notice, an error); a passing word gives way to it again. */
+  function inlineLine(session,text){
+   const card=session.inline;if(!card)return;
+   card.line=text||'';if(!card.sayTimer)card.note.textContent=card.line;
+  }
+  /* Beside what it is about and never over the panel or the rail: under the anchor when there is room, else above
+     it, growing upwards. A card the reader has dragged stays where it was put. */
+  function positionInline(session){
+   const card=session.inline;if(!card||card.root.hidden||card.moved)return;
+   const vw=docWidth(session)||1000,vh=viewHeight(session);
+   const minLeft=sidebarWidth(session)+(Number(session.figPushed)||0)+12,maxRight=vw-occupied(session)-12;
+   const width=Math.max(260,Math.min(INLINE_W,maxRight-minLeft,vw-24));
+   const a=card.anchor,style=card.root.style;
+   let left=a?Number(a.left)||0:Math.round(minLeft+(maxRight-minLeft-width)/2);
+   if(left+width>maxRight)left=maxRight-width;
+   if(left<minLeft)left=Math.min(minLeft,Math.max(12,vw-width-12));
+   style.width=Math.round(width)+'px';style.left=Math.round(left)+'px';
+   if(!a){style.top=Math.round(Math.max(TOP+12,vh*0.16))+'px';style.bottom='';style.maxHeight=Math.round(Math.max(200,Math.min(INLINE_MAX_H,vh*0.66)))+'px';return;}
+   const below=vh-a.bottom-20,above=a.top-TOP-20;
+   if(below>=INLINE_MIN_H||below>=above){style.top=Math.round(a.bottom+8)+'px';style.bottom='';style.maxHeight=Math.round(Math.max(160,Math.min(INLINE_MAX_H,below)))+'px';}
+   else{style.top='';style.bottom=Math.round(vh-a.top+8)+'px';style.maxHeight=Math.round(Math.max(160,Math.min(INLINE_MAX_H,above)))+'px';}
+  }
+  function wireInlineDrag(session,handle){
+   const card=session.inline,root_=card.root;let drag=null;
+   handle.addEventListener('pointerdown',event=>{
+    if(event.button!==undefined&&event.button!==0)return;
+    if(event.target&&event.target.closest&&event.target.closest('button'))return;
+    const r=rectOf(root_);if(!r)return;
+    drag={dx:event.clientX-r.left,dy:event.clientY-r.top,pointer:event.pointerId,w:r.width};
+    card.moved=true;root_.style.bottom='';root_.style.left=Math.round(r.left)+'px';root_.style.top=Math.round(r.top)+'px';
+    root_.setAttribute('data-dragging','true');
+    try{handle.setPointerCapture(event.pointerId);}catch(_){}
+    event.preventDefault&&event.preventDefault();
+   });
+   handle.addEventListener('pointermove',event=>{
+    if(!drag)return;
+    const vw=docWidth(session)||1000,vh=viewHeight(session);
+    // The head stays in reach: never above the reader's toolbar, never dragged out of the window.
+    root_.style.left=Math.round(Math.max(80-drag.w,Math.min(vw-80,event.clientX-drag.dx)))+'px';
+    root_.style.top=Math.round(Math.max(TOP,Math.min(vh-44,event.clientY-drag.dy)))+'px';
+   });
+   const end=()=>{
+    if(!drag)return;const id=drag.pointer;drag=null;root_.removeAttribute('data-dragging');
+    try{if(id!==undefined&&handle.hasPointerCapture&&handle.hasPointerCapture(id))handle.releasePointerCapture(id);}catch(_){}
+   };
+   for(const name of ['pointerup','pointercancel','lostpointercapture'])handle.addEventListener(name,end);
+   card.endDrag=end;
+  }
+  function stopInline(session){
+   const card=session.inline;if(!card)return;
+   try{card.token&&card.token.cancel();}catch(_){}
+  }
+  function closeInline(session){
+   const card=session.inline;if(!card)return;
+   stopInline(session);
+   try{card.endDrag&&card.endDrag();}catch(_){}
+   if(card.sayTimer){try{session.doc.defaultView.clearTimeout(card.sayTimer);}catch(_){}card.sayTimer=null;}
+   card.root.hidden=true;card.root.removeAttribute('data-tabstop');
+   card.thread=[];card.passage=null;card.image=null;card.anchor=null;card.busy=false;card.token=null;card.line='';card.note.textContent='';
+   try{card.shot.replaceChildren();card.body.replaceChildren();}catch(_){}
+  }
+  /* kind: explain | translate | ask (a selection: `passage`) or region (a drawn box: `image`). `notice` opens the
+     card with one line and asks nothing — why a region could not be read. */
+  function openInline(session,{kind,passage=null,image=null,anchor=null,notice=''}){
+   const card=session.inline;if(!card||session.destroyed)return;
+   closeInline(session);
+   card.kind=INLINE_KINDS[kind]?kind:'explain';card.passage=passage;card.image=image;card.anchor=anchor||null;card.moved=false;
+   card.title.textContent=t(INLINE_KINDS[card.kind]);
+   const page=(passage&&passage.page)||(image&&image.page)||0;
+   card.where.textContent=page?T('{0}쪽',page):'';
+   card.quote.hidden=!(passage&&passage.text);card.quote.textContent=passage&&passage.text?clip(passage.text,320):'';
+   card.shot.hidden=!(image&&image.canvas);
+   if(image&&image.canvas){try{image.canvas.setAttribute('class','sc-ra-inline-canvas');image.canvas.setAttribute('role','img');image.canvas.setAttribute('aria-label',t('고른 영역'));}catch(_){}card.shot.appendChild(image.canvas);}
+   inlineLine(session,notice||'');setInlineText(session,'');
+   card.input.setAttribute('data-placeholder',t(card.kind==='ask'?'이 부분에 대해 물어보세요':'이 부분에 대해 더 물어보세요'));
+   card.root.hidden=false;card.root.setAttribute('data-tabstop','1');
+   positionInline(session);renderInline(session);
+   if(notice)return;
+   if(card.kind==='translate')return translateInline(session);
+   if(card.kind==='ask'){try{card.input.focus();}catch(_){}return;}
+   if(card.kind==='region')return image&&image.url?askInline(session,PC.quickPrompt('region',t).question,{auto:true}):undefined;
+   return askInline(session,explainQuestion(),{auto:true});
+  }
+  const canAnnotate=card=>!!((card.passage&&card.passage.position)||(card.image&&card.image.position));
+  /* What a button of the card does, with its failure said in the card: the panel's status line, where button()
+     reports one, is out of sight while the panel is shut. */
+  const inCard=(session,work)=>async()=>{try{await work();}catch(error){log(error);if(!session.destroyed)inlineSay(session,describe(error));}};
+  function renderInline(session){
+   const card=session.inline;if(!card)return;
+   const doc=session.doc,body=card.body;
+   let kept=0;try{kept=Number(body.scrollTop)||0;}catch(_){}
+   body.replaceChildren();
+   const thread=card.thread;let newest=-1;thread.forEach((m,i)=>{if(m.role==='assistant')newest=i;});
+   thread.forEach((m,index)=>{
+    // The standing question behind 설명 is not shown as if the reader had typed it.
+    if(m.role==='user'&&m.auto)return;
+    const mine=m.role==='user';
+    const bubble=el(doc,'article',{'class':'sc-ra-inline-msg '+(mine?'sc-ra-inline-user':'sc-ra-inline-answer')},body);
+    const text=el(doc,'div',{'class':'sc-ra-md'},bubble);
+    if(mine)text.textContent=m.content;
+    else if(m.kind==='translation')text.textContent=m.content||(m.streaming?t('번역하는 중…'):'');
+    else renderMarkdown(doc,text,(m.streaming?PC.splitFollowUps(m.content).body:m.content)||(m.streaming?t('답을 쓰는 중…'):''),{pages:pageCount(session.reader),onPage:page=>goToPage(session,page)});
+    if(m.error)el(doc,'p',{'class':'sc-ra-error',text:m.error},bubble);
+    else if(!mine&&m.incomplete&&!m.streaming)el(doc,'p',{'class':'sc-ra-error',text:t('답변이 중간에 끊겼습니다. 다시 물어보세요.')},bubble);
+    if(!mine&&m.by==='codex'&&!m.streaming)el(doc,'p',{'class':'sc-ra-msg-by',text:t(FALLBACK_NOTE)},bubble);
+    if(mine||m.streaming||!m.content||index!==newest)return;
+    if(Array.isArray(m.followUps)&&m.followUps.length){
+     const next=el(doc,'div',{'class':'sc-ra-chips sc-ra-followups','aria-label':t('이어서 물어보기')},bubble);
+     for(const q of m.followUps)button(session,next,{label:q,cls:'sc-ra-chip',mark:'ai',onClick:()=>askInline(session,q)});
+    }
+    const actions=el(doc,'div',{'class':'sc-ra-actions sc-ra-msg-actions'},bubble);
+    button(session,actions,{title:'답변 복사',iconName:'copy',cls:'sc-ra-icon',mark:'view',onClick:inCard(session,async()=>{inlineSay(session,await copyText(session,m.content)?t('복사했습니다.'):t('복사하지 못했습니다.'));})});
+    if(canAnnotate(card))button(session,actions,{title:m.annotated?'주석으로 저장했습니다':'주석으로 저장 (PDF의 그 자리에 답변을 붙입니다)',iconName:'highlight',cls:'sc-ra-icon',mark:'library',disabled:!!m.annotated,onClick:inCard(session,()=>inlineToAnnotation(session,m))});
+    button(session,actions,{title:'하위 노트로 저장',iconName:'noteAdd',cls:'sc-ra-icon',mark:'note',onClick:inCard(session,()=>inlineToNote(session,m))});
+    if(m.kind!=='translation')button(session,actions,{title:'패널의 대화로 보내기',iconName:'message',cls:'sc-ra-icon',mark:'cache',onClick:inCard(session,()=>inlineToChat(session))});
+   });
+   card.stop.hidden=!card.busy;syncInlineSend(session);
+   // Reached with Tab and the arrow keys the way the reader's own popups are (see tabstops).
+   try{for(const n of card.root.querySelectorAll(ITEMS))n.setAttribute('tabindex','-1');}catch(_){}
+   try{body.scrollTop=kept;}catch(_){}
+  }
+  const clearInlineInput=session=>{const card=session.inline;setInlineText(session,'');if(card.composing)card.clearOnCommit=true;};
+  function sendInlineTyped(session){
+   const card=session.inline;if(!card||card.busy)return;
+   const q=clean(inlineText(session));if(!q)return;
+   clearInlineInput(session);
+   return askInline(session,q);
+  }
+  /* Who answered, for the line under the card: the account or the model, and the reasoning level when one is set. */
+  const answerLine=m=>[byLabel(m.by)||m.model||'',localLine()].filter(Boolean).join(' · ');
+  async function askInline(session,question,{auto=false}={}){
+   const card=session.inline;if(!card||card.busy||card.root.hidden)return;
+   const q=clean(question);if(!q)return;
+   const thread=card.thread,history=thread.filter(m=>!m.error&&m.kind!=='translation').slice();
+   const user={role:'user',content:q.slice(0,CHAT_LIMIT),at:Date.now(),auto:auto||undefined},answer={role:'assistant',content:'',streaming:true,at:Date.now()};
+   const token=card.token=TR.token();
+   thread.push(user,answer);card.busy=true;inlineLine(session,'');inlineSay(session,'');renderInline(session);
+   let timer=null;const refresh=()=>{timer=null;if(!session.destroyed&&card.thread===thread&&!card.root.hidden)renderInline(session);};
+   try{
+    if(!runtime.assist?.available?.())throw Object.assign(new Error(NO_AI),{own:true});
+    let structured=null,notice='';
+    try{structured=(await untilCancelled(structure(session),token)).structured;}catch(error){if(isCancel(error,token))throw error;log(error);notice=t('본문을 읽지 못해 초록만 참고했습니다.');}
+    if(token.cancelled)throw cancelledError();
+    const item=itemOf(session.reader);
+    const doc=structured||{title:fieldOf(item,'title'),abstract:fieldOf(item,'abstractNote'),sections:[]};
+    session.chunks=session.chunks||PC.buildChunks(doc,{pageBase:PAGE_BASE});
+    const passage=card.passage&&card.passage.text?{text:card.passage.text,page:card.passage.page}:null,image=card.image&&card.image.url?card.image:null;
+    const page=(passage&&passage.page)||(image&&image.page)||currentPage(session.reader),sectionIndex=structured?PC.sectionAtPage(structured,page||1,{pageBase:PAGE_BASE}):-1;
+    const viewing={page,sectionIndex,section:sectionIndex>=0?clean(structured.sections[sectionIndex].heading):''};
+    const entry=summaryEntry(session),frozen=aiSettings();answer.model=frozen.model;
+    // A drawn region is about that page: its caption and the text beside it are what the model reads with the picture.
+    const {messages,picked}=PC.chatMessages({question:q,history,chunks:session.chunks,summary:entry?entry.text:'',language:frozen.language,viewing,forcePage:!!image,intent:image&&!history.length?{parts:['caption']}:null,passage});
+    answer.picked=picked.map(c=>c.id);
+    // The picture rides on the question, every time: the turns before it go back as words only.
+    if(image){const last=messages[messages.length-1];messages[messages.length-1]={role:'user',content:[{type:'image_url',image_url:{url:image.url}},{type:'text',text:String(last.content)}]};}
+    inlineLine(session,[notice,bridgeNotice()].filter(Boolean).join(' '));
+    if(session.destroyed||token.cancelled)throw cancelledError();
+    const text=await runtime.assist.chat(messages,{signal:token,onFinish:f=>{if(f&&f.incomplete)answer.incomplete=f.incomplete;},onDelta:(piece,all)=>{answer.content=all;if(timer===null&&!session.destroyed&&session.doc.defaultView)timer=session.doc.defaultView.setTimeout(refresh,90);}});
+    const split=PC.splitFollowUps(text);answer.content=split.body||text;if(split.followUps.length)answer.followUps=split.followUps;
+    answer.by=answeredBy()||undefined;
+   }catch(error){answer.error=describe(error);}
+   answer.streaming=false;if(card.token===token){card.busy=false;card.token=null;}
+   if(timer!==null){try{session.doc.defaultView.clearTimeout(timer);}catch(_){}}
+   if(session.destroyed||card.thread!==thread)return;          // the card was closed or opened on something else meanwhile
+   if(!answer.content&&answer.error){
+    for(const m of [answer,user]){const i=thread.indexOf(m);if(i>=0)thread.splice(i,1);}
+    inlineLine(session,answer.error);
+    if(!auto&&!clean(inlineText(session)))setInlineText(session,q);
+   }else if(answer.content&&!answer.error&&!card.line)inlineLine(session,answerLine(answer));
+   renderInline(session);
+  }
+  /* 번역 goes through the translator the panel's 번역 tab uses (DeepL, Translate for Zotero, else the AI), with the
+     same target language and the same cache: a passage translated here is not paid for again there. */
+  async function translateInline(session){
+   const card=session.inline;if(!card||card.busy||!card.passage||!card.passage.text)return;
+   const thread=card.thread,answer={role:'assistant',kind:'translation',content:'',streaming:true,at:Date.now()};
+   const token=card.token=TR.token();
+   thread.push(answer);card.busy=true;renderInline(session);
+   try{
+    await untilCancelled(whenLoaded(session),token);
+    if(session.destroyed||token.cancelled)throw cancelledError();
+    const service=translator(session).service;
+    const result=await service.translateOne({text:card.passage.text.slice(0,INLINE_TRANSLATE)},{provider:service.pickProvider(session.trProvider),signal:token});
+    answer.content=String(result&&result.text||'');answer.source=service.providerLabel(result.provider);
+   }catch(error){answer.error=describe(error);}
+   answer.streaming=false;if(card.token===token){card.busy=false;card.token=null;}
+   if(session.destroyed||card.thread!==thread)return;
+   if(!answer.content){const i=thread.indexOf(answer);if(i>=0)thread.splice(i,1);inlineLine(session,answer.error||t('번역이 비어 있습니다. 다시 해 보세요.'));}
+   else inlineLine(session,T('번역기: {0}',answer.source)+(card.passage.text.length>INLINE_TRANSLATE?' · '+t('긴 선택이라 앞부분만 번역했습니다'):''));
+   renderInline(session);
+  }
+  async function inlineToNote(session,message){
+   const card=session.inline;if(!card||!clean(message.content))return;
+   const asked=card.thread.slice(0,card.thread.indexOf(message)).reverse().find(m=>m.role==='user');
+   const about=card.passage&&card.passage.text?'“'+clip(card.passage.text,400)+'”':card.image?T('{0}쪽에서 고른 영역',card.image.page):'';
+   const translated=message.kind==='translation';
+   await toNote(session,{heading:translated?t('번역'):t('AI 답변'),question:[about,asked&&!translated?asked.content:''].filter(Boolean).join('\n'),text:message.content,by:message.by,model:translated?message.source:message.model});
+   inlineSay(session,t('하위 노트로 저장했습니다.'));
+  }
+  /* The card's thread joins the paper's saved conversation, where it can go on; the panel opens on it. */
+  async function inlineToChat(session){
+   const card=session.inline;if(!card||card.busy)return;
+   const turns=card.thread.filter(m=>!m.streaming&&!m.error&&m.kind!=='translation'&&clean(m.content));
+   if(!turns.some(m=>m.role==='assistant'))return;
+   await whenLoaded(session);if(session.destroyed)return;
+   const lead=card.passage&&card.passage.text?'“'+clip(card.passage.text,240)+'”':card.image?T('[{0}쪽에서 고른 영역]',card.image.page):'';
+   let first=true;
+   for(const m of turns){
+    const content=m.role==='user'&&first&&lead?lead+'\n'+m.content:m.content;if(m.role==='user')first=false;
+    session.data.chat.push({role:m.role,content:String(content).slice(0,CHAT_LIMIT*3),at:m.at,model:m.model,by:m.by,incomplete:m.incomplete,picked:m.picked,followUps:m.followUps});
+   }
+   // A question running in the panel owns its array until it ends; it trims and saves when it does.
+   if(!session.chatBusy)trimChat(session);
+   saveSoon(session);closeInline(session);
+   setOpen(session,true);showTab(session,'ask');renderChat(session,{scroll:'bottom'});
+  }
+  /* The page's own label ("iv", "S3") when pdf.js has one, as Zotero writes it on an annotation; else its number. */
+  function pageLabelOf(session,pageIndex){
+   try{
+    const app=waive(viewerWindow(session.reader)?.PDFViewerApplication),view=app&&waive(app.pdfViewer)&&waive(waive(app.pdfViewer).getPageView(pageIndex));
+    const label=view&&view.pageLabel;if(label!=null&&String(label).trim())return String(label).trim().slice(0,32);
+   }catch(_){}
+   return String(pageIndex+1);
+  }
+  /* The answer as a Zotero annotation on what it is about: a highlight over the selected text, or an area
+     annotation over the drawn box, with the answer as its comment. Made through Zotero's own annotation API, so
+     the reader draws it at once and it syncs, exports and deletes like any annotation made by hand. */
+  async function inlineToAnnotation(session,message){
+   const card=session.inline;if(!card||message.annotated)return;
+   const own=text=>Object.assign(new Error(text),{own:true});
+   const attachment=attachmentOf(session.reader),api=Z.Annotations;
+   const newKey=()=>{
+    if(Z.DataObjectUtilities&&typeof Z.DataObjectUtilities.generateKey==='function')return String(Z.DataObjectUtilities.generateKey()||'');
+    if(Z.Utilities&&typeof Z.Utilities.generateObjectKey==='function')return String(Z.Utilities.generateObjectKey()||'');
+    return '';
+   };
+   const key=attachment&&api&&typeof api.saveFromJSON==='function'?newKey():'';
+   if(!key)throw own('이 Zotero에서는 주석을 만들 수 없습니다.');
+   try{if(typeof attachment.isEditable==='function'&&!attachment.isEditable())throw own('읽기 전용 라이브러리라서 주석을 저장할 수 없습니다.');}catch(error){if(error&&error.own)throw error;}
+   const region=!(card.passage&&card.passage.position),source=region?card.image:card.passage;
+   if(!source||!source.position||!Array.isArray(source.position.rects)||!source.position.rects.length)throw own('주석을 붙일 자리를 알 수 없습니다.');
+   const position=JSON.parse(JSON.stringify(source.position)),pageIndex=Number(position.pageIndex);
+   const who=answerLine(message)||(message.kind==='translation'?String(message.source||''):'');
+   const comment=String(message.content).trim().slice(0,COMMENT_LIMIT)+'\n\n— '+(message.kind==='translation'?t('번역'):t('AI 설명'))+(who?' · '+who:'');
+   const top=region?Number(source.top)||0:0;
+   const json={key,type:region?'image':'highlight',color:source.color||ANNOTATION_COLOR,comment,pageLabel:pageLabelOf(session,pageIndex),sortIndex:source.sortIndex||sortIndexFor(pageIndex,top),position};
+   if(!region)json.text=clean(source.text).slice(0,ANNOTATION_TEXT);
+   await api.saveFromJSON(attachment,json);
+   message.annotated=true;
+   if(session.destroyed||!session.inline||session.inline.thread.indexOf(message)<0)return;
+   renderInline(session);inlineSay(session,t('주석으로 저장했습니다. PDF의 그 자리에 표시됩니다.'));
+  }
+
+  /* ---- 영역 설명: draw a box on the page, ask about what is in it --------------
+     A figure, a table or an equation is not text the selection popup can pick up. The toolbar button (or
+     Alt+Shift+E) lays a see-through layer over the paper; a box drawn on it is found on its page, that page is
+     rendered once more through pdf.js at a readable size, and the box is cut out of it as one JPEG that rides on
+     the question. Nothing is sent until the box is drawn, and Esc puts the layer away. */
+  const paintSnipButton=session=>{try{const b=session.toolbarState&&session.toolbarState.snip;if(b)b.setAttribute('aria-pressed',String(!!session.snip));}catch(_){}};
+  function cancelSnip(session){
+   const snip=session.snip;if(!snip)return;
+   session.snip=null;
+   try{snip.layer.remove();}catch(_){}
+   paintSnipButton(session);
+  }
+  function startSnip(session){
+   if(session.destroyed||stopped)return;
+   if(session.snip){cancelSnip(session);return;}
+   const doc=session.doc;
+   const layer=el(doc,'div',{'class':'sc-ra-snip','data-sc-ra':'1',role:'application','aria-label':t('설명할 영역 고르기')});
+   // Over the paper only: the reader's sidebar, the rail and the panel stay in reach.
+   layer.style.left=(sidebarWidth(session)+(Number(session.figPushed)||0))+'px';layer.style.right=occupied(session)+'px';
+   const hint=el(doc,'p',{'class':'sc-ra-snip-hint',text:t('설명할 그림·표·수식을 끌어서 고르세요 · Esc로 취소')},layer);
+   const box=el(doc,'div',{'class':'sc-ra-snip-box',hidden:true},layer);
+   const snip=session.snip={layer,box,hint,from:null,busy:false};
+   const at=event=>({x:Number(event.clientX)||0,y:Number(event.clientY)||0});
+   const draw=to=>{
+    const f=snip.from;if(!f)return null;
+    const r={left:Math.min(f.x,to.x),top:Math.min(f.y,to.y),right:Math.max(f.x,to.x),bottom:Math.max(f.y,to.y)},base=rectOf(layer)||{left:0,top:0};
+    box.hidden=false;box.style.left=Math.round(r.left-base.left)+'px';box.style.top=Math.round(r.top-base.top)+'px';box.style.width=Math.round(r.right-r.left)+'px';box.style.height=Math.round(r.bottom-r.top)+'px';
+    return r;
+   };
+   layer.addEventListener('pointerdown',event=>{
+    if(snip.busy||event.button!==undefined&&event.button!==0)return;
+    snip.from=at(event);draw(snip.from);
+    try{layer.setPointerCapture(event.pointerId);}catch(_){}
+    event.preventDefault&&event.preventDefault();
+   });
+   layer.addEventListener('pointermove',event=>{if(snip.from&&!snip.busy)draw(at(event));});
+   layer.addEventListener('pointerup',event=>{
+    if(!snip.from||snip.busy)return;
+    const r=draw(at(event));snip.from=null;
+    try{if(layer.hasPointerCapture&&layer.hasPointerCapture(event.pointerId))layer.releasePointerCapture(event.pointerId);}catch(_){}
+    if(!r||r.right-r.left<SNIP_MIN||r.bottom-r.top<SNIP_MIN){box.hidden=true;hint.textContent=t('영역이 너무 작습니다. 조금 더 크게 끌어 주세요 · Esc로 취소');return;}
+    Promise.resolve(finishSnip(session,snip,r)).catch(log);
+   });
+   layer.addEventListener('pointercancel',()=>{if(!snip.busy)cancelSnip(session);});
+   (doc.body||doc.documentElement).appendChild(layer);
+   paintSnipButton(session);
+  }
+  /* The page under a box drawn on the reader's document: the view (either pane of a split view) by where its
+     iframe is, then the page by where it is inside that iframe. */
+  function pageUnder(session,rect){
+   for(const which of ['primary','secondary']){
+    const vdoc=viewerDoc(session.reader,which);if(!vdoc||which==='secondary'&&vdoc===viewerDoc(session.reader))continue;
+    // The view's iframe as the reader's document sees it: the view's own reference, else the frame the document sits in.
+    let frame=null;try{const v=waive(viewOf(session.reader,which)),node=(v&&v._iframe)||(vdoc.defaultView&&waive(vdoc.defaultView).frameElement)||null;frame=node?rectOf(node):null;}catch(_){}
+    if(!(frame&&frame.width>0&&frame.height>0))frame=null;
+    if(frame){const cx=(rect.left+rect.right)/2,cy=(rect.top+rect.bottom)/2;if(cx<frame.left||cx>frame.right||cy<frame.top||cy>frame.bottom)continue;}
+    const pages=[];
+    try{for(const node of vdoc.querySelectorAll('.page[data-page-number]')){const r=rectOf(node);if(r&&r.width>0&&r.height>0)pages.push({page:Number(node.getAttribute('data-page-number')),rect:r});}}catch(error){log(error);}
+    const hit=regionOnPage(rect,frame,pages);
+    if(hit&&Number.isInteger(hit.page)&&hit.page>0)return {...hit,which};
+   }
+   return null;
+  }
+  /* The box as a picture: {url (a JPEG data: URL), canvas (the same, for the card), page, position (PDF user
+     space, for an annotation), top}. null when pdf.js could not draw the page or the picture came out too big. */
+  async function captureRegion(session,hit){
+   const doc=session.doc,page=hit.page;
+   // The page sizes say how a turned page maps back, and where the box is in the PDF's own coordinates.
+   try{await structure(session);}catch(error){log(error);}
+   if(session.destroyed)return null;
+   const size=session.pageSizes&&session.pageSizes[page-1],live=liveViewport(session,page,hit.which);
+   const full=doc.createElementNS(HTML,'canvas');
+   const ok=await renderPdfPageToCanvas(session,page,full,Math.round(Math.min(2400,Math.max(900,(Number(hit.pageWidth)||600)*2))),1,{trim:false,keep:false});
+   if(!ok||session.destroyed||!(full.width>0&&full.height>0))return null;
+   const cut=regionPixels(hit,full,size,live);
+   const scale=Math.min(1,SNIP_SIDE/Math.max(cut.width,cut.height));
+   const out=doc.createElementNS(HTML,'canvas');out.width=Math.max(1,Math.round(cut.width*scale));out.height=Math.max(1,Math.round(cut.height*scale));
+   const ctx=out.getContext&&out.getContext('2d');if(!ctx)return null;
+   // On white: a page with a transparent background would otherwise turn black in a JPEG.
+   ctx.fillStyle='#fff';ctx.fillRect(0,0,out.width,out.height);
+   ctx.drawImage(full,cut.x,cut.y,cut.width,cut.height,0,0,out.width,out.height);
+   try{full.width=full.height=0;}catch(_){}
+   const limit=Number(ASSIST.MAX_IMAGE_CHARS)||6000000;let url='';
+   for(const quality of [0.9,0.75,0.6]){url=String(out.toDataURL('image/jpeg',quality)||'');if(url.length<=limit)break;}
+   if(!/^data:image\/jpeg;base64,/.test(url)||url.length>limit)return null;
+   // To three decimals, as Zotero writes the rectangles of its own annotations.
+   const pdf=cut.space?toPdfRects(session,page-1,[cut.space]):null,round=v=>Math.round(v*1000)/1000;
+   return {url,canvas:out,page,top:cut.space?cut.space[1]:0,position:pdf&&pdf.length&&pdf[0].every(Number.isFinite)?{pageIndex:page-1,rects:pdf.map(r=>r.map(round))}:null};
+  }
+  async function finishSnip(session,snip,rect){
+   snip.busy=true;snip.hint.textContent=t('고른 영역을 읽는 중…');
+   let shot=null,why='';
+   try{
+    const hit=pageUnder(session,rect);
+    if(!hit)why=t('그 자리에는 PDF 쪽이 없습니다. 쪽 위에서 다시 끌어 주세요.');
+    else{shot=await captureRegion(session,hit);if(!shot)why=t('고른 영역을 그림으로 만들지 못했습니다. PDF가 다 열린 뒤 다시 해 보세요.');}
+   }catch(error){log(error);why=describe(error);}
+   if(session.destroyed||session.snip!==snip)return;          // closed, or put away with Esc, meanwhile
+   cancelSnip(session);
+   return openInline(session,{kind:'region',image:shot,anchor:rect,notice:why});
+  }
+
 
   /* ---- open, close, tabs ----------------------------------------------------
      The panel takes its own column: the reader's view containers (#split-view and the React .split-view) end
@@ -2896,7 +3419,7 @@
    cache.clear();
   }
   /* Shared high-DPI pdf.js page renderer (content compartment safe, auto-trimmed whitespace, LRU cache). */
-  async function renderPdfPageToCanvas(session,pageNum,pane,targetCssWidth,maxDpr=3,{stageEl=null,trim=true}={}){
+  async function renderPdfPageToCanvas(session,pageNum,pane,targetCssWidth,maxDpr=3,{stageEl=null,trim=true,keep=true}={}){
    if(!pane||typeof pane.getContext!=='function')return false;
    const win=viewerWindow(session.reader);
    const app=win&&waive(win.PDFViewerApplication);
@@ -2951,9 +3474,10 @@
     }
     try{inner.width=inner.height=0;}catch(_){}
     if(trim)trimCanvasWhitespace(pane,session.doc,{pad:Math.max(12,Math.round(10*dpr))});
-    // Snapshot trimmed result into bounded LRU cache so switching figures is instant.
+    // Snapshot trimmed result into bounded LRU cache so switching figures is instant. `keep:false` (a whole page
+    // drawn large to cut one region out of it) leaves the cache alone: such a page is tens of megabytes.
     try{
-     if(pane.width>0&&pane.height>0&&pane.width*pane.height<=9.5e6){
+     if(keep&&pane.width>0&&pane.height>0&&pane.width*pane.height<=9.5e6){
       const snap=session.doc.createElementNS(HTML,'canvas');
       snap.width=pane.width;snap.height=pane.height;
       const sctx=snap.getContext&&snap.getContext('2d');
@@ -4503,6 +5027,7 @@
    host.appendChild(buildPinDrawer(session));
    host.appendChild(buildLightbox(session));
    host.appendChild(buildCitationPopover(session));
+   host.appendChild(buildInline(session));
    stylesheet().then(css=>{if(session.destroyed||!css)return;const style=doc.createElementNS(HTML,'style');style.setAttribute('data-sc-ra-style','1');style.textContent=css;(doc.head||doc.documentElement).appendChild(style);session.style=style;});
    // Let the panel know the reader's pointer activity, so listening is credited only when the person is not already being counted.
    session.onActivity=()=>{session.lastActivity=Date.now();if(session.open&&session.tab==='translate')scheduleFollow(session);if(session.figOpen)scheduleFigure(session);};
@@ -4516,6 +5041,7 @@
     try{syncSidebarOffset(session);}catch(_){}
     try{fitLightboxCanvasSize(session);}catch(_){}
     try{repositionCitationPopover(session);}catch(_){}
+    try{positionInline(session);}catch(_){}
     if(session.figOpen||hasPins(session))applyFigureLayout(session);
     else if(session.open)applyLayout(session,undefined,{forceSettle:true});
     else{
@@ -4574,6 +5100,8 @@
    try{session.pin&&session.pin.root&&session.pin.root.remove();}catch(_){}
    try{session.lb&&session.lb.root&&session.lb.root.remove();}catch(_){}
    try{session.citePop&&session.citePop.remove();}catch(_){}
+   try{cancelSnip(session);}catch(_){}
+   try{closeInline(session);session.inline&&session.inline.root.remove();}catch(_){}
    if(!session.noSave)try{saveNow(session);}catch(_){}
    clearHighlight(session);
    try{session.open=false;applyLayout(session);}catch(_){}
@@ -4631,7 +5159,8 @@
    }
    pruneSoon();
   }
-  /* Toolbar buttons: [0] Paper Assistant panel, [1] play/pause read-aloud, [2] Left Navigator Rail (Figures/Refs/Outline). */
+  /* Toolbar buttons: [0] Paper Assistant panel, [1] play/pause read-aloud, [2] Left Navigator Rail (Figures/Refs/Outline),
+     [3] 영역 설명 (draw a box on the page and ask the AI about it). */
   function mountToolbar({reader,doc,container}){
    if(stopped)return null;
    const state={};
@@ -4641,7 +5170,10 @@
    listen.appendChild(icon(doc,'play'));
    const nav=el(doc,'button',{type:'button','class':'toolbar-button sc-ra-toolbar','data-safe':'view',title:t('그림·참고문헌 레일'),'aria-label':t('그림·참고문헌 레일'),'aria-pressed':'false'},container);
    nav.appendChild(icon(doc,'nav'));
-   state.panel=panel;state.listen=listen;state.nav=nav;
+   /* It ends in an AI request, so it says so: a self-check that presses what is safe leaves it alone. */
+   const snip=el(doc,'button',{type:'button','class':'toolbar-button sc-ra-toolbar','data-opens':'ai',title:t('영역 설명: 그림·표·수식을 끌어서 고르면 AI가 설명합니다')+' ('+keyHints().snip+')','aria-label':t('영역 설명'),'aria-keyshortcuts':'Alt+Shift+E','aria-pressed':'false'},container);
+   snip.appendChild(icon(doc,'crop'));
+   state.panel=panel;state.listen=listen;state.nav=nav;state.snip=snip;
    const sessionOf=()=>sessions.get(reader)||createSession(reader);
    panel.addEventListener('click',()=>{const s=sessionOf();if(!s)return;s.toolbarState=state;setOpen(s,!s.open);});
    listen.addEventListener('click',async()=>{
@@ -4649,8 +5181,9 @@
     try{await togglePlay(s);}catch(error){log(error);if(!s.open)setOpen(s,true,{remember:false});say(s,describe(error),true);}
    });
    nav.addEventListener('click',()=>{const s=sessionOf();if(!s)return;s.toolbarState=state;setFigureOpen(s,!s.figOpen);});
+   snip.addEventListener('click',()=>{const s=sessionOf();if(!s)return;s.toolbarState=state;startSnip(s);});
    const s=sessions.get(reader);if(s){s.toolbarState=state;panel.setAttribute('aria-pressed',String(!!s.open));nav.setAttribute('aria-pressed',String(!!s.figOpen));}
-   return {remove(){panel.remove();listen.remove();nav.remove();const cur=sessions.get(reader);if(cur&&cur.toolbarState===state)cur.toolbarState=null;}};
+   return {remove(){panel.remove();listen.remove();nav.remove();snip.remove();const cur=sessions.get(reader);if(cur&&cur.toolbarState===state)cur.toolbarState=null;}};
   }
   function releaseWindow(win){for(const[reader,session]of [...sessions])if(reader._window===win)destroySession(session);}
 
@@ -4811,7 +5344,7 @@
      fresh: the reader was opened by the check itself; any session sync() made for it is replaced by a probe session
      and release() destroys it (the leak check counts what is left). Otherwise the reader is the user's: release()
      only puts the panel back the way it was. */
-  const OURS_IN_DOC='[data-sc-ra],[data-sc-ra-style],.sc-ra-selection-listen,.sc-ra-selection-ask',OURS_IN_VIEW='[data-sc-ra-hl],['+FIG_LINK+'],['+REF_LINK+'],[data-sc-ra-style]';
+  const OURS_IN_DOC='[data-sc-ra],[data-sc-ra-style],.sc-ra-selection-listen,.sc-ra-selection-ask,.sc-ra-selection-row',OURS_IN_VIEW='[data-sc-ra-hl],['+FIG_LINK+'],['+REF_LINK+'],[data-sc-ra-style]';
   const countIn=(doc,sel)=>{try{return doc?doc.querySelectorAll(sel).length:0;}catch(_){return 0;}};
   function diagnose(reader,{fresh=false}={}){
    if(stopped||!reader)return null;
@@ -5014,5 +5547,5 @@
   }
   return Object.freeze({sync,mountToolbar,releaseWindow,selectionPopup,probe,probeAll,diagnose,reserve,setGuard,pruneCache,stop,sessions:()=>[...sessions.values()],owner});
  }
- return Object.freeze({create,renderMarkdown,unmarkedButtons,pressable,shortcutOf,voicesFresh,voiceCache,VOICES_KEEP,KEY_HINTS,icon,ICONS,WIDTH,MIN_WIDTH,RAIL_WIDTH,MIN_PDF,BUTTON_RADIUS,viewportFor,overlayBoxes,mergeBands,pointToPage,findContentBounds,trimCanvasWhitespace});
+ return Object.freeze({create,renderMarkdown,unmarkedButtons,pressable,shortcutOf,voicesFresh,voiceCache,VOICES_KEEP,KEY_HINTS,icon,ICONS,WIDTH,MIN_WIDTH,RAIL_WIDTH,MIN_PDF,BUTTON_RADIUS,viewportFor,overlayBoxes,mergeBands,pointToPage,regionOnPage,regionPixels,sortIndexFor,findContentBounds,trimCanvasWhitespace});
 });

@@ -39,6 +39,7 @@ function memoryIO(){
   exists:async p=>files.has(p)||p==='/usr/bin/say'&&false,stat:async p=>files.has(p)?{size:files.get(p).length,lastModified:1}:{size:1000,lastModified:5},
   readUTF8:async p=>files.get(p),writeUTF8:async(p,text)=>{files.set(p,text);},makeDirectory:async()=>{},remove:async p=>{files.delete(p);}};
 }
+/* bridge: true for a bridge.json as an old bridge wrote it (no version), {version:'1.3.0'} for one that says which it is. */
 function fixture({prefs={},settings={},structured=paper(),withSpeech=true,voices=null,structCache=true,io=null,runtimeState=null,pdft=null,t4zPrefs={},bridge=false,holdTimers=false}={}){
  const {document:doc,window:win}=parseHTML('<html><head></head><body><div id="split-view"></div></body></html>');
  const define=(name,value)=>Object.defineProperty(win,name,{value,configurable:true,writable:true});
@@ -62,7 +63,7 @@ function fixture({prefs={},settings={},structured=paper(),withSpeech=true,voices
  const reader={type:'pdf',itemID:11,tabID:'t1',_window:win,_iframeWindow:frame,_internalReader:core,navigate:async loc=>{navs.push(loc);}};
  if(doc.defaultView!==win)Object.defineProperty(doc,'defaultView',{configurable:true,get:()=>win});
  const fileIO=io||memoryIO();
- if(bridge)fileIO.files.set('/home/Library/Application Support/StyleCustomBridge/bridge.json',JSON.stringify({port:47823,token:'k'.repeat(40)}));
+ if(bridge)fileIO.files.set('/home/Library/Application Support/StyleCustomBridge/bridge.json',JSON.stringify({port:47823,token:'k'.repeat(40),...(bridge.version?{version:bridge.version}:{})}));
  const folder='/data/style-custom-reader/';
  if(structCache)fileIO.files.set(folder+'1-ATT.struct.json',JSON.stringify({v:2,extractor:String(globalThis.StyleCustomPaperText&&globalThis.StyleCustomPaperText.VERSION||'1')+'.2',sig:'1000:5',structured,sizes:sizes(),fallback:false}));
  const attachment={id:11,key:'ATT',libraryID:1,parentID:10,getFilePathAsync:async()=> '/lib/ATT.pdf'};
@@ -109,10 +110,12 @@ function fixture({prefs={},settings={},structured=paper(),withSpeech=true,voices
   stop(){service.stop();}};
 }
 
-test('the toolbar gets panel, listen and navigator buttons; opening moves the reader over and closing puts it back',async()=>{
+test('the toolbar gets panel, listen, navigator and region buttons; opening moves the reader over and closing puts it back',async()=>{
  const f=fixture();await f.sync();
  const buttons=[...f.container.querySelectorAll('button')];
- assert.equal(buttons.length,3);
+ assert.equal(buttons.length,4);
+ assert.equal(buttons[3].getAttribute('data-opens'),'ai','the region button ends in an AI request and says so');
+ assert.equal(buttons[3].getAttribute('aria-label'),'Explain region');assert.match(buttons[3].title,/\(⌥⇧E\)$/);
  assert.equal(buttons[0].getAttribute('data-safe'),'view');
  assert.equal(buttons[1].getAttribute('data-opens'),'audio','the ▶ button says it plays audio');
  assert.equal(buttons[2].getAttribute('data-safe'),'view','the navigator rail button is view-only');
@@ -335,7 +338,7 @@ test('losing focus mid-word does not arm a clear that eats the next question',as
 test('the five quick prompts exist; the one about my research sends the memo and tags, the others do not',async()=>{
  const f=fixture();await f.open();
  const chips=[...f.panel().querySelectorAll('.sc-ra-chip')].map(b=>b.textContent.trim());
- assert.deepEqual(chips,['Central claim','Methods summary','Limitations','Explain this figure','Related to my research?']);
+ assert.deepEqual(chips,['Central claim','Methods summary','Limitations','Explain this figure','Related to my research?','3-line summary','Glossary']);
  f.remarks.set(10,'I engineer thermostable enzymes.');
  f.press(f.byText('Central claim'));await settle(20);
  assert.doesNotMatch(f.requests.find(r=>r.body).body.messages[0].content,/OWN NOTES/);
@@ -2015,8 +2018,9 @@ test('an answer\'s follow-up questions become chips under it; one press asks it;
 test('"AI에게 묻기" in the selection popup asks about the selected text with its page; without a selection it is not offered',async()=>{
  const f=fixture();await f.sync();
  const made=[];f.service.selectionPopup({reader:f.reader,doc:f.doc,params:{annotation:{text:'Variant M7 retained 80 percent activity',position:{pageIndex:3,rects:[[80,664,200,676]]}}},append:(...n)=>made.push(...n)});
- assert.equal(made.length,2);assert.equal(made[0].textContent,'Listen from here');
- const ask=made[1];assert.equal(ask.textContent,'Ask AI');assert.equal(ask.getAttribute('data-opens'),'ai');assert.equal(ask.getAttribute('data-tabstop'),'1');
+ assert.equal(made.length,3);assert.equal(made[1].textContent,'Listen from here');
+ assert.deepEqual([...made[0].querySelectorAll('button')].map(b=>b.textContent),['Explain','Translation','Ask'],'the row that answers beside the selection comes first');
+ const ask=made[2];assert.equal(ask.textContent,'Ask AI');assert.equal(ask.getAttribute('data-opens'),'ai');assert.equal(ask.getAttribute('data-tabstop'),'1');
  f.aiReplies.push('It is the main result (Results, p. 4).');
  ask.dispatchEvent(new f.win.Event('click'));await settle(40);
  assert.equal(f.panel().hidden,false,'the panel opens on the conversation');
@@ -2809,5 +2813,369 @@ test('20회 개선 검증: PDF iframe 안에서도 ESC 계층 닫기, Shift+클�
  }
 
  diag.release();
+ f.stop();
+});
+
+/* ---- round 0.59.70: the answer card over the paper, and 영역 설명 ---------------------------------- */
+const M7={text:'Variant M7 retained 80 percent activity',sortIndex:'00003|000664|00080',color:'#ffd400',position:{pageIndex:3,rects:[[80,664,200,676]]}};
+const popupFor=(f,annotation=M7)=>{const made=[];f.service.selectionPopup({reader:f.reader,doc:f.doc,params:{annotation},append:(...n)=>made.push(...n)});return made;};
+const cardOf=f=>f.doc.querySelector('.sc-ra-inline');
+const doKind=(f,made,kind)=>made[0].querySelector(`button[data-kind="${kind}"]`).dispatchEvent(new f.win.Event('click'));
+const typeInCard=(f,text)=>{const n=cardOf(f).querySelector('.sc-ra-input');n.textContent=text;n.dispatchEvent(new f.win.Event('input',{bubbles:true}));};
+const aiBodies=f=>f.requests.filter(r=>r.body&&r.body.messages).map(r=>r.body);
+const escape=f=>{const e=new f.win.Event('keydown',{bubbles:true,cancelable:true});Object.assign(e,{key:'Escape'});f.doc.body.dispatchEvent(e);return e;};
+const SAVE_ANNOTATION='Save as an annotation (attaches the answer at that place in the PDF)';
+/* linkedom draws nothing: a canvas whose context records what was drawn, and whose picture is a short JPEG. */
+const fakeCanvases=f=>{
+ const log=[];
+ const dress=canvas=>{
+  const ctx={fillStyle:'',clearRect(){},fillRect(...a){log.push(['fill',...a]);},drawImage(source,...a){log.push(['draw',source&&source.width,source&&source.height,...a]);}};
+  canvas.getContext=()=>ctx;
+  canvas.toDataURL=(type,quality)=>{log.push(['url',type,quality,canvas.width,canvas.height]);return 'data:'+type+';base64,'+'QUJD'.repeat(40);};
+  return canvas;
+ };
+ for(const d of [f.doc,f.viewDoc]){
+  const ns=d.createElementNS.bind(d),plain=d.createElement.bind(d);
+  d.createElementNS=(space,name,...rest)=>{const n=ns(space,name,...rest);return String(name).toLowerCase()==='canvas'?dress(n):n;};
+  d.createElement=(name,...rest)=>{const n=plain(name,...rest);return String(name).toLowerCase()==='canvas'?dress(n):n;};
+ }
+ return log;
+};
+const pointer=(f,node,type,x,y)=>{const e=new f.win.Event(type,{bubbles:true,cancelable:true});Object.assign(e,{clientX:x,clientY:y,button:0,pointerId:7});node.dispatchEvent(e);return e;};
+const dragBox=(f,x0,y0,x1,y1)=>{const layer=f.doc.querySelector('.sc-ra-snip');pointer(f,layer,'pointerdown',x0,y0);pointer(f,layer,'pointermove',(x0+x1)/2,(y0+y1)/2);pointer(f,layer,'pointerup',x1,y1);};
+/* Page 3 at (100, 60) of the reader's document: the view's iframe begins at (50, 41), under the toolbar and beside the
+   sidebar, and the page is at (50, 19) inside it. */
+const pageThreeOnScreen=f=>{
+ f.core._primaryView._iframe={getBoundingClientRect:()=>({left:50,top:41,right:1250,bottom:941,width:1200,height:900})};
+ f.viewDoc.querySelector('.page[data-page-number="3"]').getBoundingClientRect=()=>({left:50,top:19,right:662,bottom:811,width:612,height:792});
+};
+const drawablePdf=f=>{f.core._primaryView._iframeWindow.PDFViewerApplication={pdfDocument:{numPages:10,getPage:async()=>({view:[0,0,612,792],rotate:0,getViewport:({scale})=>({width:612*scale,height:792*scale}),render:()=>({promise:Promise.resolve()})})}};};
+
+test('설명 on a selection answers in a card over the paper: the passage goes with its page, the panel stays shut and nothing is saved',async()=>{
+ const f=fixture();await f.sync();
+ const made=popupFor(f),row=made[0];
+ assert.equal(row.getAttribute('role'),'group');assert.equal(row.getAttribute('data-tabstop'),'1','one tab stop for the three');
+ for(const b of row.querySelectorAll('button')){assert.equal(b.getAttribute('data-opens'),'ai');assert.equal(b.getAttribute('tabindex'),'-1');}
+ const card=cardOf(f);assert.equal(card.hidden,true,'no card until one is asked for');
+ f.aiReplies.push('It is the headline result (Results, p. 4).\n\nFOLLOW-UPS: How was activity measured? | What limits it?');
+ doKind(f,made,'explain');await settle(40);
+ assert.equal(card.hidden,false);assert.equal(f.panel().hidden,true,'the side panel is left as it was');
+ assert.equal(card.querySelector('.sc-ra-inline-title').textContent,'Explain');
+ assert.equal(card.querySelector('.sc-ra-inline-where').textContent,'p. 4');
+ assert.equal(card.querySelector('.sc-ra-inline-quote').textContent,'Variant M7 retained 80 percent activity');
+ assert.equal(aiBodies(f).length,1,'one request');
+ const first=aiBodies(f)[0];
+ assert.match(first.messages[0].content,/SELECTED PASSAGE \(the reader selected this on p\. 4[^)]*\):\n"Variant M7 retained 80 percent activity"/);
+ assert.equal(first.messages.at(-1).content,PC.quickPrompt('passage',I18N.t).question);
+ assert.equal(card.querySelector('.sc-ra-inline-user'),null,'the standing question is not shown as if it had been typed');
+ assert.match(card.querySelector('.sc-ra-inline-answer .sc-ra-md').textContent,/headline result/);
+ assert.doesNotMatch(card.querySelector('.sc-ra-inline-answer .sc-ra-md').textContent,/FOLLOW-UPS/);
+ assert.deepEqual([...card.querySelectorAll('.sc-ra-followups button')].map(b=>b.textContent.trim()),['How was activity measured?','What limits it?']);
+ assert.equal(card.querySelector('.sc-ra-inline-note').textContent,'m1','who answered');
+ assert.deepEqual(f.sessionOf().data.chat,[],'the saved conversation is untouched');
+ assert.deepEqual(ReaderAssist.unmarkedButtons(card),[],'every button of the card says what it does');
+ // A follow-up chip asks about the same passage, with the first exchange as history.
+ f.aiReplies.push('By residual activity after a heat challenge (Methods, p. 3).');
+ f.press(f.byText('How was activity measured?',card));await settle(40);
+ const second=aiBodies(f)[1];
+ assert.equal(second.messages.at(-1).content,'How was activity measured?');
+ assert.match(second.messages[0].content,/SELECTED PASSAGE/,'still about the same passage');
+ assert.ok(second.messages.some(m=>m.role==='assistant'&&/headline result/.test(m.content)),'the first answer goes back as history');
+ assert.equal(card.querySelectorAll('.sc-ra-inline-user').length,1,'a question the reader chose is shown');
+ assert.equal(card.querySelectorAll('.sc-ra-msg-actions').length,1,'only the newest answer carries the actions');
+ // Typing works the same way, and Enter sends.
+ typeInCard(f,'Why 95 C?');f.aiReplies.push('PCR denatures at 95 C.');
+ const enter=new f.win.Event('keydown',{bubbles:true,cancelable:true});Object.assign(enter,{key:'Enter',shiftKey:false,isComposing:false,keyCode:13});
+ card.querySelector('.sc-ra-input').dispatchEvent(enter);await settle(40);
+ assert.equal(aiBodies(f)[2].messages.at(-1).content,'Why 95 C?');
+ assert.equal(card.querySelector('.sc-ra-input').textContent,'','the box is cleared');
+ f.stop();assert.equal(f.doc.querySelector('.sc-ra-inline'),null,'the card goes with the session');
+});
+
+test('the reader\'s own question for 설명 replaces the standing one, and the standing AI instructions ride on the system message',async()=>{
+ const f=fixture({settings:{aiExplainPrompt:'  Explain this for a first-year student.  '},prefs:{aiSystemPrompt:'Answer formally.'}});await f.sync();
+ const made=popupFor(f);doKind(f,made,'explain');await settle(40);
+ const body=aiBodies(f)[0];
+ assert.equal(body.messages.at(-1).content,'Explain this for a first-year student.');
+ assert.match(body.messages[0].content,/Answer formally\.$/,'after the built-in rules');
+ assert.match(body.messages[0].content,/SELECTED PASSAGE/);
+ f.stop();
+});
+
+test('질문 opens the card and sends nothing until a question is typed; Esc puts the card away and a late answer does not bring it back',async()=>{
+ const f=fixture();await f.sync();
+ const made=popupFor(f);doKind(f,made,'ask');await settle(20);
+ const card=cardOf(f);assert.equal(card.hidden,false);
+ assert.equal(card.querySelector('.sc-ra-inline-title').textContent,'Ask');
+ assert.equal(aiBodies(f).length,0,'nothing is sent by opening it');
+ assert.equal(card.querySelector('.sc-ra-send').disabled,true);
+ typeInCard(f,'What does M7 stand for?');assert.equal(card.querySelector('.sc-ra-send').disabled,false);
+ let release;f.aiReplies.push(()=>new Promise(resolve=>{release=()=>resolve({status:200,response:{choices:[{message:{content:'The seventh mutant.'}}]},responseText:JSON.stringify({choices:[{message:{content:'The seventh mutant.'}}]}),getResponseHeader:()=> 'application/json'});}));
+ f.press(card.querySelector('.sc-ra-send'));await settle(40);
+ assert.equal(aiBodies(f).at(-1).messages.at(-1).content,'What does M7 stand for?');
+ assert.equal(card.querySelector('.sc-ra-inline-user').textContent,'What does M7 stand for?');
+ assert.equal(f.byText('Stop',card).hidden,false,'it can be stopped while it runs');
+ assert.equal(card.querySelector('.sc-ra-send').disabled,true,'and a second question waits');
+ const esc=escape(f);
+ assert.equal(card.hidden,true);assert.equal(esc.defaultPrevented,true,'the key is ours while the card is up');
+ release();await settle(40);
+ assert.equal(card.hidden,true,'a late answer does not reopen it');
+ assert.equal(card.querySelector('.sc-ra-inline-body').children.length,0,'and its thread is gone');
+ assert.equal(f.sessionOf().inline.busy,false);
+ // Opened again on something else, it starts clean.
+ f.aiReplies.push('A fresh answer.');
+ const again=popupFor(f,{text:'Kinetics were measured at 72 C.',position:{pageIndex:2,rects:[[72,600,300,612]]}});doKind(f,again,'explain');await settle(40);
+ assert.equal(card.querySelector('.sc-ra-inline-where').textContent,'p. 3');
+ assert.equal(card.querySelectorAll('.sc-ra-inline-answer').length,1);assert.match(card.textContent,/A fresh answer\./);assert.doesNotMatch(card.textContent,/seventh mutant/);
+ f.stop();
+});
+
+test('번역 in the card goes through the translator of the 번역 tab; a translation can be kept as a note but is not a turn of the conversation',async()=>{
+ const f=fixture({prefs:{deeplApiKey:'abc:fx'}});await f.sync();
+ const made=popupFor(f);doKind(f,made,'translate');await settle(80);
+ const card=cardOf(f);
+ assert.equal(card.querySelector('.sc-ra-inline-title').textContent,'Translation');
+ const deepl=f.requests.filter(r=>/deepl\.com/.test(r.url)&&r.method==='POST');
+ assert.equal(deepl.length,1);assert.match(deepl[0].body.text.join(' '),/^Variant \S+ retained 80 percent activity$/,'the passage, with the name the translator must leave alone held back');
+ assert.match(card.querySelector('.sc-ra-inline-answer .sc-ra-md').textContent,/^KO:Variant M7 retained/,'and put back in what is shown');
+ assert.match(card.querySelector('.sc-ra-inline-note').textContent,/^Translator: DeepL/);
+ assert.equal(aiBodies(f).length,0,'no AI request');
+ assert.equal(f.byText('Send to the panel conversation',card),undefined,'a translation is not a turn of the conversation');
+ assert.deepEqual(ReaderAssist.unmarkedButtons(card),[]);
+ f.press(f.byText('Save as a child note',card));await settle(20);
+ assert.equal(f.notes.length,1);assert.match(f.notes[0].html,/KO:Variant M7/);assert.match(f.notes[0].html,/Variant M7 retained 80 percent activity/);
+ assert.equal(card.querySelector('.sc-ra-inline-note').textContent,'Saved as a child note.');
+ // A question typed under a translation is a question about the passage: the translation is not sent back as an answer.
+ typeInCard(f,'Is "retained" the right word here?');f.aiReplies.push('Yes.');
+ f.press(card.querySelector('.sc-ra-send'));await settle(40);
+ const body=aiBodies(f).at(-1);
+ assert.equal(body.messages.filter(m=>m.role==='assistant').length,0);assert.match(body.messages[0].content,/SELECTED PASSAGE/);
+ f.stop();
+});
+
+test('주석으로 저장 writes the answer as a Zotero highlight on the selection, once, and says in the card why it cannot',async()=>{
+ const f=fixture();await f.sync();
+ const made=popupFor(f);f.aiReplies.push('It is the headline result (Results, p. 4).');
+ doKind(f,made,'explain');await settle(40);
+ const card=cardOf(f),note=()=>card.querySelector('.sc-ra-inline-note').textContent;
+ const b=f.byText(SAVE_ANNOTATION,card);assert.equal(b.getAttribute('data-writes'),'library','it writes to the library and says so');
+ // No annotation API in this Zotero: nothing is written, and the card (not the shut panel) says so.
+ f.press(b);await settle(20);
+ assert.equal(note(),'This Zotero cannot create annotations.');
+ const saved=[];f.Z.Annotations={saveFromJSON:async(attachment,json)=>{saved.push({attachment,json});}};f.Z.DataObjectUtilities={generateKey:()=>'ABCD2345'};
+ const attachment=f.Z.Items.get(11);attachment.isEditable=()=>false;
+ f.press(f.byText(SAVE_ANNOTATION,card));await settle(20);
+ assert.equal(saved.length,0);assert.match(note(),/read-only/);
+ attachment.isEditable=()=>true;
+ f.press(f.byText(SAVE_ANNOTATION,card));await settle(20);
+ assert.equal(saved.length,1);assert.equal(saved[0].attachment,attachment);
+ const json=saved[0].json;
+ assert.deepEqual({key:json.key,type:json.type,color:json.color,pageLabel:json.pageLabel,sortIndex:json.sortIndex,text:json.text},
+  {key:'ABCD2345',type:'highlight',color:'#ffd400',pageLabel:'4',sortIndex:'00003|000664|00080',text:'Variant M7 retained 80 percent activity'});
+ assert.deepEqual(json.position,{pageIndex:3,rects:[[80,664,200,676]]});
+ assert.equal(json.comment,'It is the headline result (Results, p. 4).\n\n— AI explanation · m1');
+ assert.match(note(),/^Saved as an annotation\./);
+ const done=f.byText('Saved as an annotation',card);assert.equal(done.disabled,true,'the same answer is not saved twice');
+ f.press(done);await settle(10);assert.equal(saved.length,1);
+ // A selection that runs onto the next page keeps both sets of rectangles; one without Zotero's sort key gets one.
+ f.aiReplies.push('Across two pages.');
+ const two=popupFor(f,{text:'A sentence that crosses a page break.',position:{pageIndex:4,rects:[[72,80,540,92]],nextPageRects:[[72,700,300,712]]}});doKind(f,two,'explain');await settle(40);
+ f.press(f.byText(SAVE_ANNOTATION,card));await settle(20);
+ assert.deepEqual(saved[1].json.position,{pageIndex:4,rects:[[72,80,540,92]],nextPageRects:[[72,700,300,712]]});
+ assert.equal(saved[1].json.sortIndex,'00004|000000|00000');assert.equal(saved[1].json.color,'#ffd400');
+ f.stop();
+});
+
+test('패널의 대화로 보내기 moves the card\'s exchange into the paper\'s saved conversation and opens the panel on it',async()=>{
+ const f=fixture();await f.sync();
+ const made=popupFor(f);f.aiReplies.push('It is the headline result (Results, p. 4).');
+ doKind(f,made,'explain');await settle(40);
+ const card=cardOf(f),send=f.byText('Send to the panel conversation',card);
+ assert.equal(send.getAttribute('data-writes'),'cache');
+ f.press(send);await settle(40);
+ assert.equal(card.hidden,true,'the card is put away');assert.equal(f.panel().hidden,false,'the panel opens');
+ const chat=f.sessionOf().data.chat;
+ assert.deepEqual(chat.map(m=>m.role),['user','assistant']);
+ assert.equal(chat[0].content,'“Variant M7 retained 80 percent activity”\n'+PC.quickPrompt('passage',I18N.t).question,'as the panel itself writes a question about a passage');
+ assert.equal(chat[1].content,'It is the headline result (Results, p. 4).');assert.equal(chat[1].model,'m1');
+ assert.match(f.panel().querySelector('.sc-ra-msg-user').textContent,/^“Variant M7 retained 80 percent activity”/);
+ // The conversation goes on from there with that exchange as history.
+ typeText(f,'And the mechanism?');f.aiReplies.push('Not stated (Discussion, p. 4).');
+ f.press(f.byText('Send',f.panel()));await settle(40);
+ assert.ok(aiBodies(f).at(-1).messages.some(m=>m.role==='assistant'&&/headline result/.test(m.content)));
+ f.stop();
+});
+
+test('영역 설명: a box drawn on a page is cut out of a fresh rendering and sent as a picture with the question; the answer can be kept as an area annotation',async()=>{
+ const f=fixture();await f.sync();
+ const log=fakeCanvases(f);drawablePdf(f);pageThreeOnScreen(f);
+ const button=f.container.querySelectorAll('button')[3];
+ f.press(button);
+ const layer=f.doc.querySelector('.sc-ra-snip');assert.ok(layer,'the layer is up');assert.equal(button.getAttribute('aria-pressed'),'true');
+ assert.equal(layer.getAttribute('data-sc-ra'),'1','it is ours, and goes when the plugin goes');
+ assert.equal(aiBodies(f).length,0,'nothing is sent by starting');
+ // Too small a box is a slip of the hand, not a region.
+ dragBox(f,200,160,205,163);await settle(10);
+ assert.ok(f.doc.querySelector('.sc-ra-snip'),'still choosing');assert.match(layer.querySelector('.sc-ra-snip-hint').textContent,/too small/);
+ assert.equal(aiBodies(f).length,0);
+ f.aiReplies.push('A bar chart of residual activity (Methods, p. 3).');
+ dragBox(f,200,160,500,360);await settle(80);
+ assert.equal(f.doc.querySelector('.sc-ra-snip'),null,'the layer is put away');assert.equal(button.getAttribute('aria-pressed'),'false');
+ const card=cardOf(f);assert.equal(card.hidden,false);
+ assert.equal(card.querySelector('.sc-ra-inline-title').textContent,'Explain region');assert.equal(card.querySelector('.sc-ra-inline-where').textContent,'p. 3');
+ assert.ok(card.querySelector('.sc-ra-inline-shot canvas'),'the picture is shown in the card');assert.equal(card.querySelector('.sc-ra-inline-quote').hidden,true);
+ // The box is (100,100)-(400,300) in page points, and the page was drawn at twice its size.
+ const cut=log.find(l=>l[0]==='draw'&&l.length===11);
+ assert.deepEqual(cut.slice(1),[1224,1584,200,200,600,400,0,0,600,400]);
+ assert.deepEqual(log.find(l=>l[0]==='url').slice(1),['image/jpeg',0.9,600,400]);
+ assert.equal(aiBodies(f).length,1);
+ const body=aiBodies(f)[0],last=body.messages.at(-1);
+ assert.equal(last.role,'user');assert.deepEqual(last.content.map(p=>p.type),['image_url','text'],'the question carries the picture');
+ assert.match(last.content[0].image_url.url,/^data:image\/jpeg;base64,/);
+ assert.equal(last.content[1].text,PC.quickPrompt('region',I18N.t).question);
+ assert.match(body.messages[0].content,/Figure 1\. Residual activity/,'the caption on that page goes with it');
+ assert.match(card.querySelector('.sc-ra-inline-answer .sc-ra-md').textContent,/bar chart/);
+ assert.deepEqual(ReaderAssist.unmarkedButtons(card),[]);
+ // A follow-up is about the same picture: it rides again, and the first exchange goes back as words.
+ typeInCard(f,'What is on the y axis?');f.aiReplies.push('Residual activity in percent.');
+ f.press(card.querySelector('.sc-ra-send'));await settle(40);
+ const next=aiBodies(f)[1];
+ assert.deepEqual(next.messages.at(-1).content.map(p=>p.type),['image_url','text']);assert.equal(next.messages.at(-1).content[1].text,'What is on the y axis?');
+ assert.ok(next.messages.slice(0,-1).every(m=>typeof m.content==='string'),'earlier turns are words only');
+ // As an annotation: an area over the box, in the PDF's own coordinates.
+ const saved=[];f.Z.Annotations={saveFromJSON:async(a,json)=>{saved.push(json);}};f.Z.DataObjectUtilities={generateKey:()=>'REGION22'};
+ f.press(f.byText(SAVE_ANNOTATION,card));await settle(20);
+ assert.equal(saved.length,1);
+ assert.equal(saved[0].type,'image');assert.equal('text' in saved[0],false);assert.equal(saved[0].pageLabel,'3');assert.equal(saved[0].sortIndex,'00002|000000|00100');
+ assert.deepEqual(saved[0].position,{pageIndex:2,rects:[[100,492,400,692]]});
+ assert.match(saved[0].comment,/^Residual activity in percent\.\n\n— AI explanation · m1$/);
+ // Sent to the conversation, the picture is named, not carried.
+ f.press(f.byText('Send to the panel conversation',card));await settle(40);
+ const chat=f.sessionOf().data.chat;
+ assert.equal(chat[0].content,'[Region picked on p. 3]\n'+PC.quickPrompt('region',I18N.t).question);assert.equal(chat.length,4);
+ assert.doesNotMatch(JSON.stringify(chat),/base64/);
+ f.stop();
+});
+
+test('영역 설명 sends nothing when the box is on no page or the page cannot be drawn; Alt+Shift+E starts it, Esc or a second press puts it away',async()=>{
+ const f=fixture();await f.sync();
+ const button=f.container.querySelectorAll('button')[3];
+ f.press(button);assert.ok(f.doc.querySelector('.sc-ra-snip'));
+ f.press(button);assert.equal(f.doc.querySelector('.sc-ra-snip'),null,'a second press puts it away');
+ const page=f.viewDoc.querySelector('.page[data-page-number="3"]');
+ const key=keyDown(f,page,'KeyE');assert.equal(key.defaultPrevented,true);assert.ok(f.doc.querySelector('.sc-ra-snip'),'the key starts it from the PDF');
+ assert.equal(button.getAttribute('aria-pressed'),'true');
+ escape(f);
+ assert.equal(f.doc.querySelector('.sc-ra-snip'),null,'Esc cancels');assert.equal(button.getAttribute('aria-pressed'),'false');
+ // A box over no page.
+ f.press(button);dragBox(f,200,160,500,360);await settle(40);
+ const card=cardOf(f);assert.equal(card.hidden,false);
+ assert.match(card.querySelector('.sc-ra-inline-note').textContent,/no PDF page there/);
+ assert.equal(card.querySelector('.sc-ra-inline-answer'),null);
+ // A page pdf.js cannot draw yet.
+ pageThreeOnScreen(f);
+ f.press(button);dragBox(f,200,160,500,360);await settle(40);
+ assert.match(card.querySelector('.sc-ra-inline-note').textContent,/could not be turned into a picture/);
+ assert.equal(aiBodies(f).length,0,'nothing was sent either time');
+ assert.equal(ReaderAssist.shortcutOf({code:'KeyE',altKey:true,shiftKey:true}),'snip');
+ assert.equal(ReaderAssist.shortcutOf({code:'KeyE',altKey:true,shiftKey:false}),null);
+ assert.equal(ReaderAssist.shortcutOf({code:'KeyE',altKey:true,shiftKey:true,target:{nodeName:'DIV',getAttribute:n=>n==='contenteditable'?'true':null}}),null,'never while typing');
+ assert.equal(ReaderAssist.KEY_HINTS.other.snip,'Alt+Shift+E');assert.equal(ReaderAssist.KEY_HINTS.mac.snip,'⌥⇧E');
+ f.stop();assert.equal(f.doc.querySelector('.sc-ra-snip'),null);assert.equal(f.doc.querySelector('[data-sc-ra]'),null,'nothing of ours is left in the reader');
+});
+
+test('a drawn box is placed on the page under its middle, clipped to it, and mapped to pixels and to page space',()=>{
+ const pages=[{page:1,rect:{left:0,top:0,right:600,bottom:800,width:600,height:800}},{page:2,rect:{left:0,top:810,right:600,bottom:1610,width:600,height:800}}];
+ // Inside page 1, with the iframe's offset taken off.
+ const a=ReaderAssist.regionOnPage({left:150,top:240,right:450,bottom:440},{left:50,top:40},pages);
+ assert.equal(a.page,1);assert.deepEqual([a.fx0,a.fy0,a.fx1,a.fy1].map(v=>Math.round(v*1000)/1000),[0.167,0.25,0.667,0.5]);
+ assert.deepEqual([a.pageWidth,a.pageHeight],[600,800]);
+ // Across two pages: the one under the middle, and the box is clipped to it.
+ const b=ReaderAssist.regionOnPage({left:100,top:700,right:300,bottom:1000},null,pages);
+ assert.equal(b.page,2);assert.equal(b.fy0,0);assert.equal(Math.round(b.fy1*800),190);
+ // The middle in the gap between pages: the page it covers most.
+ assert.equal(ReaderAssist.regionOnPage({left:100,top:796,right:300,bottom:812},null,pages).page,1);
+ assert.equal(ReaderAssist.regionOnPage({left:700,top:0,right:900,bottom:100},null,pages),null,'beside every page');
+ assert.equal(ReaderAssist.regionOnPage({left:0,top:0,right:10,bottom:10},null,[]),null);
+ // The pixels of a rendering twice the page's size, and page space for the annotation.
+ const size={width:600,height:800,transform:[1,0,0,-1,0,800]};
+ assert.deepEqual(ReaderAssist.regionPixels({fx0:0.25,fy0:0.25,fx1:0.75,fy1:0.5},{width:1200,height:1600},size,null),{x:300,y:400,width:600,height:400,space:[150,200,300,200]});
+ // A page shown turned a quarter: the box goes back to the page as pdf.js draws it.
+ const turned=ReaderAssist.viewportFor([0,0,600,800],90);
+ const live={width:turned.width,height:turned.height,transform:turned.transform};
+ const back=ReaderAssist.regionPixels({fx0:0,fy0:0,fx1:0.5,fy1:0.5},{width:600,height:800},size,live);
+ assert.ok(back.space&&back.space.every(Number.isFinite));assert.equal(Math.round(back.space[2]*back.space[3]),Math.round(0.25*600*800),'a quarter of the page stays a quarter of the page');
+ // Without the page's size the fractions are used as they are; never outside the canvas.
+ assert.deepEqual(ReaderAssist.regionPixels({fx0:0.5,fy0:0,fx1:1,fy1:0.5},{width:100,height:200},null,null),{x:50,y:0,width:50,height:100,space:null});
+ const edge=ReaderAssist.regionPixels({fx0:0.9,fy0:0.9,fx1:1,fy1:1},{width:10,height:10},null,null);
+ assert.ok(edge.x+edge.width<=10&&edge.y+edge.height<=10&&edge.width>=1&&edge.height>=1);
+ assert.equal(ReaderAssist.sortIndexFor(3,123.6),'00003|000000|00124');assert.equal(ReaderAssist.sortIndexFor(0,-5),'00000|000000|00000');assert.equal(ReaderAssist.sortIndexFor(12,1e9),'00012|000000|99999');
+});
+
+test('with the local bridge, the chosen model and reasoning level go with each request, are named before one is sent, and file what comes back under them',async()=>{
+ const f=fixture({bridge:{version:'1.3.0'},prefs:{aiEndpoint:'',aiModel:'',aiKey:'',aiLocalModel:'opus',aiEffort:'high'}});
+ await f.runtime.assist.refresh();await f.open();
+ const note=()=>f.panel().querySelector('.sc-ra-summary .sc-ra-note').textContent;
+ const again=async()=>{f.press(f.panel().querySelector('[data-tab="translate"]'));await settle();f.press(f.panel().querySelector('[data-tab="ask"]'));await settle();};
+ assert.match(note(),/Model: Claude Opus · reasoning: High\.$/,'said before anything is sent');
+ f.aiReplies.push('## Summary\nShort (Results, p. 4).');
+ f.press(f.byText('Make summary'));await settle(30);
+ assert.equal(aiBodies(f).at(-1).model,'opus');assert.equal(aiBodies(f).at(-1).reasoning_effort,'high');
+ assert.deepEqual(Object.keys(f.sessionOf().data.summary).map(k=>k.split('|')[0]),['opus·high'],'the summary is filed under the model and level that wrote it');
+ assert.match(note(),/^Claude account \(this Mac\) · Claude Opus · reasoning: High · /,'who answered, and with what, in words');
+ assert.equal(f.byText('Make summary').hidden,true);
+ // Another level is another answer: the card offers to make it, and the first is there to come back to.
+ f.allPrefs.aiEffort='max';await again();
+ assert.equal(f.byText('Make summary').hidden,false,'not passed off as the answer of the new level');
+ assert.match(note(),/Model: Claude Opus · reasoning: Max\.$/);
+ f.allPrefs.aiEffort='high';await again();
+ assert.equal(f.byText('Make summary').hidden,true);assert.match(f.panel().querySelector('.sc-ra-summary').textContent,/Short/);
+ // The card over the paper names who answered, and with what.
+ f.allPrefs.aiEffort='max';
+ const made=popupFor(f);f.aiReplies.push('It is the headline result.');doKind(f,made,'explain');await settle(40);
+ assert.equal(aiBodies(f).at(-1).model,'opus');assert.equal(aiBodies(f).at(-1).reasoning_effort,'max');
+ assert.equal(cardOf(f).querySelector('.sc-ra-inline-note').textContent,'Claude account (this Mac) · Claude Opus · reasoning: Max');
+ f.stop();
+ // On 자동 for both, the model box decides as before, and what was saved under it is still found.
+ const g=fixture({bridge:{version:'1.3.0'},prefs:{aiEndpoint:'',aiModel:'haiku',aiKey:''}});
+ await g.runtime.assist.refresh();await g.open();
+ assert.match(g.panel().querySelector('.sc-ra-summary .sc-ra-note').textContent,/Model: Claude Haiku\.$/);
+ g.aiReplies.push('## Summary\nS.');g.press(g.byText('Make summary'));await settle(30);
+ assert.equal(aiBodies(g).at(-1).model,'haiku');assert.equal('reasoning_effort' in aiBodies(g).at(-1),false);
+ assert.deepEqual(Object.keys(g.sessionOf().data.summary).map(k=>k.split('|')[0]),['haiku']);
+ g.stop();
+ // An address in the settings: the model box alone, and no line about a local model.
+ const e=fixture({prefs:{aiLocalModel:'opus',aiEffort:'max'}});await e.open();
+ assert.doesNotMatch(e.panel().querySelector('.sc-ra-summary .sc-ra-note').textContent,/Model:|reasoning/);
+ e.aiReplies.push('## Summary\nS.');e.press(e.byText('Make summary'));await settle(30);
+ assert.equal(aiBodies(e).at(-1).model,'m1');assert.equal('reasoning_effort' in aiBodies(e).at(-1),false);
+ assert.deepEqual(Object.keys(e.sessionOf().data.summary).map(k=>k.split('|')[0]),['m1']);
+ e.stop();
+});
+
+test('an AI bridge from before 1.3.0 is named where an answer is asked for when a setting it ignores is chosen, and no picture is sent to it',async()=>{
+ const f=fixture({bridge:true,prefs:{aiEndpoint:'',aiModel:'',aiKey:'',aiEffort:'high'}});
+ await f.runtime.assist.refresh();await f.open();
+ const note=()=>f.panel().querySelector('.sc-ra-summary .sc-ra-note').textContent;
+ assert.match(note(),/The installed AI bridge is too old to apply the reasoning level/);
+ // A question still goes through it, with the notice beside the answer.
+ f.aiReplies.push('An answer.');typeText(f,'What is new?');f.press(f.byText('Send',f.panel()));await settle(40);
+ assert.match(f.panel().textContent,/An answer\./);
+ assert.match(f.sessionOf().ui.chatNote.textContent,/^The installed AI bridge is too old/,'under the conversation, where the answer is read');
+ const sentBefore=aiBodies(f).length;
+ // A drawn region is not sent at all: the bridge would answer about a figure it never saw.
+ fakeCanvases(f);drawablePdf(f);pageThreeOnScreen(f);
+ f.press(f.container.querySelectorAll('button')[3]);dragBox(f,200,160,500,360);await settle(80);
+ const card=cardOf(f);assert.equal(card.hidden,false);
+ assert.match(card.querySelector('.sc-ra-inline-note').textContent,/Sending a picture needs AI bridge 1\.3\.0 or later/);
+ assert.equal(aiBodies(f).length,sentBefore,'nothing was sent');
+ assert.equal(card.querySelector('.sc-ra-inline-answer'),null);
+ // With nothing chosen that it ignores, there is nothing to say.
+ f.allPrefs.aiEffort='auto';
+ f.press(f.panel().querySelector('[data-tab="translate"]'));await settle();f.press(f.panel().querySelector('[data-tab="ask"]'));await settle();
+ assert.doesNotMatch(note(),/too old/);
+ f.allPrefs.aiLocalModel='fable';
+ f.press(f.panel().querySelector('[data-tab="translate"]'));await settle();f.press(f.panel().querySelector('[data-tab="ask"]'));await settle();
+ assert.match(note(),/too old/,'a model the old bridge does not know');
  f.stop();
 });

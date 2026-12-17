@@ -12,6 +12,14 @@
    times and status only. Each CLI runs with no tools, no MCP servers, no hooks,
    no user instructions and no saved session, in an empty working directory.
 
+   A request may also say (1.3.0):
+     model             sonnet | opus | haiku | fable | claude-<full id>   -> claude --model
+                       chatgpt | codex (the CLI's own default) | gpt-… / o3… / codex-…  -> codex exec -m
+     reasoning_effort  low | medium | high | xhigh | max (and minimal)   -> claude --effort,
+                       codex -c model_reasoning_effort (max is sent to Codex as xhigh)
+     image_url parts   on the last user turn, data: URLs only (a region of a page) -> Claude's
+                       stream-json input, Codex's -i files
+
    Read-aloud voices (optional): when install.sh has put the Supertonic model in
    <support>/tts, POST /v1/audio/speech turns a sentence into a WAV on this Mac.
 
@@ -24,7 +32,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 const HOME = os.homedir();
 const WIN = process.platform === 'win32';
 const MAC = process.platform === 'darwin';
@@ -45,7 +53,9 @@ const DEFAULT_PORT = 47823;
 const MAX_CONCURRENT = 2;
 const MAX_QUEUE = 16;
 const QUIET_MS = Number(process.env.STYLE_CUSTOM_BRIDGE_QUIET_MS) || 300000;   // inactivity, not total
-const MAX_BODY = 2 * 1024 * 1024;
+const MAX_BODY = 12 * 1024 * 1024;                   // room for a page region sent as an image
+const MAX_IMAGES = 4;
+const MAX_IMAGE_CHARS = 8 * 1024 * 1024;             // one image, in base64 characters
 const MAX_PROMPT_CHARS = 400000;
 const TTS_DIR = path.join(SUPPORT, 'tts');
 const MAX_SPEECH_CHARS = 1200;
@@ -176,12 +186,37 @@ export function render(messages) {
   }
   return {system, transcript};
 }
+/* Images ride on the last user turn only, as OpenAI's content parts:
+   {type: 'image_url', image_url: {url: 'data:image/png;base64,…'}}. Only data: URLs are taken -- the bridge
+   never fetches an address for anyone -- and one that is not an image this can pass on is counted, so the
+   request is refused rather than answered by a model that never saw the picture. */
+const IMAGE_URL_RE = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/]+={0,2})$/;
+export function imagesOf(messages) {
+  const last = [...(Array.isArray(messages) ? messages : [])].reverse().find(m => m && m.role === 'user');
+  const images = []; let rejected = 0;
+  if (!last || !Array.isArray(last.content)) return {images, rejected};
+  for (const part of last.content) {
+    if (!part || part.type !== 'image_url') continue;
+    const url = String(part.image_url && typeof part.image_url === 'object' ? part.image_url.url || '' : part.image_url || '');
+    const match = url.length <= MAX_IMAGE_CHARS ? IMAGE_URL_RE.exec(url) : null;
+    if (!match || images.length >= MAX_IMAGES) { rejected++; continue; }
+    images.push({mediaType: match[1], data: match[2]});
+  }
+  return {images, rejected};
+}
 export function route(model) {
   const m = String(model || '').trim().toLowerCase();
-  if (/^(chatgpt|codex|gpt|o\d)/.test(m)) return {provider: 'codex', claudeModel: null};
-  if (/^(sonnet|opus|haiku|fable)$/.test(m) || /^claude-[a-z0-9.-]+$/.test(m)) return {provider: 'claude', claudeModel: m};
-  return {provider: 'claude', claudeModel: 'sonnet'};                           // 'claude', '', anything else
+  // 'chatgpt' and 'codex' mean the account's own default model; a name (gpt-5.2-codex, o3) is handed to codex -m.
+  if (/^(chatgpt|codex|gpt|o\d)/.test(m)) return {provider: 'codex', claudeModel: null, codexModel: /^(chatgpt|codex)$/.test(m) || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(m) ? null : m};
+  if (/^(sonnet|opus|haiku|fable)$/.test(m) || /^claude-[a-z0-9.-]+$/.test(m)) return {provider: 'claude', claudeModel: m, codexModel: null};
+  return {provider: 'claude', claudeModel: 'sonnet', codexModel: null};         // 'claude', '', anything else
 }
+/* How hard the model thinks. One scale for both accounts; each CLI is given the nearest word it knows:
+   Claude Code has no "minimal" and Codex has no "max". Anything else means "not said": the CLI's own default. */
+const EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+export const effortOf = value => { const e = String(value == null ? '' : value).trim().toLowerCase(); return EFFORTS.includes(e) ? e : null; };
+export const claudeEffort = effort => effort === 'minimal' ? 'low' : effort || null;
+export const codexEffort = (effort, fallback = 'low') => effort === 'max' ? 'xhigh' : effort || fallback;
 
 /* ---------- queue: at most MAX_CONCURRENT CLI processes ---------- */
 let running = 0;
@@ -248,39 +283,56 @@ function classify(text) {
   return 'error';
 }
 
-/* Claude: streamed text deltas. Resolves {ok, text, reason}. onText(piece) for each delta. */
-async function runClaude({system, transcript, claudeModel, ticket, onText}) {
-  if (!BIN.claude) return {ok: false, reason: 'missing', text: ''};
-  let sysFile = null;
+/* The command line for one Claude answer. Tools, MCP servers, slash commands, settings and the saved session are
+   all off; --effort and the stream-json input (which is how an image gets in) are added only when asked for. */
+export function claudeArgs({claudeModel = 'sonnet', effort = null, sysFile = null, images = false} = {}) {
   const args = ['-p', '--model', claudeModel || 'sonnet',
     '--output-format', 'stream-json', '--include-partial-messages', '--verbose',
     '--tools', '', '--setting-sources', '', '--settings', '{"autoMemoryEnabled":false}',
     '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
     '--disable-slash-commands', '--no-session-persistence',
     '--permission-mode', 'dontAsk', '--permission-prompts', 'none'];
+  if (effort) args.push('--effort', effort);
+  if (images) args.push('--input-format', 'stream-json');
+  if (sysFile) args.push('--system-prompt-file', sysFile);
+  return args;
+}
+/* What goes to Claude's stdin: the transcript as it is, or -- with images -- one stream-json user message
+   holding the pictures and then the transcript. */
+export function claudeInput(transcript, images = []) {
+  if (!images.length) return transcript;
+  return JSON.stringify({type: 'user', message: {role: 'user', content: [
+    ...images.map(image => ({type: 'image', source: {type: 'base64', media_type: image.mediaType, data: image.data}})),
+    {type: 'text', text: transcript}]}}) + '\n';
+}
+// A Claude Code from before --effort existed stops at the flag: "error: unknown option '--effort'".
+const OLD_EFFORT_RE = /(?:unknown|unrecognized|unexpected)[^\n]*--effort/i;
+/* Claude: streamed text deltas. Resolves {ok, text, reason}. onText(piece) for each delta. */
+async function runClaude({system, transcript, claudeModel, effort = null, images = [], ticket, onText}) {
+  if (!BIN.claude) return {ok: false, reason: 'missing', text: ''};
+  let sysFile = null;
   if (system) {
     sysFile = path.join(os.tmpdir(), `scb-sys-${process.pid}-${crypto.randomBytes(6).toString('hex')}.txt`);
     fs.writeFileSync(sysFile, system, {mode: 0o600});
-    args.push('--system-prompt-file', sysFile);
   }
-  let text = '', buffer = '', failure = null, finalText = '';
-  const handle = line => {
-    if (!line.trim()) return;
-    let event; try { event = JSON.parse(line); } catch (_) { return; }
-    if (event.type === 'stream_event') {
-      const e = event.event;
-      if (e && e.type === 'content_block_delta' && e.delta && e.delta.type === 'text_delta' && e.delta.text) { text += e.delta.text; onText(e.delta.text); }
-    } else if (event.type === 'assistant' && event.error) {
-      failure = failure || classify(String(event.error));
-    } else if (event.type === 'rate_limit_event' && event.rate_limit_info && event.rate_limit_info.status === 'rejected') {
-      failure = failure || 'limit';
-    } else if (event.type === 'result') {
-      if (event.is_error || (event.subtype && event.subtype !== 'success')) failure = failure || classify(String(event.result || '') + ' ' + String(event.api_error_status || '') + ' ' + String(event.subtype || ''));
-      else if (typeof event.result === 'string') finalText = event.result;
-    }
-  };
-  try {
-    const result = await runChild(BIN.claude, args, {stdin: transcript, ticket, onStdout: chunk => {
+  const once = async level => {
+    let text = '', buffer = '', failure = null, finalText = '';
+    const handle = line => {
+      if (!line.trim()) return;
+      let event; try { event = JSON.parse(line); } catch (_) { return; }
+      if (event.type === 'stream_event') {
+        const e = event.event;
+        if (e && e.type === 'content_block_delta' && e.delta && e.delta.type === 'text_delta' && e.delta.text) { text += e.delta.text; onText(e.delta.text); }
+      } else if (event.type === 'assistant' && event.error) {
+        failure = failure || classify(String(event.error));
+      } else if (event.type === 'rate_limit_event' && event.rate_limit_info && event.rate_limit_info.status === 'rejected') {
+        failure = failure || 'limit';
+      } else if (event.type === 'result') {
+        if (event.is_error || (event.subtype && event.subtype !== 'success')) failure = failure || classify(String(event.result || '') + ' ' + String(event.api_error_status || '') + ' ' + String(event.subtype || ''));
+        else if (typeof event.result === 'string') finalText = event.result;
+      }
+    };
+    const result = await runChild(BIN.claude, claudeArgs({claudeModel, effort: level, sysFile, images: images.length > 0}), {stdin: claudeInput(transcript, images), ticket, onStdout: chunk => {
       buffer += chunk.toString('utf8');
       const lines = buffer.split('\n'); buffer = lines.pop();
       for (const line of lines) handle(line);
@@ -291,9 +343,16 @@ async function runClaude({system, transcript, claudeModel, ticket, onText}) {
     if (result.killedFor) return {ok: false, reason: result.killedFor, text};
     if (result.spawnError) return {ok: false, reason: 'missing', text};
     if (failure) return {ok: false, reason: failure, text};
-    if (result.code !== 0) return {ok: false, reason: classify(result.stderr) === 'error' ? 'exit' + result.code : classify(result.stderr), text};
+    if (result.code !== 0) return {ok: false, reason: classify(result.stderr) === 'error' ? 'exit' + result.code : classify(result.stderr), text, stderr: result.stderr};
     if (!text.trim()) return {ok: false, reason: 'empty', text};
     return {ok: true, text};
+  };
+  try {
+    const level = claudeEffort(effort) || claudeEffort(effortOf(process.env.STYLE_CUSTOM_BRIDGE_CLAUDE_EFFORT));
+    let result = await once(level);
+    // An older Claude Code refuses the flag before it answers anything: the same question once more, without it.
+    if (!result.ok && level && !result.text && OLD_EFFORT_RE.test(result.stderr || '') && !ticket.aborted) result = await once(null);
+    return {ok: result.ok, reason: result.reason, text: result.text};
   } finally {
     if (sysFile) fs.rm(sysFile, {force: true}, () => {});
   }
@@ -303,25 +362,42 @@ async function runClaude({system, transcript, claudeModel, ticket, onText}) {
 const CODEX_OFF = ['shell_tool', 'unified_exec', 'apps', 'browser_use', 'browser_use_external', 'computer_use', 'image_generation',
   'multi_agent', 'plugins', 'view_image', 'hooks', 'in_app_browser', 'skill_mcp_dependency_install', 'tool_suggest', 'code_mode_host', 'goals', 'sleep_tool',
   'skill_search'];
-async function runCodex({system, transcript, ticket}) {
+/* The command line for one Codex answer. A named model goes to -m; each image is its own -i, closed by the
+   option after it (--image takes a list, and would otherwise swallow the "-" that means "the prompt is on stdin"). */
+export function codexArgs({out, effort = 'low', codexModel = null, imageFiles = []} = {}) {
+  return ['exec', '--skip-git-repo-check', '--ignore-user-config', '--ignore-rules', '--ephemeral',
+    '-s', 'read-only', '--color', 'never', ...(codexModel ? ['-m', codexModel] : []), ...CODEX_OFF.flatMap(f => ['--disable', f]),
+    '-c', 'skills.include_instructions=false', '-c', 'skills.bundled.enabled=false', '-c', 'web_search="disabled"', '-c', `model_reasoning_effort="${effort}"`,
+    ...imageFiles.flatMap(file => ['-i', file]), '-o', out, '-'];
+}
+const IMAGE_EXT = {'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif'};
+async function runCodex({system, transcript, effort = null, codexModel = null, images = [], ticket}) {
   if (!BIN.codex) return {ok: false, reason: 'missing', text: ''};
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scb-codex-'));
   const out = path.join(dir, 'answer.txt');
-  const effort = /^(minimal|low|medium|high)$/.test(process.env.STYLE_CUSTOM_BRIDGE_CODEX_EFFORT || '') ? process.env.STYLE_CUSTOM_BRIDGE_CODEX_EFFORT : 'low';
-  const args = ['exec', '--skip-git-repo-check', '--ignore-user-config', '--ignore-rules', '--ephemeral',
-    '-s', 'read-only', '--color', 'never', ...CODEX_OFF.flatMap(f => ['--disable', f]),
-    '-c', 'skills.include_instructions=false', '-c', 'skills.bundled.enabled=false', '-c', 'web_search="disabled"', '-c', `model_reasoning_effort="${effort}"`, '-o', out, '-'];
+  const own = /^(minimal|low|medium|high|xhigh)$/.test(process.env.STYLE_CUSTOM_BRIDGE_CODEX_EFFORT || '') ? process.env.STYLE_CUSTOM_BRIDGE_CODEX_EFFORT : 'low';
   const prompt = (system ? `Follow these instructions:\n${system}\n\n---\n\n` : '')
     + transcript + '\n\n(Answer directly in plain text. Do not use any tools.)';
-  try {
-    const result = await runChild(BIN.codex, args, {stdin: prompt, ticket});
+  const once = async level => {
+    try { fs.rmSync(out, {force: true}); } catch (_) {}
+    const result = await runChild(BIN.codex, codexArgs({out, effort: level, codexModel, imageFiles}), {stdin: prompt, ticket});
     let text = '';
     try { text = fs.readFileSync(out, 'utf8'); } catch (_) {}
     if (result.killedFor) return {ok: false, reason: result.killedFor, text: ''};
     if (result.spawnError) return {ok: false, reason: 'missing', text: ''};
-    if (result.code !== 0) return {ok: false, reason: classify(result.stderr) === 'error' ? 'exit' + result.code : classify(result.stderr), text: ''};
+    if (result.code !== 0) return {ok: false, reason: classify(result.stderr) === 'error' ? 'exit' + result.code : classify(result.stderr), text: '', stderr: result.stderr};
     if (!text.trim()) return {ok: false, reason: 'empty', text: ''};
     return {ok: true, text: text.trim()};
+  };
+  let imageFiles = [];
+  try {
+    // The pictures are files only for as long as the answer takes, in the folder that is removed below.
+    imageFiles = images.map((image, i) => { const file = path.join(dir, `image-${i + 1}.${IMAGE_EXT[image.mediaType] || 'png'}`); fs.writeFileSync(file, Buffer.from(image.data, 'base64'), {mode: 0o600}); return file; });
+    const level = codexEffort(effort, own);
+    let result = await once(level);
+    // A model without "xhigh" says so and stops: the same question at "high" is what was meant.
+    if (!result.ok && level === 'xhigh' && /reasoning[ _.-]?effort|xhigh/i.test(result.stderr || '') && !ticket.aborted) result = await once('high');
+    return {ok: result.ok, reason: result.reason, text: result.text};
   } finally {
     fs.rm(dir, {recursive: true, force: true}, () => {});
   }
@@ -380,9 +456,14 @@ async function completions(req, res, config, started, meta) {
   const {system, transcript} = render(messages);
   meta.inChars = system.length + transcript.length;
   if (meta.inChars > MAX_PROMPT_CHARS) { meta.status = 413; return fail(res, 413, 'Prompt too long'); }
+  const {images, rejected} = imagesOf(messages);
+  if (rejected) { meta.status = 400; return fail(res, 400, `Images must be data: URLs of a PNG, JPEG, WebP or GIF, at most ${MAX_IMAGES} of them`); }
   const stream = body.stream === true;
-  const {provider: first, claudeModel} = route(body.model);
-  meta.stream = stream; meta.model = first === 'codex' ? 'chatgpt' : claudeModel;
+  const {provider: first, claudeModel, codexModel} = route(body.model);
+  const effort = effortOf(body.reasoning_effort !== undefined ? body.reasoning_effort : body.effort);
+  meta.stream = stream; meta.model = first === 'codex' ? codexModel || 'chatgpt' : claudeModel;
+  if (effort) meta.effort = effort;
+  if (images.length) meta.images = images.length;
 
   const ticket = ticketFor(res);
   const id = 'chatcmpl-' + crypto.randomBytes(9).toString('base64url');
@@ -391,7 +472,7 @@ async function completions(req, res, config, started, meta) {
   const chunk = (provider, delta, finish = null) => `data: ${JSON.stringify({id, object: 'chat.completion.chunk', created, model: label(provider), choices: [{index: 0, delta, finish_reason: finish}]})}\n\n`;
   const openStream = provider => {
     if (headersOut) return; headersOut = true;
-    res.writeHead(200, {'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'Connection': 'keep-alive', 'x-bridge-provider': provider, 'X-Accel-Buffering': 'no'});
+    res.writeHead(200, {'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'Connection': 'keep-alive', 'x-bridge-provider': provider, 'x-bridge-version': VERSION, 'X-Accel-Buffering': 'no'});
     res.write(chunk(provider, {role: 'assistant'}));
   };
 
@@ -402,7 +483,7 @@ async function completions(req, res, config, started, meta) {
       let provider = first, result;
       const attempts = [];
       if (provider === 'claude') {
-        result = await runClaude({system, transcript, claudeModel, ticket, onText: piece => {
+        result = await runClaude({system, transcript, claudeModel, effort, images, ticket, onText: piece => {
           if (!meta.firstMs) meta.firstMs = Date.now() - started;
           outChars += piece.length;
           if (stream) { openStream('claude'); res.write(chunk('claude', {content: piece})); }
@@ -413,7 +494,7 @@ async function completions(req, res, config, started, meta) {
       }
       if (provider === 'codex') {
         // Not opened before the answer exists, so a failure can still be a real HTTP error.
-        result = await runCodex({system, transcript, ticket});
+        result = await runCodex({system, transcript, effort, codexModel, images, ticket});
         attempts.push('codex:' + (result.ok ? 'ok' : result.reason));
         if (result.ok) {
           meta.firstMs = Date.now() - started; outChars = result.text.length;
@@ -440,7 +521,7 @@ async function completions(req, res, config, started, meta) {
       meta.status = 200;
       sendJSON(res, 200, {id, object: 'chat.completion', created, model: label(provider),
         choices: [{index: 0, message: {role: 'assistant', content: result.text}, finish_reason: 'stop'}],
-        usage: {prompt_tokens: 0, completion_tokens: 0, total_tokens: 0}}, {'x-bridge-provider': provider});
+        usage: {prompt_tokens: 0, completion_tokens: 0, total_tokens: 0}}, {'x-bridge-provider': provider, 'x-bridge-version': VERSION});
     } finally { release(); }
   } finally {
     meta.outChars = outChars;
@@ -577,14 +658,14 @@ async function handle(req, res, config, started, meta) {
   const host = String(req.headers.host || '').toLowerCase();
   if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host) || (/:\d+$/.test(host) && Number(host.split(':').pop()) !== config.port)) { meta.status = 403; return fail(res, 403, 'Host not allowed', 'forbidden'); }
   if (meta.origin === 'web') { meta.status = 403; return fail(res, 403, 'Browser requests are not allowed', 'forbidden'); }
-  if (req.method === 'GET' && meta.path === '/health') { meta.status = 200; return sendJSON(res, 200, {ok: true, providers: providers()}); }
+  if (req.method === 'GET' && meta.path === '/health') { meta.status = 200; return sendJSON(res, 200, {ok: true, version: VERSION, providers: providers()}); }
   const auth = String(req.headers.authorization || '');
   const given = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
   if (!given || !safeEqual(given, config.token)) { meta.status = 401; return fail(res, 401, 'Missing or wrong bearer token', 'authentication_error'); }
   if (req.method === 'GET' && meta.path === '/v1/models') {
     meta.status = 200;
     const data = [];
-    if (BIN.claude) data.push(...['claude', 'sonnet', 'opus', 'haiku'].map(id => ({id, object: 'model', owned_by: 'claude-account'})));
+    if (BIN.claude) data.push(...['claude', 'sonnet', 'opus', 'haiku', 'fable'].map(id => ({id, object: 'model', owned_by: 'claude-account'})));
     if (BIN.codex) data.push({id: 'chatgpt', object: 'model', owned_by: 'chatgpt-account'});
     return sendJSON(res, 200, {object: 'list', data});
   }

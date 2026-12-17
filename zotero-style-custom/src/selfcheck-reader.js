@@ -781,8 +781,8 @@
         data.views = views.map(v => ({name: v.name, right: Math.round(v.rect.right)}));
         if (!views.length) problems.push('no PDF view container found');
         for (const v of views) if (pr && !besideNotUnder(v.rect, pr)) problems.push(`the PDF view (${v.name}) reaches ${Math.round(v.rect.right)}px, under the panel that starts at ${Math.round(pr.left)}px (${Math.round(overlapRatio(pr, v.rect) * 100)}% of the panel covers the PDF)`);
-        // Every closed overlay root (lightbox, pin drawer, citation popover, closed figure rail) must actually compute display:none.
-        for (const sel of ['.sc-lb', '.sc-pin', '.sc-cite-pop', '.sc-fig']) {
+        // Every closed overlay root (lightbox, pin drawer, citation popover, closed figure rail, the answer card over the paper) must actually compute display:none.
+        for (const sel of ['.sc-lb', '.sc-pin', '.sc-cite-pop', '.sc-fig', '.sc-ra-inline']) {
           const el = handle.doc && handle.doc.querySelector(sel);
           if (el && el.hidden) {
             const disp = (() => { try { return String(handle.win.getComputedStyle(el).display || ''); } catch (_) { return ''; } })();
@@ -1097,12 +1097,16 @@
         handle.selectionPopup({annotation: {text: 'self-check', position: {pageIndex: 0, rects: [[72, 600, 300, 612]]}}}, (...nodes) => made.push(...nodes));
         const button = made.find(n => n && n.classList && n.classList.contains('sc-ra-selection-listen'));
         const label = button ? clean(button.textContent) : '';
+        // 설명 · 번역 · 질문 send the selection to the AI: each must say so, which is also why none is pressed here.
+        const doers = made.flatMap(n => n && n.querySelectorAll ? [...(n.classList && n.classList.contains('sc-ra-selection-do') ? [n] : []), ...n.querySelectorAll('.sc-ra-selection-do')] : []);
+        const unsaid = doers.filter(b => b.getAttribute('data-opens') !== 'ai').map(b => clean(b.textContent));
         for (const n of made) { try { n.remove(); } catch (ignored) {} }
         const problems = [];
+        if (unsaid.length) problems.push('selection buttons that do not say they ask the AI: ' + unsaid.join(' | '));
         if (!hooked) problems.push('no renderTextSelectionPopup listener is registered');
         if (!button) problems.push('the popup hook made no listen button');
         else if (button.getAttribute('data-opens') !== 'audio') problems.push('the listen button does not say it plays audio');
-        return {pass: !problems.length, detail: problems.length ? problems.join('; ') : `${hooked} popup listener(s); the hook made "${label}" (data-opens=audio), not pressed`};
+        return {pass: !problems.length, detail: problems.length ? problems.join('; ') : `${hooked} popup listener(s); the hook made "${label}" (data-opens=audio) and ${doers.length} AI button(s) (data-opens=ai), none pressed`};
       });
 
       await check('Zotero Read Aloud: its state is readable', async () => {

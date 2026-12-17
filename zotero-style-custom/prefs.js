@@ -21,6 +21,11 @@ pref("extensions.style-custom.panelFontSize", 13);
 pref("extensions.style-custom.aiEndpoint", "");
 pref("extensions.style-custom.aiModel", "");
 pref("extensions.style-custom.aiKey", "");
+// The local bridge: which model answers (auto = Claude Sonnet, then ChatGPT) and how hard it thinks (auto = the CLI's default).
+pref("extensions.style-custom.aiLocalModel", "auto");
+pref("extensions.style-custom.aiEffort", "auto");
+pref("extensions.style-custom.aiSystemPrompt", "");
+pref("extensions.style-custom.aiExplainPrompt", "");
 // Reader panel: the summary is made on opening only when this is on (it costs the user's AI endpoint).
 pref("extensions.style-custom.aiSummaryOnOpen", false);
 pref("extensions.style-custom.deeplApiKey", "");

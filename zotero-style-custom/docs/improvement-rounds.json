@@ -1,5 +1,5 @@
 {
- "version": "0.59.65",
+ "version": "0.59.70",
  "minimumRequestedRounds": 10,
  "rounds": [
   {
@@ -4550,7 +4550,7 @@
     },
     {
      "file": "src/reader-assist.js",
-     "marker": "function applyFigureLayout(session)"
+     "marker": "function applyFigureLayout(session"
     },
     {
      "file": "src/reader-assist.js",
@@ -4594,7 +4594,7 @@
     },
     {
      "file": "src/reader-assist.js",
-     "marker": "function drawFigureLinks(session)"
+     "marker": "function drawFigureLinks(session"
     },
     {
      "file": "src/reader-assist.js",
@@ -4921,6 +4921,130 @@
    ],
    "status": "verified",
    "review": "다섯 개의 최상위 오버레이 루트(.sc-ra, .sc-fig, .sc-pin, .sc-lb, .sc-cite-pop) 모두 자기 자신 [hidden]에 display:none !important를 적용하고 CSS 단위 테스트와 라이브 셀프체크(getComputedStyle display==='none')로 이중 검증했다. 그림 캡션이 0건이면 1쪽부터 최대 24쪽까지 텍스트를 훑어 정식 저널 본문 그림도 복구하도록 보강했다."
+  },
+  {
+   "round": "R184",
+   "title": "PDF에서 고른 부분·영역을 그 자리에서 설명·번역·질문하는 답변 카드와 영역 설명",
+   "gap": "리더에서 글을 골라도 ‘여기서부터 듣기’와 패널의 대화로 넘기는 ‘AI에게 묻기’뿐이어서, 읽던 자리를 떠나 패널에서 묻고 돌아와야 했다. 그림·수식·표처럼 글로 고를 수 없는 부분은 물을 방법이 없었고, 받은 답을 그 자리의 주석으로 남길 수도 없었다.",
+   "entryPoint": "PDF 선택 팝업 → 설명 · 번역 · 질문 · 리더 도구 막대 → 영역 설명 (Alt+Shift+E)",
+   "sources": [
+    {
+     "file": "src/reader-assist.js",
+     "marker": "function openInline(session,"
+    },
+    {
+     "file": "src/reader-assist.js",
+     "marker": "async function captureRegion(session,hit)"
+    },
+    {
+     "file": "src/reader-assist.js",
+     "marker": "async function inlineToAnnotation(session,message)"
+    },
+    {
+     "file": "src/paper-chat.js",
+     "marker": "const REGION={label:'영역 설명'"
+    },
+    {
+     "file": "content/reader-assist.css",
+     "marker": ".sc-ra-inline[hidden]"
+    },
+    {
+     "file": "src/selfcheck-reader.js",
+     "marker": "selection buttons that do not say they ask the AI"
+    }
+   ],
+   "tests": [
+    {
+     "file": "test/reader-assist.test.mjs",
+     "name": "설명 on a selection answers in a card over the paper: the passage goes with its page, the panel stays shut and nothing is saved"
+    },
+    {
+     "file": "test/reader-assist.test.mjs",
+     "name": "주석으로 저장 writes the answer as a Zotero highlight on the selection, once, and says in the card why it cannot"
+    },
+    {
+     "file": "test/reader-assist.test.mjs",
+     "name": "영역 설명: a box drawn on a page is cut out of a fresh rendering and sent as a picture with the question; the answer can be kept as an area annotation"
+    },
+    {
+     "file": "test/reader-assist.test.mjs",
+     "name": "a drawn box is placed on the page under its middle, clipped to it, and mapped to pixels and to page space"
+    },
+    {
+     "file": "test/reader-assist-css.test.mjs",
+     "name": "0.59.70 the answer card and the region layer carry the panel"
+    },
+    {
+     "file": "test/selfcheck-reader.test.mjs",
+     "name": "0.59.70 a selection button that asks the AI without saying so fails the popup check"
+    }
+   ],
+   "status": "verified",
+   "review": "선택 팝업에 설명·번역·질문을 더하고 답을 논문 위의 카드에 보여 준다(패널은 열지 않는다). 카드에서 이어 묻고, 답을 Zotero 주석(고른 글은 형광펜, 영역은 영역 주석)·하위 노트·패널의 대화로 남긴다. 영역 설명은 쪽을 새로 그려 고른 상자만 잘라 그림으로 보낸다. 읽기 전용 라이브러리·그릴 수 없는 쪽·그림을 못 받는 브리지는 보내기 전에 카드에서 이유를 말한다. linkedom 단위 테스트로 확인했고, 실제 Zotero 리더에서의 주석 저장과 영역 캡처는 아직 실행해 보지 않았다."
+  },
+  {
+   "round": "R185",
+   "title": "로컬 AI 브리지의 모델·추론 수준을 설정에서 고르고, 그림을 받는 브리지 1.3.0",
+   "gap": "AI 브리지를 쓸 때 모델은 ‘모델 이름’ 칸에 sonnet·opus 같은 별칭을 외워 적어야 했고, 추론 수준은 Claude는 명령의 기본값, Codex는 low로 고정이라 바꿀 수 없었다. 브리지는 글만 받아 그림을 보낼 수 없었다.",
+   "entryPoint": "설정 → 번역·AI → 로컬 AI 모델 · 추론 수준 · AI 공통 지시문",
+   "sources": [
+    {
+     "file": "src/assist.js",
+     "marker": "function bridgeChoice(pref)"
+    },
+    {
+     "file": "src/settings-schema.js",
+     "marker": "\"key\": \"aiEffort\""
+    },
+    {
+     "file": "src/reader-assist.js",
+     "marker": "const modelTag=()=>{"
+    },
+    {
+     "file": "bridge/ai-bridge.mjs",
+     "marker": "export function route(model)"
+    },
+    {
+     "file": "bridge/ai-bridge.mjs",
+     "marker": "export function imagesOf(messages)"
+    }
+   ],
+   "tests": [
+    {
+     "file": "test/bridge-model-effort.test.mjs",
+     "name": "a model name picks the account and what its CLI is told: aliases, full names, and nothing unknown passed on"
+    },
+    {
+     "file": "test/bridge-model-effort.test.mjs",
+     "name": "one reasoning scale for both accounts, each CLI given the nearest word it knows"
+    },
+    {
+     "file": "test/bridge-model-effort.test.mjs",
+     "name": "pictures are taken from the last user turn only, as data: URLs of an image, and anything else is counted as refused"
+    },
+    {
+     "file": "test/assist.test.mjs",
+     "name": "the reasoning level is sent to the bridge only, with the chosen model; an address in the settings never gets it"
+    },
+    {
+     "file": "test/assist.test.mjs",
+     "name": "a picture goes to an address in the settings and to a bridge that can read one; an older bridge and an oversized picture are refused before anything is sent"
+    },
+    {
+     "file": "test/settings.test.mjs",
+     "name": "0.59.70 the local AI model, the reasoning level and the two instruction boxes are typed settings whose defaults change nothing"
+    },
+    {
+     "file": "test/reader-assist.test.mjs",
+     "name": "with the local bridge, the chosen model and reasoning level go with each request, are named before one is sent, and file what comes back under them"
+    },
+    {
+     "file": "test/reader-assist.test.mjs",
+     "name": "an AI bridge from before 1.3.0 is named where an answer is asked for when a setting it ignores is chosen, and no picture is sent to it"
+    }
+   ],
+   "status": "verified",
+   "review": "설정의 두 선택 상자가 요청의 model과 reasoning_effort가 되고, 브리지가 Claude에는 --model/--effort, Codex에는 -m/model_reasoning_effort로 넘긴다. 둘 다 ‘자동’이면 예전과 같은 요청이 나가고 저장된 요약도 그대로 찾는다. 요약은 모델·추론 수준별로 따로 보관한다. 그림은 data: 주소만 받아 Claude에는 표준 입력의 stream-json으로, Codex에는 임시 파일로 넘긴다. 1.3.0보다 오래된 브리지에는 그림을 보내지 않고 갱신 방법을 알린다. 단위 테스트와, 시험용 브리지(별도 포트·폴더)에서 실제 Claude Code 2.1.348로 글·추론 수준·그림 요청을 보내 확인했다. Codex CLI는 이 컴퓨터에 없어 인자 구성만 단위 테스트로 확인했다."
   }
  ],
  "introducedInVersion": "0.6.0"

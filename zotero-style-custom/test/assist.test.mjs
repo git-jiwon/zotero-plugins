@@ -261,3 +261,88 @@ test('nothing in assist.js that logs touches the token',()=>{
  const src=fs.readFileSync(new URL('../src/assist.js',import.meta.url),'utf8');
  assert.doesNotMatch(src,/(?:debug|log|logError|console\.\w+)\([^)]*token/i,'nothing that logs touches the token');
 });
+
+/* ---- 0.59.70: the local model, the reasoning level, pictures, and the reader's standing instructions ---- */
+const bridgeFile=version=>JSON.stringify({port:47823,token:BRIDGE_TOKEN,...(version?{version}:{}),providers:['claude']});
+test('the local model and the reasoning level come from their own settings; the model box still counts on 자동 and under 직접 입력',()=>{
+ const pick=values=>A.bridgeChoice(key=>values[key]);
+ assert.deepEqual(pick({}),{model:'claude',effort:null});
+ assert.deepEqual(pick({aiLocalModel:'opus',aiEffort:'high'}),{model:'opus',effort:'high'});
+ assert.deepEqual(pick({aiLocalModel:'auto',aiModel:'Haiku'}),{model:'haiku',effort:null},'an alias typed before the setting existed');
+ assert.deepEqual(pick({aiLocalModel:'auto',aiModel:'gpt-4o-mini'}),{model:'claude',effort:null},'a name meant for another server is not passed on by itself');
+ assert.deepEqual(pick({aiLocalModel:'sonnet',aiModel:'chatgpt'}),{model:'sonnet',effort:null},'the setting wins over the box');
+ assert.deepEqual(pick({aiLocalModel:'custom',aiModel:'claude-opus-5-5',aiEffort:'max'}),{model:'claude-opus-5-5',effort:'max'});
+ assert.deepEqual(pick({aiLocalModel:'custom',aiModel:'gpt-5.1-codex'}),{model:'gpt-5.1-codex',effort:null});
+ assert.deepEqual(pick({aiLocalModel:'custom',aiModel:'llama3; rm -rf'}),{model:'claude',effort:null},'not a name either CLI takes');
+ assert.deepEqual(pick({aiLocalModel:'custom',aiModel:''}),{model:'claude',effort:null});
+ assert.deepEqual(pick({aiLocalModel:'nonsense',aiEffort:'ultra'}),{model:'claude',effort:null});
+ assert.deepEqual(pick({aiLocalModel:'fable',aiEffort:'XHIGH'}),{model:'fable',effort:'xhigh'});
+ assert.deepEqual(A.bridgeChoice(()=>{throw new Error('no prefs');}),{model:'claude',effort:null},'a pref that cannot be read is the default');
+ assert.deepEqual(A.EFFORTS,['low','medium','high','xhigh','max']);
+ assert.equal(A.versionAtLeast('1.3.0','1.3.0'),true);assert.equal(A.versionAtLeast('1.2.9','1.3.0'),false);assert.equal(A.versionAtLeast('1.10.0','1.3.0'),true);
+ assert.equal(A.versionAtLeast('2.0.0','1.3.0'),true);assert.equal(A.versionAtLeast('','1.3.0'),false);
+ assert.equal(A.bridgeConfig(bridgeFile('1.3.0')).version,'1.3.0');assert.equal(A.bridgeConfig(bridgeFile('')).version,'');
+ assert.equal(A.bridgeConfig(JSON.stringify({port:47823,token:BRIDGE_TOKEN,version:'1.3.0; drop'})).version,'','a version that is not one is none');
+ assert.deepEqual(Object.keys(A.bridgeConfig(bridgeFile('1.3.0'))),['port','token','url'],'what lists a config does not change');
+});
+test('the reasoning level is sent to the bridge only, with the chosen model; an address in the settings never gets it',async()=>{
+ const h=bridgeHarness({aiLocalModel:'opus',aiEffort:'high'},{file:bridgeFile('1.3.0')});
+ await h.api.chat([{role:'user',content:'Q'}],{stream:false});
+ let body=JSON.parse(h.requests[0].options.body);
+ assert.equal(body.model,'opus');assert.equal(body.reasoning_effort,'high');
+ await h.api.run('translate',{title:'T'});
+ body=JSON.parse(h.requests[1].options.body);assert.equal(body.model,'opus');assert.equal(body.reasoning_effort,'high','the short tasks too');
+ await h.api.paperSummary({title:'T',abstract:'A',text:'body'});
+ assert.equal(JSON.parse(h.requests[2].options.body).reasoning_effort,'high');
+ assert.deepEqual(h.api.local(),{model:'opus',effort:'high',version:'1.3.0',current:true});
+ h.api.stop();assert.equal(h.api.local(),null,'nothing to say once the plugin is off');
+ const auto=bridgeHarness({},{file:bridgeFile('1.3.0')});await auto.api.chat([{role:'user',content:'Q'}],{stream:false});
+ assert.equal('reasoning_effort' in JSON.parse(auto.requests[0].options.body),false,'자동 sends nothing: each CLI uses its own default');
+ assert.deepEqual(auto.api.local(),{model:'claude',effort:null,version:'1.3.0',current:true});auto.api.stop();
+ const direct=harness({aiLocalModel:'opus',aiEffort:'max'});await direct.api.chat([{role:'user',content:'Q'}],{stream:false});
+ body=JSON.parse(direct.requests[0].options.body);
+ assert.equal(body.model,'configured-model');assert.equal('reasoning_effort' in body,false);assert.equal(direct.api.local(),null);direct.api.stop();
+});
+test('a picture goes to an address in the settings and to a bridge that can read one; an older bridge and an oversized picture are refused before anything is sent',async()=>{
+ const picture='data:image/jpeg;base64,'+'QUJD'.repeat(10);
+ const messages=[{role:'system',content:'S'},{role:'user',content:[{type:'image_url',image_url:{url:picture}},{type:'text',text:'What is this?'}]}];
+ const old=bridgeHarness({},{file:bridgeFile('1.2.0')});
+ await assert.rejects(old.api.chat(messages,{stream:false}),e=>e.own===true&&/1\.3\.0/.test(e.message)&&/install\.ps1/.test(e.message)&&/install\.sh/.test(e.message));
+ assert.equal(old.requests.length,0,'an older bridge would drop the picture and answer about a figure it never saw');
+ assert.equal(old.api.local().current,false);
+ assert.equal(await old.api.chat([{role:'user',content:'words only'}],{stream:false}),'Bridge answer','words still go through it');old.api.stop();
+ const unversioned=bridgeHarness({},{file:bridgeFile('')});
+ await assert.rejects(unversioned.api.chat(messages,{stream:false}),/1\.3\.0/);assert.equal(unversioned.requests.length,0);unversioned.api.stop();
+ const now=bridgeHarness({},{file:bridgeFile('1.3.0')});
+ assert.equal(await now.api.chat(messages,{stream:false}),'Bridge answer');
+ assert.deepEqual(JSON.parse(now.requests[0].options.body).messages[1].content,messages[1].content,'the parts reach the bridge as they are');now.api.stop();
+ const direct=harness();assert.equal(await direct.api.chat(messages,{stream:false}),'Result');
+ assert.equal(JSON.parse(direct.requests[0].options.body).messages[1].content[0].image_url.url,picture);
+ const huge=[{role:'user',content:[{type:'image_url',image_url:{url:'data:image/jpeg;base64,'+'A'.repeat(A.MAX_IMAGE_CHARS)}},{type:'text',text:'Q'}]}];
+ await assert.rejects(direct.api.chat(huge,{stream:false}),e=>e.own===true&&/너무 큽니다/.test(e.message));
+ assert.equal(direct.requests.length,1);
+ // The words of a message in parts count toward the length limit; the picture does not.
+ const wordy=[{role:'user',content:[{type:'image_url',image_url:{url:picture}},{type:'text',text:'x'.repeat(120001)}]}];
+ await assert.rejects(direct.api.chat(wordy,{stream:false}),/너무 깁니다/);
+ assert.equal(direct.requests.length,1);
+ direct.api.stop();
+});
+test('the reader\'s standing instructions follow the rules of a conversation and a summary, and stay out of translation and the short tasks',async()=>{
+ const h=harness({aiSystemPrompt:'  Answer formally.  '});
+ await h.api.chat([{role:'system',content:'RULES'},{role:'user',content:'Q'}],{stream:false});
+ let body=JSON.parse(h.requests[0].options.body);
+ assert.match(body.messages[0].content,/^RULES\n\nADDITIONAL INSTRUCTIONS FROM THE READER[^\n]*\nAnswer formally\.$/);
+ assert.equal(body.messages[1].content,'Q');
+ await h.api.chat([{role:'user',content:'Q'}],{stream:false});
+ body=JSON.parse(h.requests[1].options.body);assert.equal(body.messages[0].role,'system','a conversation without rules of its own still gets them');assert.match(body.messages[0].content,/Answer formally\./);
+ await h.api.paperSummary({title:'T',abstract:'A',text:'body'});
+ assert.match(JSON.parse(h.requests[2].options.body).messages[0].content,/Answer formally\.$/);
+ await h.api.translateParagraphs(['One paragraph.'],{language:'Korean'});
+ assert.doesNotMatch(h.requests[3].options.body,/Answer formally/,'a translation is not told how to chat');
+ await h.api.run('translate',{title:'T'});assert.doesNotMatch(h.requests[4].options.body,/Answer formally/);
+ const long=harness({aiSystemPrompt:'x'.repeat(5000)});await long.api.chat([{role:'system',content:'R'},{role:'user',content:'Q'}],{stream:false});
+ assert.ok(JSON.parse(long.requests[0].options.body).messages[0].content.length<2200,'at most 2,000 characters of it are sent');
+ const none=harness();const given=[{role:'system',content:'R'},{role:'user',content:'Q'}];await none.api.chat(given,{stream:false});
+ assert.equal(JSON.parse(none.requests[0].options.body).messages[0].content,'R');assert.equal(given[0].content,'R','the caller\'s messages are not changed');
+ h.api.stop();long.api.stop();none.api.stop();
+});
