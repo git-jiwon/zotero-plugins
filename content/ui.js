@@ -356,6 +356,31 @@
 			try { win.addEventListener("unload", () => { setTimeout(() => { if (typeof retry === "function") retry(); }, 400); }, { once: true }); } catch (e) { log("scholar session: " + e.message); }
 		} }, { warn: true });
 	}
+	/* Subscribed PDFs the library proxy would not give without a sign-in. The cure is the library sign-in window, one
+	   press away; when that window closes, the papers that were waiting get their PDF. They are in the library by then,
+	   so only the PDF is fetched, whatever "fill a missing PDF" is set to. */
+	function proxyLoginBanner(recs) {
+		showBanner(t("loginNeeded", recs.length), { label: t("loginOpen"), run: () => {
+			let win = null;
+			try { win = Zotero.ZotPoP.openProxyLogin(); } catch (e) { log("library sign-in: " + e.message); }
+			if (!win) return;
+			hideBanner();
+			// Only a window that has really closed counts, and only once: the event is also seen when a window first loads.
+			let done = false;
+			let gone = () => { try { return win.closed; } catch (e) { return true; } };
+			let closed = () => later(() => {
+				if (done || !gone()) return;
+				done = true;
+				// Busy with something else: said again, so the PDFs are not silently forgotten.
+				if (state.importing || state.searching) proxyLoginBanner(recs);
+				else importRecords(recs, { queue: false, pdfOnly: true });
+			}, 400);
+			try { win.addEventListener("unload", closed); } catch (e) { log("library sign-in: " + e.message); }
+			// A listener put on a window that is still loading can be lost with its first page, so the window is also looked at.
+			let watch = () => later(() => { if (done) return; if (gone()) closed(); else watch(); }, 1000);
+			watch();
+		} }, { warn: true });
+	}
 	function hideBanner() { $("banner").hidden = true; }
 
 	function fmt(n, d = 2) {
@@ -6426,7 +6451,8 @@
 		if (detailRecord() === r) syncQueueButton(r);
 	}
 
-	async function importRecords(recs, { queue } = {}) {
+	// pdfOnly: the papers are in the library already and only their PDF is fetched (after a library sign-in).
+	async function importRecords(recs, { queue, pdfOnly = false } = {}) {
 		if (state.importing || state.searching || !recs.length) return;
 		let { libraryID, collections } = currentTarget();
 		let opts = {
@@ -6435,7 +6461,9 @@
 			fillMissingPDF: $("opt-fillpdf").checked,
 			skipDuplicates: $("opt-skip").checked,
 			citationsInExtra: $("opt-extra").checked,
-			http, email: PREF("email") || "", proxyPrefix: PREF("proxyPrefix") || "", log
+			http, email: PREF("email") || "", proxyPrefix: PREF("proxyPrefix") || "",
+			// The import's own lines are also kept by the plugin, for the report the library sign-in window can copy.
+			log: msg => { log(msg); try { Zotero.ZotPoP.note(msg); } catch (e) { /* an older plugin object without a trail */ } }
 		};
 		let wantQueue = Boolean(queueApi() && (queue === undefined ? $("opt-queue").checked : queue)), toQueue = [];
 		state.importing = true;
@@ -6446,21 +6474,32 @@
 		$("search-btn").disabled = true;
 		$("stop-btn").disabled = false;
 		$("d-primary").disabled = true;
-		let added = 0, exists = 0, failed = 0, pdfs = 0, pdfMissedCount = 0, proxyLoginNeeded = false;
-		let failedRecs = [];
+		let added = 0, exists = 0, failed = 0, pdfs = 0, pdfMissedCount = 0;
+		// The papers whose PDF the library proxy withheld for want of a sign-in.
+		let failedRecs = [], loginRecs = [];
 		setProgress(0, recs.length);
 		for (let i = 0; i < recs.length; i++) {
 			if (state.cancelled) break;
 			let r = recs[i];
-			setStatus(t("adding", i + 1, recs.length, r.title.slice(0, 70)));
-			setRowStatus(r, t("statusAdding"), "");
+			setStatus(t(pdfOnly ? "pdfFetching" : "adding", i + 1, recs.length, r.title.slice(0, 70)));
+			setRowStatus(r, t(pdfOnly ? "statusPdfFetching" : "statusAdding"), "");
 			// The abstract the user translated here, kept as a child note when asked.
 			let translatedNote = null;
 			if ($("opt-trnote").checked && translator && r.abstract) {
 				let lang = ZotPoPTranslate.byCode(trLang()), done = lang && translator.cached(r.key, lang.code, "abstract", r.abstract);
 				if (done) translatedNote = { heading: t("noteTranslatedTitle", lang.name), text: done.text, service: done.service };
 			}
-			let res = await ZotPoPImporter.importRecord(r, translatedNote ? Object.assign({}, opts, { translatedNote }) : opts);
+			let res;
+			if (pdfOnly) {
+				// The item the row is held as, not a lookup in whatever library is the destination now.
+				let item = libraryItemOf(r), told = {}, pdf = "skipped";
+				if (item) {
+					try { pdf = await ZotPoPImporter.fillPDF(item, r, { http: opts.http, email: opts.email, proxyPrefix: opts.proxyPrefix, log: opts.log, told }); }
+					catch (e) { pdf = "no pdf"; opts.log("PDF not fetched: " + e.message); }
+				}
+				res = { status: "exists", item, pdf, proxyLoginNeeded: Boolean(told.proxyLogin) };
+			}
+			else res = await ZotPoPImporter.importRecord(r, translatedNote ? Object.assign({}, opts, { translatedNote }) : opts);
 			if (res.status === "added") {
 				added++;
 				if (res.item) toQueue.push(res.item);
@@ -6469,7 +6508,7 @@
 				if (r.doi) state.doiMap.set(r.doi, res.item.id);
 				relatedNowHeld(r, res.item?.id);
 				let gotPDF = res.pdf.startsWith("pdf");
-				if (res.proxyLoginNeeded) proxyLoginNeeded = true;
+				if (res.proxyLoginNeeded) loginRecs.push(r);
 				if (gotPDF) pdfs++;
 				// Saved, only its PDF missing: not the same as a paper that failed.
 				let pdfMissed = res.pdf === "no pdf";
@@ -6486,13 +6525,16 @@
 				if (res.item) toQueue.push(res.item);
 				r.inLibrary = true;
 				// The tick then leads to the copy found, whether or not it has a DOI.
-				r.libraryItemID = res.item?.id;
+				if (res.item || !pdfOnly) r.libraryItemID = res.item?.id;
 				let filled = String(res.pdf || "").startsWith("pdf");
 				if (filled) pdfs++;
+				if (res.proxyLoginNeeded) loginRecs.push(r);
 				if (r.doi && res.item?.id != null) state.doiMap.set(r.doi, res.item.id);
 				relatedNowHeld(r, res.item?.id);
 				// Held already: filed where asked (or its PDF filled) is what the add was for; nothing to warn about either way.
-				setRowStatus(r, (res.addedToCollection ? t("statusExistsFiled") : t("statusExists")) + (filled ? " · " + t("statusPdfFilled") : ""), filled || res.addedToCollection ? "ok" : "");
+				// A pass that was only for the PDF says when it still did not come.
+				if (pdfOnly && res.pdf === "no pdf") setRowStatus(r, t("statusAddedNoPdf"), "warn", t("tipPdfMissed"));
+				else setRowStatus(r, (res.addedToCollection ? t("statusExistsFiled") : t("statusExists")) + (filled ? " · " + t("statusPdfFilled") : ""), filled || res.addedToCollection ? "ok" : "");
 			}
 			else {
 				failed++;
@@ -6517,11 +6559,13 @@
 		   just added or filed are asked; their held mark is the import's own answer. After the queue, so its state is the new one. */
 		let touched = recs.filter(r => r.inLibrary && r.libraryItemID);
 		if (touched.length && await readHeldDetails(touched).catch(() => false)) render();
-		setStatus(t("importDone", added, pdfs, exists, failed, state.cancelled) + (queued > 0 ? " · " + t("queuedN", queued) : ""));
+		setStatus(pdfOnly ? t("pdfFetchDone", pdfs, recs.length) : t("importDone", added, pdfs, exists, failed, state.cancelled) + (queued > 0 ? " · " + t("queuedN", queued) : ""));
 		if (queued < 0) showBanner(t("queueFailed"), null, { warn: true });
 		if (failed) showBanner(pdfMissedCount ? t("importFailuresPdf", failed, pdfMissedCount) : t("importFailures", failed), { label: t("importRetry", failed), run: () => { hideBanner(); importRecords(failedRecs, { queue: wantQueue }); } }, { warn: true });
+		// A sign-in the proxy asked for is said as that, with the window that cures it one press away: it used to be
+		// hidden behind "saved without its PDF", which every such paper also is.
+		else if (loginRecs.length) proxyLoginBanner(loginRecs);
 		else if (pdfMissedCount) showBanner(t("importPdfMissed", pdfMissedCount), null, { warn: true });
-		else if (proxyLoginNeeded) showBanner(t("loginNeeded"), null, { warn: true });
 	}
 
 	/* A query handed over from the item list. Title first: it is the most

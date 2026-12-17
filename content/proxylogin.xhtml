@@ -10,18 +10,21 @@
 	<script src="chrome://zotpop/content/proxylogin.js"></script>
 </head>
 <body>
-<div id="app">
+<!-- The status line is #pl-foot, not #statusbar: the search window's #statusbar rule lets its
+     status line grow, and in this column that took half of the window from the page. -->
+<div id="app" class="pl-app">
 	<div class="toolbar glass" id="pl-bar">
 		<button id="pl-back" type="button" class="ghost">◀</button>
 		<button id="pl-reload" type="button" class="ghost">⟳</button>
 		<span id="pl-url" class="pl-url"></span>
 		<span class="spacer"></span>
+		<button id="pl-report" type="button"></button>
 		<button id="pl-check" type="button" class="primary"></button>
 		<button id="pl-close" type="button"></button>
 	</div>
 	<p id="pl-intro" class="pl-intro"></p>
 	<div id="pl-browser-host"></div>
-	<div id="statusbar"><span id="pl-status"></span></div>
+	<div id="pl-foot" role="status" aria-live="polite"><span id="pl-status"></span></div>
 </div>
 </body>
 </html>

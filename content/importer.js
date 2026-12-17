@@ -516,6 +516,8 @@ var ZotPoPImporter = (function () {
 			}
 			if (!Zotero.Libraries.get?.(item.libraryID)?.filesEditable && Zotero.Libraries.get?.(item.libraryID)) return "no permission";
 			let r = await attachPDF(item, rec, opts);
+			// Why there is none is the caller's to say: a sign-in the proxy asked for is not a missing PDF.
+			if (!r.ok && r.proxyLogin && opts && opts.told) opts.told.proxyLogin = true;
 			return r.ok ? "pdf:" + r.how : "no pdf";
 		}
 		finally { filling.delete(item.id); }
@@ -540,7 +542,7 @@ var ZotPoPImporter = (function () {
 		try {
 			let fn = Zotero.Attachments.addAvailableFile || Zotero.Attachments.addAvailablePDF;
 			let att = await fn.call(Zotero.Attachments, item);
-			if (att) return { ok: true, how: "zotero" };
+			if (att) { log?.("PDF attached by Zotero's own lookup: " + (rec.doi || rec.title || "")); return { ok: true, how: "zotero" }; }
 		}
 		catch (e) {
 			log?.("Zotero PDF lookup failed: " + e.message);
@@ -549,9 +551,27 @@ var ZotPoPImporter = (function () {
 		let urls = await ZotPoPSources.pdfCandidates(rec, opts.http, { email: opts.email, proxyPrefix: opts.proxyPrefix });
 		let prefix = (opts.proxyPrefix || "").trim();
 		let proxyLogin = false;
+		log?.("PDF for " + (rec.doi || rec.title || "a paper") + ": " + urls.length + " address" + (urls.length === 1 ? "" : "es") + " to try" + (prefix ? "" : ", no library proxy set"));
 		// A proxied DOI or landing page is HTML. When it is not the PDF, the page is read for the
 		// PDF it names (citation_pdf_url) and that address is tried next, once per page.
-		let queue = [...urls], read = new Set(), found = new Set();
+		let queue = [...urls], read = new Set(), found = new Set(), rewrapped = false;
+		/* The proxy sent the request out to an address of the publisher's own: it carries a
+		   publisher's pages, not necessarily every resolver on the way to them. That address is
+		   what a reader's bookmarklet hands the proxy, so it is handed to it here, once per paper.
+		   A DOI resolver's address is followed to the article first, outside the proxy. */
+		let outside = async (where) => {
+			if (rewrapped) return;
+			rewrapped = true;
+			let target = where, resolver = /^https?:\/\/(?:dx\.)?doi\.org\//i;
+			if (resolver.test(target)) {
+				try { target = (await pageText(target)).url || target; }
+				catch (e) { log?.("DOI not followed outside the proxy: " + e.message); return; }
+			}
+			let again = resolver.test(target) ? null : ZotPoPSources.proxify(target, prefix);
+			if (!again || again === target || urls.includes(again)) { log?.("The proxy does not carry " + where); return; }
+			queue.unshift(again);
+			log?.("The proxy passed the request on to " + target + ": asking the proxy for that address");
+		};
 		let behind = async (page) => {
 			if (typeof ZotPoPProxy === "undefined" || !ZotPoPProxy.pdfBehind || read.has(page) || found.has(page) || read.size >= 3) return;
 			read.add(page);
@@ -563,6 +583,7 @@ var ZotPoPImporter = (function () {
 				queue.unshift(got.url);
 				log?.("PDF named by the article page: " + got.url);
 			}
+			else if (got.left) await outside(got.left);
 			else if (!got.url && !got.error) log?.("The article page names no PDF: " + got.page);
 		};
 		while (queue.length) {
@@ -594,7 +615,9 @@ var ZotPoPImporter = (function () {
 				continue;
 			}
 			if (att && await isPDFAttachment(att)) {
-				return { ok: true, how: ZotPoPSources.viaProxy(url, prefix) ? "proxy" : "oa", url };
+				let how = ZotPoPSources.viaProxy(url, prefix) ? "proxy" : "oa";
+				log?.("PDF attached (" + how + "): " + url);
+				return { ok: true, how, url };
 			}
 			if (att) {
 				log?.("Not a PDF, discarding: " + url);
@@ -606,6 +629,7 @@ var ZotPoPImporter = (function () {
 				await behind(url);
 			}
 		}
+		log?.("No PDF: " + (proxyLogin ? "the library proxy asked for a sign-in" : "none of the addresses gave one"));
 		return { ok: false, proxyLogin };
 	}
 
@@ -643,9 +667,9 @@ var ZotPoPImporter = (function () {
 							if (addedToCollection) await existing.saveTx();
 						}
 						// Said, so the row can read "이미 있음 · 컬렉션에 추가" rather than a bare "already there".
-						let pdf = "skipped";
-						if (wantPDF && fillMissingPDF) pdf = await fillPDF(existing, rec, { http, email, proxyPrefix, log });
-						return { status: "exists", item: existing, addedToCollection, pdf };
+						let pdf = "skipped", told = {};
+						if (wantPDF && fillMissingPDF) pdf = await fillPDF(existing, rec, { http, email, proxyPrefix, log, told });
+						return { status: "exists", item: existing, addedToCollection, pdf, proxyLoginNeeded: Boolean(told.proxyLogin) };
 					}
 				}
 			}

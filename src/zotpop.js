@@ -11,6 +11,13 @@ Zotero.ZotPoP = {
 	_tabID: null,
 	_loginWindow: null,
 	_prefPaneID: null,
+	// The last lines an import logged (which addresses were tried for a PDF, and what came back),
+	// kept in memory for the report the library sign-in window can copy. Never written to disk.
+	_trail: [],
+	note(line) {
+		this._trail.push({ at: Date.now(), line: String(line) });
+		if (this._trail.length > 60) this._trail.splice(0, this._trail.length - 60);
+	},
 
 	t(key, ...args) {
 		try {
