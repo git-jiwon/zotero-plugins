@@ -120,7 +120,8 @@
     seconds: 'second', months: 'month', weeks: 'week', matches: 'match', records: 'record', groups: 'group', tabs: 'tab', views: 'view',
     'co-authors': 'co-author', pairs: 'pair', pdfs: 'PDF', signals: 'signal', documents: 'document', ratings: 'rating', columns: 'column',
     settings: 'setting', others: 'other', details: 'detail', ifs: 'IF', patents: 'patent', versions: 'version', lists: 'list',
-    colours: 'colour', colors: 'color', figures: 'figure', points: 'point', members: 'member', steps: 'step', topics: 'topic'};
+    colours: 'colour', colors: 'color', figures: 'figure', points: 'point', members: 'member', steps: 'step', topics: 'topic',
+    sentences: 'sentence', questions: 'question', characters: 'character', highlights: 'highlight', 'auto-highlights': 'auto-highlight'};
   // Words that may stand between the number and the noun: "1 unread papers", "1 new papers".
   const ADJECTIVES = 'unread|new|recent|recently|linked|matching|supplementary|distinct|different|standalone|quiet|followed|published|stored|extra|unconnected|duplicate|corresponding|read|held|selected|more|checked|citing';
   const PLURAL_ONE = new RegExp('(?<![\\d.,])1 ((?:(?:' + ADJECTIVES + ') )?)(' + Object.keys(SINGULAR).map(k => k.replace(/[-]/g, '\\-')).join('|') + ')\\b(?![.,]?\\d)', 'gi');

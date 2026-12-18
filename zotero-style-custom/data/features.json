@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "version": "0.59.70",
+ "version": "0.59.71",
  "baseline": "Installed Ethereal Style 6.0.76: all 50 simple and dotted preference feature IDs plus requested workflows",
  "sourceFeatureIDs": [
   "AIGenerateRemark",
@@ -1274,6 +1274,164 @@
    ],
    "entryPoint": "설정 → 번역·AI → 로컬 AI 모델 / 추론 수준",
    "condition": "AI 서버 주소를 비워 두고 AI 브리지 1.3.0 이상을 쓸 때",
+   "status": "implemented"
+  },
+  {
+   "id": "readerStudyPanel",
+   "origin": "additional requested workflow",
+   "name": "논문 도우미 패널을 아홉 탭으로 교체 (AI · 하이라이트 · 설명 · 주석 · 인용 · 노트 · 퀴즈 · 번역 · 듣기)",
+   "implementation": {
+    "file": "src/reader-assist.js",
+    "marker": "const STUDY_TABS=['marks','explain','comments','cites','note','quiz'];"
+   },
+   "tests": [
+    "test/reader-assist.test.mjs",
+    "test/reader-assist-css.test.mjs"
+   ],
+   "entryPoint": "PDF 리더 도구 막대 → 논문 도우미 패널",
+   "condition": "",
+   "status": "implemented"
+  },
+  {
+   "id": "readerAutoHighlight",
+   "origin": "additional requested workflow",
+   "name": "오토 하이라이트: 새로운 점 · 방법 · 결과 · 한계 문장을 색으로 표시",
+   "implementation": {
+    "file": "src/reader-study.js",
+    "marker": "async function runAuto(session)"
+   },
+   "tests": [
+    "test/reader-assist.test.mjs",
+    "test/paper-study.test.mjs"
+   ],
+   "entryPoint": "논문 도우미 → 하이라이트 → 오토 하이라이트 시작",
+   "condition": "AI 서버 또는 AI 브리지가 있어야 한다. 쓰기 가능한 라이브러리",
+   "status": "implemented"
+  },
+  {
+   "id": "readerHighlightList",
+   "origin": "additional requested workflow",
+   "name": "하이라이트 · 주석 목록: 색 · 출처 · 검색 · 정렬, Markdown/CSV 복사, 하위 노트 저장",
+   "implementation": {
+    "file": "src/reader-study.js",
+    "marker": "function renderMarks(session)"
+   },
+   "tests": [
+    "test/reader-assist.test.mjs",
+    "test/paper-study.test.mjs"
+   ],
+   "entryPoint": "논문 도우미 → 하이라이트 / 주석",
+   "condition": "",
+   "status": "implemented"
+  },
+  {
+   "id": "readerSelectionComment",
+   "origin": "additional requested workflow",
+   "name": "고른 부분에 주석 달기 · 복사 (선택 팝업 둘째 줄)",
+   "implementation": {
+    "file": "src/reader-assist.js",
+    "marker": "async function saveInlineComment(session)"
+   },
+   "tests": [
+    "test/reader-assist.test.mjs",
+    "test/selfcheck-reader.test.mjs"
+   ],
+   "entryPoint": "PDF 선택 팝업 → 주석 달기 · 복사 · AI에게 묻기",
+   "condition": "주석 달기는 쓰기 가능한 라이브러리",
+   "status": "implemented"
+  },
+  {
+   "id": "readerKeptExplanations",
+   "origin": "additional requested workflow",
+   "name": "받은 설명 보관함: 답변 카드의 답을 논문별로 모아 다시 읽고 이어서 묻기",
+   "implementation": {
+    "file": "src/reader-study.js",
+    "marker": "function keepExplanation(session,card)"
+   },
+   "tests": [
+    "test/reader-assist.test.mjs",
+    "test/paper-study.test.mjs"
+   ],
+   "entryPoint": "논문 도우미 → 설명",
+   "condition": "",
+   "status": "implemented"
+  },
+  {
+   "id": "readerCitationCards",
+   "origin": "additional requested workflow",
+   "name": "인용 카드: 인용한 문헌의 본문 인용 쪽 · Crossref 정보 · 인용 이유 · 고정",
+   "implementation": {
+    "file": "src/reader-study.js",
+    "marker": "async function fetchWork(session,ref)"
+   },
+   "tests": [
+    "test/reader-assist.test.mjs",
+    "test/paper-study.test.mjs"
+   ],
+   "entryPoint": "논문 도우미 → 인용",
+   "condition": "정보 가져오기는 Crossref에 연결한다. 인용 이유는 AI 서버 또는 AI 브리지가 있어야 한다",
+   "status": "implemented"
+  },
+  {
+   "id": "readerReadingNote",
+   "origin": "additional requested workflow",
+   "name": "읽기 노트: 자동 저장, Zotero 노트로 저장 · 갱신, 하이라이트 붙이기",
+   "implementation": {
+    "file": "src/reader-study.js",
+    "marker": "async function saveNote(session)"
+   },
+   "tests": [
+    "test/reader-assist.test.mjs"
+   ],
+   "entryPoint": "논문 도우미 → 노트",
+   "condition": "",
+   "status": "implemented"
+  },
+  {
+   "id": "readerQuiz",
+   "origin": "additional requested workflow",
+   "name": "이해도 퀴즈: 3 · 5 · 10문제, 난이도, 힌트 · 해설 · 점수",
+   "implementation": {
+    "file": "src/reader-study.js",
+    "marker": "async function makeQuiz(session)"
+   },
+   "tests": [
+    "test/reader-assist.test.mjs",
+    "test/paper-study.test.mjs"
+   ],
+   "entryPoint": "논문 도우미 → 퀴즈 → 퀴즈 만들기",
+   "condition": "AI 서버 또는 AI 브리지가 있어야 한다",
+   "status": "implemented"
+  },
+  {
+   "id": "readerBrief",
+   "origin": "additional requested workflow",
+   "name": "3줄 요약 · 키워드 사전 · 한 번에 만들기",
+   "implementation": {
+    "file": "src/reader-study.js",
+    "marker": "async function runBrief(session,kind,{force=false}={})"
+   },
+   "tests": [
+    "test/reader-assist.test.mjs",
+    "test/paper-study.test.mjs"
+   ],
+   "entryPoint": "논문 도우미 → AI",
+   "condition": "AI 서버 또는 AI 브리지가 있어야 한다",
+   "status": "implemented"
+  },
+  {
+   "id": "readerAutoTranslate",
+   "origin": "additional requested workflow",
+   "name": "쪽을 넘기면 자동 번역",
+   "implementation": {
+    "file": "src/reader-assist.js",
+    "marker": "function autoTranslatePage(session)"
+   },
+   "tests": [
+    "test/reader-assist.test.mjs"
+   ],
+   "entryPoint": "논문 도우미 → 번역 → 쪽을 넘기면 자동 번역",
+   "condition": "DeepL 키 또는 AI 번역이 있어야 한다. 켠 뒤 번역 탭이 열려 있을 때만 보낸다",
    "status": "implemented"
   }
  ],

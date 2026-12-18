@@ -295,7 +295,11 @@
   zoomIn:['M11 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12z','M20 20l-4.2-4.2','M11 8v6','M8 11h6'],
   zoomOut:['M11 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12z','M20 20l-4.2-4.2','M8 11h6'],
   highlight:['M5 20h14','M9 16l-1-4 8-8 4 4-8 8z','M8 12l4 4'],
-  crop:['M4 9V5h4','M16 5h4v4','M20 15v4h-4','M8 19H4v-4','M12 9v6','M9 12h6']
+  crop:['M4 9V5h4','M16 5h4v4','M20 15v4h-4','M8 19H4v-4','M12 9v6','M9 12h6'],
+  bulb:['M9 18h6','M10 21h4','M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.3 1.1 2.2h5c0-.9.4-1.6 1.1-2.2A6 6 0 0 0 12 3z'],
+  comment:['M4 5h16v11H11l-4 4v-4H4z','M8 9h8','M8 12h5'],
+  quote:['M10 7H6v5h4v2a3 3 0 0 1-3 3','M18 7h-4v5h4v2a3 3 0 0 1-3 3'],
+  quiz:['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z','M9.6 9.5a2.5 2.5 0 1 1 3.6 2.2c-.8.5-1.2 1-1.2 1.8','M12 17h.01']
  };
  function icon(doc,name,size=16){
   const svg=doc.createElementNS(SVG,'svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('width',String(size));svg.setAttribute('height',String(size));
@@ -602,7 +606,8 @@
    if(saved&&saved.v===1){
     const stale=fp&&saved.fp&&saved.fp!==fp;
     Object.assign(session.data,saved);
-    if(stale){session.data.summary={};session.data.chat=[];session.data.tr={};session.data.autoSummary=false;}
+    // Also what the study tabs made from the old file's text; the reader's own (notes, pins, kept explanations) stays.
+    if(stale){session.data.summary={};session.data.chat=[];session.data.tr={};session.data.autoSummary=false;session.data.brief={};session.data.quiz=null;session.data.cite={};}
    }
    if(fp)session.data.fp=fp;
    if(!session.data.summary||typeof session.data.summary!=='object')session.data.summary={};
@@ -685,12 +690,19 @@
     return node.closest('.sc-ra-rail')?folded:!folded;          // the rail when folded; the panel and its edge otherwise
    };
    for(const g of root_.querySelectorAll('[data-sc-ra-group]')){
-    if(shown(g)&&(g.hasAttribute('tabindex')||g.querySelector(ITEMS)))g.setAttribute('data-tabstop','1');else g.removeAttribute('data-tabstop');
+    // A group whose every control is hidden has nothing to land on: it is not a stop.
+    if(shown(g)&&(g.hasAttribute('tabindex')||[...g.querySelectorAll(ITEMS)].some(n=>!n.closest('[hidden]'))))g.setAttribute('data-tabstop','1');else g.removeAttribute('data-tabstop');
    }
    for(const n of root_.querySelectorAll(ITEMS)){if(n===ui.resizer)continue;if(shown(n))n.setAttribute('tabindex','-1');else n.removeAttribute('tabindex');}
   }
 
-  const TABS=[['ask','AI','message','요약과 논문에 대한 대화'],['translate','번역','translate','문단별 번역'],['listen','문장','list','읽을 문장 목록']];
+  /* The panel's tabs: id, the short word under the icon, the icon, and what the tab is for (its tooltip and its
+     accessible name). AI first, then the study tabs that reader-study.js draws, then the two the panel began
+     with. A tab is a way to look at the paper's saved work: showing one sends nothing. */
+  const TABS=[['ask','AI','message','AI와 함께: 3줄 요약 · 키워드 사전 · 요약 · 대화'],['marks','하이라이트','highlight','하이라이트 목록과 오토 하이라이트'],['explain','설명','bulb','받은 설명과 영역 설명'],
+   ['comments','주석','comment','PDF에 남긴 주석'],['cites','인용','quote','인용 카드: 이 논문이 인용한 문헌'],['note','노트','note','읽기 노트'],['quiz','퀴즈','quiz','이해도 퀴즈'],
+   ['translate','번역','translate','문단별 번역'],['listen','듣기','headphones','본문 읽어주기와 문장 목록']];
+  const STUDY_TABS=['marks','explain','comments','cites','note','quiz'];
   const validTab=id=>TABS.some(x=>x[0]===id)?id:'ask';
   function buildPanel(session){
    const doc=session.doc,ui=session.ui={};
@@ -703,8 +715,7 @@
    ui.rail=group(el(doc,'nav',{'class':'sc-ra-rail','aria-label':t('논문 도우미 접힘')},rootEl));
    ui.railExpand=button(session,ui.rail,{title:'패널 펼치기',iconName:'expand',cls:'sc-ra-icon',mark:'view',onClick:()=>setCollapsed(session,false)});
    ui.railPlay=button(session,ui.rail,{title:'본문만 읽기',iconName:'play',cls:'sc-ra-icon sc-ra-rail-play',mark:'audio',onClick:()=>togglePlay(session)});
-   button(session,ui.rail,{title:'AI 요약·대화',iconName:'message',cls:'sc-ra-icon',mark:'view',onClick:()=>{setCollapsed(session,false);showTab(session,'ask');}});
-   button(session,ui.rail,{title:'번역',iconName:'translate',cls:'sc-ra-icon',mark:'view',onClick:()=>{setCollapsed(session,false);showTab(session,'translate');}});
+   for(const[id,,ic,title]of TABS)button(session,ui.rail,{title,iconName:ic,cls:'sc-ra-icon',mark:'view',onClick:()=>{setCollapsed(session,false);showTab(session,id);}}).setAttribute('data-rail-tab',id);
    const main=ui.main=el(doc,'div',{'class':'sc-ra-main'},rootEl);
    const head=group(el(doc,'header',{'class':'sc-ra-head'},main));
    el(doc,'strong',{'class':'sc-ra-title',text:t('논문 도우미')},head);
@@ -717,18 +728,21 @@
    button(session,head,{title:'패널 닫기',iconName:'close',cls:'sc-ra-icon',mark:'view',onClick:()=>setOpen(session,false)});
    ui.unreadable=el(doc,'p',{'class':'sc-ra-banner',hidden:true,text:t('이 PDF는 글자층이 깨져 본문을 구분할 수 없습니다')+' '+t('Zotero가 추출한 일반 텍스트를 사용합니다')},main);
    buildClash(session,main);
-   buildPlayer(session,main);
-   const tabs=group(el(doc,'nav',{'class':'sc-ra-tabs',role:'tablist','aria-label':t('도우미 메뉴')},main));ui.tabs={};
+   const tabs=group(el(doc,'nav',{'class':'sc-ra-tabs',role:'tablist','aria-label':t('도우미 메뉴')},main));ui.tabs={};ui.tabBar=tabs;
    for(const[id,label,ic,title]of TABS){
-    const b=el(doc,'button',{type:'button',role:'tab','class':'sc-ra-tab','data-safe':'view','data-tab':id,'aria-selected':'false',title:t(title)},tabs);
-    b.appendChild(icon(doc,ic,14));el(doc,'span',{'class':'sc-ra-tab-text',text:t(label)},b);ui.tabs[id]={button:b,badge:el(doc,'span',{'class':'sc-ra-badge',hidden:true},b)};
+    const b=el(doc,'button',{type:'button',role:'tab','class':'sc-ra-tab','data-safe':'view','data-tab':id,'aria-selected':'false',title:t(title),'aria-label':t(title)},tabs);
+    b.appendChild(icon(doc,ic,16));el(doc,'span',{'class':'sc-ra-tab-text',text:t(label)},b);ui.tabs[id]={button:b,badge:el(doc,'span',{'class':'sc-ra-badge',hidden:true},b)};
     b.addEventListener('click',event=>{event.stopPropagation();showTab(session,id);});
    }
    const body=el(doc,'div',{'class':'sc-ra-body'},main);ui.body=body;ui.panes={};
    // Someone scrolling the panel is reading something: the sentence list does not pull them back for a while.
    for(const name of ['wheel','touchmove'])body.addEventListener(name,()=>{session.scrolledAt=Date.now();});
    for(const[id]of TABS)ui.panes[id]=el(doc,'div',{'class':'sc-ra-pane',role:'tabpanel','data-pane':id,hidden:true},body);
-   buildAsk(session,ui.panes.ask);buildTranslate(session,ui.panes.translate);buildListen(session,ui.panes.listen);
+   buildAsk(session,ui.panes.ask);buildTranslate(session,ui.panes.translate);
+   // The player sits on the listening tab, over the sentences it reads: the other tabs keep their room.
+   buildPlayer(session,ui.panes.listen);buildListen(session,ui.panes.listen);
+   // The study tabs are drawn by reader-study.js; one that cannot be built says so in its own pane.
+   if(study)for(const id of STUDY_TABS)study.build(session,id,ui.panes[id]);
    // The remembered tab is drawn from the start, so an open panel is never an empty grey column.
    paintTab(session,validTab(session.tab));
    // A click anywhere else closes an open menu or citation popover.
@@ -857,6 +871,12 @@
   /* -- summary and chat -- */
   function buildAsk(session,pane){
    const doc=session.doc,ui=session.ui;
+   // 3줄 요약 · 키워드 사전 (reader-study.js) above the long summary, and one press that makes all three.
+   if(study){
+    const all=group(el(doc,'div',{'class':'sc-ra-row sc-st-all'},pane));
+    ui.makeAll=button(session,all,{label:'3줄 요약·키워드·요약 한 번에 만들기',cls:'sc-ra-link',mark:'ai',onClick:()=>makeAll(session)});
+    try{study.buildBrief(session,pane);}catch(error){log(error);}
+   }
    const card=group(el(doc,'section',{'class':'sc-ra-card sc-ra-summary','aria-label':t('AI 요약')},pane));
    const head=el(doc,'div',{'class':'sc-ra-card-head'},card);el(doc,'h3',{'class':'sc-ra-h3',text:t('AI 요약')},head);
    ui.summaryActions=el(doc,'div',{'class':'sc-ra-actions'},head);
@@ -885,7 +905,10 @@
    /* The quick questions belong next to the box that sends one. Above the message list they were pushed past its
       340px the moment a conversation started, and the empty list's own words ("아래 버튼") point down at them. */
    const chips=group(el(doc,'div',{'class':'sc-ra-chips'},chat));
+   // The 3-line summary and the glossary have cards of their own at the top of this tab: not asked for twice here.
+   const OWN_CARD=study?['tldr3','glossary']:[];
    for(const id of Object.keys(PC.QUICK)){
+    if(OWN_CARD.includes(id))continue;
     const q=PC.QUICK[id];button(session,chips,{label:q.label,cls:'sc-ra-chip',mark:'ai',onClick:()=>sendQuick(session,id)});
    }
    // Above the foot, not below it: a notice about the answer would otherwise sit outside the sticky part, unread.
@@ -925,6 +948,13 @@
    });
    el(doc,'p',{'class':'sc-ra-hint',text:t('Enter 전송 · Shift+Enter 줄바꿈')},foot);
    syncSend(session);
+  }
+  /* One press for the AI tab's three pieces, one after another; a piece this paper already has is not asked for again. */
+  async function makeAll(session){
+   if(session.makingAll||!study)return;
+   session.makingAll=true;
+   try{await study.runAllBrief(session);if(!session.destroyed)await runSummary(session,{});}
+   finally{session.makingAll=false;}
   }
   /* Stop ends the exchange: the running answer and anything queued behind it. Leaving the queue armed would send
      a question the reader has just stopped waiting for. */
@@ -967,7 +997,7 @@
   const aiPlace=()=>{try{const s=runtime.assist&&typeof runtime.assist.status==='function'?runtime.assist.status():null;if(!s||!s.available)return '';return s.source==='bridge'?byLabel(s.provider||'claude'):String(s.label||'');}catch(_){return '';}};
   function setSummaryLanguage(session,lang){
    if(session.summaryState==='loading'||language()===lang)return;
-   Promise.resolve(runtime.setSetting('aiLanguage',lang,{apply:false})).then(()=>{if(!session.destroyed)renderSummary(session);}).catch(log);
+   Promise.resolve(runtime.setSetting('aiLanguage',lang,{apply:false})).then(()=>{if(!session.destroyed){renderSummary(session);if(study)study.languageChanged(session);}}).catch(log);
   }
   function renderSummary(session){
    const ui=session.ui,entry=summaryEntry(session),state=session.summaryState||'idle';
@@ -1234,6 +1264,10 @@
    ui.trCaptions=check('captions','그림·표 설명도 번역',uiState().trCaptions===true,on=>{uiState().trCaptions=on;if(session.tr)session.tr.paragraphs=[];prepareTranslate(session);});
    ui.trOriginals=check('originals','원문 함께 보기',uiState().trOriginals===true,on=>{uiState().trOriginals=on;for(const d of ui.trRows.querySelectorAll('.sc-ra-orig'))d.open=on;});
    ui.trSync=check('sync','PDF와 함께 스크롤',uiState().trSync!==false,on=>{uiState().trSync=on;if(on){session.trHere=null;followPage(session);}});
+   // Off unless asked for: every page stayed on is a request to the translator, and may be paid for.
+   ui.trAuto=check('auto','쪽을 넘기면 자동 번역',uiState().trAuto===true,on=>{uiState().trAuto=on;session.trAutoSeen=null;session.trAutoPage=null;if(on)scheduleFollow(session);});
+   ui.trAuto.setAttribute('data-opens','ai');ui.trAuto.removeAttribute('data-safe');
+   ui.trAuto.parentNode.title=t('번역 탭이 열려 있는 동안, 머문 쪽에 아직 번역되지 않은 문단이 있으면 그 쪽을 번역합니다. 번역기 사용량이 듭니다.');
    ui.trProgress=el(doc,'p',{'class':'sc-ra-note',role:'status'},card);
    ui.trRows=group(el(doc,'div',{'class':'sc-ra-rows'},pane));
   }
@@ -1251,9 +1285,28 @@
    if(row&&row.scrollIntoView)try{row.scrollIntoView({block:'nearest'});}catch(_){}
   }
   function scheduleFollow(session){
-   if(session.followTimer||session.tab!=='translate'||uiState().trSync===false)return;
+   if(session.followTimer||session.tab!=='translate'||(uiState().trSync===false&&uiState().trAuto!==true))return;
    const win=session.doc.defaultView;
-   session.followTimer=win.setTimeout(()=>{session.followTimer=null;followPage(session);},250);
+   session.followTimer=win.setTimeout(()=>{session.followTimer=null;followPage(session);autoTranslatePage(session);},250);
+  }
+  /* 쪽을 넘기면 자동 번역 (opt-in): a page the reader has stayed on for a moment is translated once, when it still
+     has a paragraph without a translation. Pages only passed on the way are not sent. */
+  const AUTO_DWELL=1200;
+  function autoTranslatePage(session){
+   if(session.destroyed||!session.open||session.tab!=='translate'||uiState().trAuto!==true||!session.tr||!session.tr.paragraphs.length||trBusy(session))return;
+   const page=currentPage(session.reader);if(!page||page===session.trAutoPage)return;
+   const win=session.doc.defaultView,seen=session.trAutoSeen;
+   if(!seen||seen.page!==page){
+    session.trAutoSeen={page,at:Date.now()};
+    win.setTimeout(()=>{if(!session.destroyed)autoTranslatePage(session);},AUTO_DWELL+60);return;
+   }
+   if(Date.now()-seen.at<AUTO_DWELL)return;
+   const tr=session.tr,scope=TR.onPage(tr.paragraphs,page);
+   session.trAutoPage=page;
+   if(!scope.length)return;
+   let found=null;try{found=tr.service.resolved(tr.paragraphs,tr.service.target().code);}catch(error){log(error);return;}
+   if(scope.every(p=>found.get(p.id)))return;
+   Promise.resolve(runTranslate(session,'here')).catch(log);
   }
   function translator(session){
    if(session.tr)return session.tr;
@@ -2216,10 +2269,29 @@
    const r=Array.from(position.rects[0]).map(Number),pageIndex=position.pageIndex;
    /* "AI에게 묻기" beside it when text is selected: the passage goes to the chat with its page. */
    const selected=clean(params&&params.annotation&&params.annotation.text);
-   let ask=null,row=null;
+   let ask=null,row=null,more=null;
    if(selected){
-    ask=el(doc,'button',{type:'button','class':'sc-ra-selection-ask','data-opens':'ai','data-tabstop':'1',title:t('선택한 부분을 AI에게 묻기')});
-    ask.textContent=t('AI에게 묻기');ask.style.cssText=b.style.cssText;
+    const pill=`flex:1 1 auto;min-width:0;padding:4px 6px;border-radius:${BUTTON_RADIUS};text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--fill-primary);background:var(--material-button);box-shadow:0 .5px 2.5px rgba(0,0,0,.3),0 0 0 .5px rgba(0,0,0,.05);`;
+    /* 주석 · 복사 · AI에게 묻기, one tab stop for the three: the reader's own words on the selection (an annotation, no
+       AI), the selection on the clipboard, and the selection asked about in the panel's conversation. */
+    more=el(doc,'div',{'class':'sc-ra-selection-row sc-ra-selection-more',role:'group','aria-label':t('선택한 부분으로'),'data-tabstop':'1'});
+    more.style.cssText='display:flex;gap:4px;width:100%;margin-top:4px;';
+    const note=el(doc,'button',{type:'button','class':'sc-ra-selection-tool','data-writes':'library','data-tool':'comment',tabindex:'-1',title:t('선택한 부분에 내 메모를 주석으로 남깁니다')},more);
+    note.textContent=t('주석 달기');note.style.cssText=pill;
+    note.addEventListener('click',()=>{
+     const session=sessions.get(reader)||createSession(reader);if(!session)return;
+     let anchor=null;try{anchor=rectOf((more.closest&&more.closest('.selection-popup,.view-popup'))||more);}catch(_){}
+     if(anchor&&!(anchor.width>0))anchor=null;
+     Promise.resolve(openInline(session,{kind:'comment',passage:passageOf(params.annotation,selected),anchor})).catch(log);
+    });
+    const copy=el(doc,'button',{type:'button','class':'sc-ra-selection-tool','data-safe':'view','data-tool':'copy',tabindex:'-1',title:t('선택한 글 복사')},more);
+    copy.textContent=t('복사');copy.style.cssText=pill;
+    copy.addEventListener('click',()=>{
+     const session=sessions.get(reader)||createSession(reader);if(!session)return;
+     Promise.resolve(copyText(session,selected)).then(ok=>{if(ok)copy.textContent=t('복사됨');}).catch(log);
+    });
+    ask=el(doc,'button',{type:'button','class':'sc-ra-selection-ask','data-opens':'ai',tabindex:'-1',title:t('선택한 부분을 AI에게 묻기')},more);
+    ask.textContent=t('AI에게 묻기');ask.style.cssText=pill;
     ask.addEventListener('click',()=>{
      const session=sessions.get(reader)||createSession(reader);if(!session)return;
      Promise.resolve(askPassage(session,selected,pageIndex+1)).catch(error=>say(session,describe(error),true));
@@ -2250,7 +2322,7 @@
      return playAt(session,pageIndex,a*x+c*y+e,b_*x+d*y+f);
     }).catch(error=>say(session,describe(error),true));
    });
-   if(ask)append(row,b,ask);else append(b);
+   if(row)append(row,more,b);else append(b);
   }
 
   /* ---- the answer card over the paper --------------------------------------
@@ -2260,7 +2332,7 @@
      token: it neither waits behind the panel's conversation nor stops it. Nothing of it is kept until the
      reader presses 대화로 보내기 (the paper's saved conversation), 하위 노트로 저장 or 주석으로 저장 (a Zotero
      annotation on what was selected). */
-  const INLINE_KINDS={explain:'설명',translate:'번역',ask:'질문',region:'영역 설명'};
+  const INLINE_KINDS={explain:'설명',translate:'번역',ask:'질문',region:'영역 설명',comment:'주석 달기'};
   const INLINE_BUTTONS=[['explain','설명','선택한 부분을 그 자리에서 AI가 설명합니다'],['translate','번역','선택한 부분을 그 자리에서 번역합니다'],['ask','질문','선택한 부분에 대해 그 자리에서 직접 묻습니다']];
   const INLINE_W=420,INLINE_MAX_H=560,INLINE_MIN_H=260,INLINE_TEXT=8000,INLINE_TRANSLATE=6000,COMMENT_LIMIT=6000,ANNOTATION_TEXT=7500,ANNOTATION_COLOR='#ffd400';
   const SNIP_MIN=14,SNIP_SIDE=1600;
@@ -2387,16 +2459,29 @@
    stopInline(session);
    try{card.endDrag&&card.endDrag();}catch(_){}
    if(card.sayTimer){try{session.doc.defaultView.clearTimeout(card.sayTimer);}catch(_){}card.sayTimer=null;}
+   if(card.closeTimer){try{session.doc.defaultView.clearTimeout(card.closeTimer);}catch(_){}card.closeTimer=null;}
    card.root.hidden=true;card.root.removeAttribute('data-tabstop');
-   card.thread=[];card.passage=null;card.image=null;card.anchor=null;card.busy=false;card.token=null;card.line='';card.note.textContent='';
+   card.thread=[];card.passage=null;card.image=null;card.anchor=null;card.busy=false;card.token=null;card.line='';card.note.textContent='';card.recordId=null;
    try{card.shot.replaceChildren();card.body.replaceChildren();}catch(_){}
   }
   /* kind: explain | translate | ask (a selection: `passage`) or region (a drawn box: `image`). `notice` opens the
-     card with one line and asks nothing — why a region could not be read. */
-  function openInline(session,{kind,passage=null,image=null,anchor=null,notice=''}){
+     card with one line and asks nothing — why a region could not be read. comment: the reader's own words on the
+     selection, saved as an annotation, with no AI in it. `resume` is an answer kept on the 설명 tab, opened again
+     with its thread so the next question goes on from it (a kept region has its place but no longer its picture). */
+  function openInline(session,{kind,passage=null,image=null,anchor=null,notice='',resume=null}){
    const card=session.inline;if(!card||session.destroyed)return;
    closeInline(session);
+   if(resume){
+    kind=resume.kind;
+    if(kind==='region'){passage=null;image={page:resume.page,position:resume.position||null,top:Number(resume.top)||0};}
+    else{image=null;passage={text:String(resume.text||''),page:resume.page,position:resume.position||null,sortIndex:String(resume.sortIndex||''),color:String(resume.color||'')};}
+   }
    card.kind=INLINE_KINDS[kind]?kind:'explain';card.passage=passage;card.image=image;card.anchor=anchor||null;card.moved=false;
+   if(resume){card.recordId=String(resume.id||'')||null;card.thread=(resume.thread||[]).map(m=>({...m}));}
+   const comment=card.kind==='comment';
+   // What the round button does is what it says: 주석 writes an annotation, everything else asks the AI.
+   if(comment){card.send.removeAttribute('data-opens');card.send.setAttribute('data-writes','library');}else{card.send.removeAttribute('data-writes');card.send.setAttribute('data-opens','ai');}
+   card.send.title=t(comment?'주석 저장':'보내기');card.send.setAttribute('aria-label',t(comment?'주석 저장':'보내기'));
    card.title.textContent=t(INLINE_KINDS[card.kind]);
    const page=(passage&&passage.page)||(image&&image.page)||0;
    card.where.textContent=page?T('{0}쪽',page):'';
@@ -2404,10 +2489,13 @@
    card.shot.hidden=!(image&&image.canvas);
    if(image&&image.canvas){try{image.canvas.setAttribute('class','sc-ra-inline-canvas');image.canvas.setAttribute('role','img');image.canvas.setAttribute('aria-label',t('고른 영역'));}catch(_){}card.shot.appendChild(image.canvas);}
    inlineLine(session,notice||'');setInlineText(session,'');
-   card.input.setAttribute('data-placeholder',t(card.kind==='ask'?'이 부분에 대해 물어보세요':'이 부분에 대해 더 물어보세요'));
+   card.input.setAttribute('data-placeholder',t(comment?'이 부분에 남길 메모를 쓰세요':card.kind==='ask'?'이 부분에 대해 물어보세요':'이 부분에 대해 더 물어보세요'));
+   card.input.setAttribute('aria-label',t(comment?'주석 입력':'이 부분에 대한 질문 입력'));
    card.root.hidden=false;card.root.setAttribute('data-tabstop','1');
    positionInline(session);renderInline(session);
    if(notice)return;
+   if(comment){inlineLine(session,t('Enter로 저장합니다. 고른 글에 하이라이트가 생기고 이 메모가 붙습니다.'));try{card.input.focus();}catch(_){}return;}
+   if(resume){try{card.input.focus();}catch(_){}return;}
    if(card.kind==='translate')return translateInline(session);
    if(card.kind==='ask'){try{card.input.focus();}catch(_){}return;}
    if(card.kind==='region')return image&&image.url?askInline(session,PC.quickPrompt('region',t).question,{auto:true}):undefined;
@@ -2455,8 +2543,33 @@
   function sendInlineTyped(session){
    const card=session.inline;if(!card||card.busy)return;
    const q=clean(inlineText(session));if(!q)return;
+   if(card.kind==='comment')return saveInlineComment(session);
    clearInlineInput(session);
    return askInline(session,q);
+  }
+  /* 주석: the reader's own words on what was selected, saved as a highlight that carries them (reader-study.js). The
+     card says so and goes away by itself; a failure stays in the card with the words still in the box. */
+  async function saveInlineComment(session){
+   const card=session.inline;if(!card||card.busy||!study)return;
+   const text=String(inlineText(session)||'').trim();if(!text)return;
+   const passage=card.passage;
+   card.busy=true;syncInlineSend(session);
+   try{
+    await study.saveComment(session,passage,text);
+    if(session.destroyed||card.passage!==passage)return;
+    card.busy=false;clearInlineInput(session);
+    inlineLine(session,t('주석으로 저장했습니다. PDF의 그 자리에 표시됩니다.'));
+    card.closeTimer=session.doc.defaultView.setTimeout(()=>{card.closeTimer=null;if(!session.destroyed&&card.passage===passage)closeInline(session);},1600);
+   }catch(error){
+    log(error);if(session.destroyed||card.passage!==passage)return;
+    card.busy=false;syncInlineSend(session);inlineLine(session,describe(error));
+   }
+  }
+  /* Every answer the card gives is kept with the paper and listed on the 설명 tab (reader-study.js): the thread as it
+     stands, under one record per card. Written once the paper's saved work has been read, never over it. */
+  function keepInline(session,thread){
+   const card=session.inline;if(!study||!card||session.probing)return;
+   whenLoaded(session).then(()=>{if(!session.destroyed&&session.loaded&&session.inline===card&&card.thread===thread)study.keepExplanation(session,card);}).catch(log);
   }
   /* Who answered, for the line under the card: the account or the model, and the reasoning level when one is set. */
   const answerLine=m=>[byLabel(m.by)||m.model||'',localLine()].filter(Boolean).join(' · ');
@@ -2477,11 +2590,11 @@
     const doc=structured||{title:fieldOf(item,'title'),abstract:fieldOf(item,'abstractNote'),sections:[]};
     session.chunks=session.chunks||PC.buildChunks(doc,{pageBase:PAGE_BASE});
     const passage=card.passage&&card.passage.text?{text:card.passage.text,page:card.passage.page}:null,image=card.image&&card.image.url?card.image:null;
-    const page=(passage&&passage.page)||(image&&image.page)||currentPage(session.reader),sectionIndex=structured?PC.sectionAtPage(structured,page||1,{pageBase:PAGE_BASE}):-1;
+    const page=(passage&&passage.page)||(card.image&&card.image.page)||currentPage(session.reader),sectionIndex=structured?PC.sectionAtPage(structured,page||1,{pageBase:PAGE_BASE}):-1;
     const viewing={page,sectionIndex,section:sectionIndex>=0?clean(structured.sections[sectionIndex].heading):''};
     const entry=summaryEntry(session),frozen=aiSettings();answer.model=frozen.model;
     // A drawn region is about that page: its caption and the text beside it are what the model reads with the picture.
-    const {messages,picked}=PC.chatMessages({question:q,history,chunks:session.chunks,summary:entry?entry.text:'',language:frozen.language,viewing,forcePage:!!image,intent:image&&!history.length?{parts:['caption']}:null,passage});
+    const {messages,picked}=PC.chatMessages({question:q,history,chunks:session.chunks,summary:entry?entry.text:'',language:frozen.language,viewing,forcePage:!!card.image,intent:image&&!history.length?{parts:['caption']}:null,passage});
     answer.picked=picked.map(c=>c.id);
     // The picture rides on the question, every time: the turns before it go back as words only.
     if(image){const last=messages[messages.length-1];messages[messages.length-1]={role:'user',content:[{type:'image_url',image_url:{url:image.url}},{type:'text',text:String(last.content)}]};}
@@ -2499,6 +2612,7 @@
     inlineLine(session,answer.error);
     if(!auto&&!clean(inlineText(session)))setInlineText(session,q);
    }else if(answer.content&&!answer.error&&!card.line)inlineLine(session,answerLine(answer));
+   if(answer.content&&!answer.error)keepInline(session,thread);
    renderInline(session);
   }
   /* 번역 goes through the translator the panel's 번역 tab uses (DeepL, Translate for Zotero, else the AI), with the
@@ -2518,7 +2632,7 @@
    answer.streaming=false;if(card.token===token){card.busy=false;card.token=null;}
    if(session.destroyed||card.thread!==thread)return;
    if(!answer.content){const i=thread.indexOf(answer);if(i>=0)thread.splice(i,1);inlineLine(session,answer.error||t('번역이 비어 있습니다. 다시 해 보세요.'));}
-   else inlineLine(session,T('번역기: {0}',answer.source)+(card.passage.text.length>INLINE_TRANSLATE?' · '+t('긴 선택이라 앞부분만 번역했습니다'):''));
+   else{inlineLine(session,T('번역기: {0}',answer.source)+(card.passage.text.length>INLINE_TRANSLATE?' · '+t('긴 선택이라 앞부분만 번역했습니다'):''));keepInline(session,thread);}
    renderInline(session);
   }
   async function inlineToNote(session,message){
@@ -4905,8 +5019,22 @@
    }catch(error){log(error);}
   }
   /* Every track in the panel, after anything that may have moved one: a choice, a new width, a redrawn card. */
+  /* Nine tabs with their words need room. When a word under its icon is cut short, the strip becomes icons with the
+     chosen tab's name beside its icon (data-compact="true" in the CSS); when not even that fits, icons alone
+     ("tight"). Measured with the words on, so a panel made wider gets them back. */
+  function fitTabs(session){
+   try{
+    // Not laid out (closed, folded): nothing can be measured, and what was decided last stays.
+    const bar=session.ui&&session.ui.tabBar;if(!bar||!bar.isConnected||!(Number(bar.clientWidth)>0))return;
+    bar.removeAttribute('data-compact');
+    if(![...bar.querySelectorAll('.sc-ra-tab-text')].some(n=>(Number(n.scrollWidth)||0)>(Number(n.clientWidth)||0)+1))return;
+    bar.setAttribute('data-compact','true');
+    if((Number(bar.scrollWidth)||0)>Number(bar.clientWidth)+1)bar.setAttribute('data-compact','tight');
+   }catch(error){log(error);}
+  }
   function slideAll(session){
    const root_=session&&session.ui&&session.ui.root;if(!root_)return;
+   fitTabs(session);
    for(const track of root_.querySelectorAll('.sc-ra-seg,.sc-ra-tabs'))slideIndicator(track);
   }
   function setOpen(session,open,{remember=true}={}){
@@ -4921,6 +5049,7 @@
   function paintTab(session,id){
    for(const[name,pane]of Object.entries(session.ui.panes))pane.hidden=name!==id;
    for(const[name,t_]of Object.entries(session.ui.tabs))t_.button.setAttribute('aria-selected',String(name===id));
+   fitTabs(session);
    slideIndicator(session.ui.tabs[id]&&session.ui.tabs[id].button.parentNode);
    tabstops(session);
   }
@@ -4932,6 +5061,7 @@
    // The summary shown is the one for the settings now (another model or language may have been chosen meanwhile).
    if(id==='ask'&&session.loaded)renderSummary(session);
    if(id==='listen'){session.scrolledAt=0;markCurrent(session);}
+   if(study&&STUDY_TABS.includes(id))study.show(session,id);
   }
   async function ensureReady(session){
    if(session.ready||session.destroyed)return;
@@ -4941,6 +5071,7 @@
     if(session.destroyed)return;
     session.loaded=true;
     renderSummary(session);renderChat(session,{scroll:'bottom'});renderPlayer(session);renderTranscript(session);
+    if(study)study.loaded(session);
     // Translations already made for this paper are shown without asking for anything.
     if(session.tab==='translate'&&session.open)prepareTranslate(session);
    }catch(error){log(error);}
@@ -5102,6 +5233,7 @@
    try{session.citePop&&session.citePop.remove();}catch(_){}
    try{cancelSnip(session);}catch(_){}
    try{closeInline(session);session.inline&&session.inline.root.remove();}catch(_){}
+   try{study&&study.destroy(session);}catch(_){}
    if(!session.noSave)try{saveNow(session);}catch(_){}
    clearHighlight(session);
    try{session.open=false;applyLayout(session);}catch(_){}
@@ -5148,6 +5280,8 @@
      if(session.figOpen||hasPins(session))applyFigureLayout(session);
      else if(session.open)applyLayout(session);      // only re-apply when Zotero re-rendered and dropped the column
     }
+    // The highlight and comment lists follow the PDF's annotations; they draw only when something changed.
+    if(study)study.tick(session);
     const shown=!selectedTabID||!reader.tabID||reader.tabID===selectedTabID;
     if(shown&&!session.autoChecked&&session.loaded&&!probing&&!quietStart){
       session.autoChecked=true;
@@ -5280,7 +5414,7 @@
      for(const child of node.children){const r=rectOf(child);if(r&&r.width>0&&(r.right>box.right+1||(cr&&r.right>cr.right+1)))result.problems.push(`${sel}: "${clean(child.textContent||child.getAttribute('aria-label')).slice(0,20)}" overflows by ${Math.round(r.right-Math.min(box.right,cr?cr.right:box.right))}px`);}
      if(node.scrollWidth>node.clientWidth+1&&node.clientWidth>0)result.problems.push(`${sel} overflows (${node.scrollWidth}>${node.clientWidth})`);
     }
-    for(const id of ['ask','translate','listen']){
+    for(const id of TABS.map(x=>x[0])){
      session.tab=id;paintTab(session,id);
      if(id==='translate')renderTranslate(session);
      await sleepIn(win,30);
@@ -5539,6 +5673,11 @@
   function reserve(reader,on=true){if(!reader)return;if(on)reserved.add(reader);else reserved.delete(reader);}
   /* The live self-check's guard on side effects this module starts itself (the `say` process): fn(label) → true blocks. */
   function setGuard(fn){guard=typeof fn==='function'?fn:null;}
+  /* The study tabs (reader-study.js) with what this module lends them. Made once; every session's tabs go through it. */
+  const RS=need('CustomStyleReaderStudy','./reader-study.js');
+  const study=RS&&typeof RS.create==='function'?RS.create({Z,runtime,t,T,log,describe,el,button,group,menu,clean,renderMarkdown,say,copyText,toNote,structure,goToPage,jumpWithReturn,saveSoon,whenLoaded,
+   aiSettings,answeredBy,byLabel,tagLabel,localLine,bridgeNotice,noAI:()=>NO_AI,untilCancelled,isCancel,newToken:()=>TR.token(),attachmentOf,itemOf,fieldOf,pageLabelOf,pageCount,
+   tabstops,slideIndicator,uiState,persistUI,PAGE_BASE,openExternalURL,openInline,startSnip,cyclePages,loadFigures,setBadge,summaryInput:(structured,options)=>PC.summaryInput(structured,options)}):null;
   function stop(){
    if(stopped)return;stopped=true;
    cancelPrune();

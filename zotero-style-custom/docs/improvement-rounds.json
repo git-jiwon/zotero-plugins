@@ -1,5 +1,5 @@
 {
- "version": "0.59.70",
+ "version": "0.59.71",
  "minimumRequestedRounds": 10,
  "rounds": [
   {
@@ -4956,7 +4956,7 @@
    "tests": [
     {
      "file": "test/reader-assist.test.mjs",
-     "name": "설명 on a selection answers in a card over the paper: the passage goes with its page, the panel stays shut and nothing is saved"
+     "name": "설명 on a selection answers in a card over the paper: the passage goes with its page, the panel stays shut and the saved conversation is untouched"
     },
     {
      "file": "test/reader-assist.test.mjs",
@@ -5045,6 +5045,322 @@
    ],
    "status": "verified",
    "review": "설정의 두 선택 상자가 요청의 model과 reasoning_effort가 되고, 브리지가 Claude에는 --model/--effort, Codex에는 -m/model_reasoning_effort로 넘긴다. 둘 다 ‘자동’이면 예전과 같은 요청이 나가고 저장된 요약도 그대로 찾는다. 요약은 모델·추론 수준별로 따로 보관한다. 그림은 data: 주소만 받아 Claude에는 표준 입력의 stream-json으로, Codex에는 임시 파일로 넘긴다. 1.3.0보다 오래된 브리지에는 그림을 보내지 않고 갱신 방법을 알린다. 단위 테스트와, 시험용 브리지(별도 포트·폴더)에서 실제 Claude Code 2.1.348로 글·추론 수준·그림 요청을 보내 확인했다. Codex CLI는 이 컴퓨터에 없어 인자 구성만 단위 테스트로 확인했다."
+  },
+  {
+   "round": "R186",
+   "title": "논문 도우미 패널을 아홉 탭의 읽기 도우미로 교체: AI · 하이라이트 · 설명 · 주석 · 인용 · 노트 · 퀴즈 · 번역 · 듣기",
+   "gap": "0.59.70은 선택 팝업의 답변 카드만 더하고 패널은 AI · 번역 · 문장 세 탭 그대로 두었다. 사용자가 바란 것은 패널 전체를 읽기 도우미 확장 프로그램의 기능 구성(하이라이트 · 설명 · 주석 · 인용 카드 · 노트 · 퀴즈)으로 바꾸는 것이었고, 그 요청이 반영되지 않았다는 지적을 받았다.",
+   "entryPoint": "PDF 리더 도구 막대 → 논문 도우미 패널",
+   "sources": [
+    {
+     "file": "src/reader-assist.js",
+     "marker": "const STUDY_TABS=['marks','explain','comments','cites','note','quiz'];"
+    },
+    {
+     "file": "src/reader-assist.js",
+     "marker": "function fitTabs(session)"
+    },
+    {
+     "file": "src/reader-study.js",
+     "marker": "const BUILDERS={marks:buildMarks,explain:buildExplain,comments:buildComments,cites:buildCites,note:buildNote,quiz:buildQuiz};"
+    },
+    {
+     "file": "content/reader-assist.css",
+     "marker": ".sc-ra-tabs[data-compact] .sc-ra-tab-text{display:none}"
+    },
+    {
+     "file": "bootstrap.js",
+     "marker": "\"reader-study\""
+    },
+    {
+     "file": "scripts/build.py",
+     "marker": "src/reader-study.js"
+    }
+   ],
+   "tests": [
+    {
+     "file": "test/reader-assist.test.mjs",
+     "name": "0.59.71 the panel is nine tabs, each named for a screen reader; the player lives on 듣기"
+    },
+    {
+     "file": "test/reader-assist.test.mjs",
+     "name": "0.59.71 an empty tab says what fills it; a button that needs an AI, a writable library or a longer paper says which is missing and sends nothing"
+    },
+    {
+     "file": "test/reader-assist-css.test.mjs",
+     "name": "0.59.71 nine tabs fit one strip: icon over a readable label"
+    }
+   ],
+   "status": "verified",
+   "review": "패널의 탭을 아홉 개로 바꾸고, 듣기 플레이어는 듣기 탭으로 옮겼다. 새 여섯 탭은 reader-study.js가 그리고 계산은 paper-study.js에 둔다. 탭 하나가 만들어지지 못해도 패널은 뜨고 그 탭에 이유가 나온다. 탭 줄이 좁아 글자가 잘리면 아이콘만 남기고 고른 탭의 이름만 옆에 보이며, 그것도 넘치면 아이콘만 남긴다(이름은 툴팁과 aria-label에 남는다). 빈 탭은 무엇으로 채우는지 말하고, AI · 쓰기 권한 · 본문이 없으면 그 이유를 말한 뒤 아무것도 보내지 않는다. 가짜 리더(linkedom) 단위 테스트로 확인했고, 실제 Zotero 리더 안에서는 실행해 보지 않았다. 옮기지 않은 것: 레이아웃을 유지한 전체 번역, 인포그래픽 생성, 클라우드 공유 · 서재."
+  },
+  {
+   "round": "R187",
+   "title": "오토 하이라이트와 하이라이트 · 주석 목록",
+   "gap": "중요한 문장을 AI가 골라 색으로 표시해 주는 기능이 없었고, PDF에 남긴 하이라이트와 메모를 한곳에서 걸러 보고 내보낼 곳도 없었다.",
+   "entryPoint": "논문 도우미 → 하이라이트 / 주석",
+   "sources": [
+    {
+     "file": "src/reader-study.js",
+     "marker": "async function runAuto(session)"
+    },
+    {
+     "file": "src/reader-study.js",
+     "marker": "async function clearAuto(session)"
+    },
+    {
+     "file": "src/reader-study.js",
+     "marker": "function marksOf(session)"
+    },
+    {
+     "file": "src/paper-study.js",
+     "marker": "function highlightInput"
+    },
+    {
+     "file": "src/paper-study.js",
+     "marker": "function parseHighlights"
+    },
+    {
+     "file": "src/paper-study.js",
+     "marker": "function marksCSV"
+    },
+    {
+     "file": "content/reader-assist.css",
+     "marker": ".sc-st-cat[aria-pressed=\"true\"],.sc-st-color[aria-pressed=\"true\"]"
+    }
+   ],
+   "tests": [
+    {
+     "file": "test/reader-assist.test.mjs",
+     "name": "0.59.71 오토 하이라이트 sends the body once as numbered sentences and marks what the model picked as Zotero highlights in the colour of their category"
+    },
+    {
+     "file": "test/reader-assist.test.mjs",
+     "name": "0.59.71 only the chosen categories are asked for, the amount is the reader"
+    },
+    {
+     "file": "test/reader-assist.test.mjs",
+     "name": "0.59.71 the 하이라이트 and 주석 tabs list what is on the PDF: filtered by colour, source and words, ordered, copied out, kept in step with the PDF, and each row a way back to its place"
+    },
+    {
+     "file": "test/paper-study.test.mjs",
+     "name": "the body goes out as numbered sentences in reading order; back matter, fragments and sentences that cannot be drawn are left out"
+    },
+    {
+     "file": "test/paper-study.test.mjs",
+     "name": "a paper longer than the budget keeps the edges of its paragraphs first and its methods last, under the numbers of the whole"
+    },
+    {
+     "file": "test/paper-study.test.mjs",
+     "name": "highlights are written out as Markdown, as a list for a note, and as CSV a spreadsheet will not run"
+    }
+   ],
+   "status": "verified",
+   "review": "본문을 번호 붙인 문장으로 한 번 보내고, 모델이 고른 번호를 그 문장 자리의 Zotero 하이라이트로 만든다(새로운 점 보라 · 방법 파랑 · 결과 초록 · 한계 주황, 메모에 범주 이름). 범주와 양은 사용자가 고르고 기억한다. 이미 하이라이트된 문장과 자리를 알 수 없는 문장은 건너뛰고 그 수를 알린다. 지우기는 두 번 눌러야 하고 오토 하이라이트가 만든 것만 지우며, 사용자가 메모를 고친 것은 남긴다. 목록은 색 · 출처(직접/자동) · 검색어로 거르고 본문 순서 · 최신순 · 오래된순으로 세우며 Markdown · CSV(수식 주입 방지) · 하위 노트로 내보낸다. PDF에서 새로 만든 주석은 다음 동기화 때 목록에 나타난다. 쪽을 넘어가는 문장은 시작한 쪽에만 표시한다. 단위 테스트로 확인했고, 실제 Zotero에서 주석이 만들어지고 지워지는지는 확인하지 못했다."
+  },
+  {
+   "round": "R188",
+   "title": "받은 설명 보관함, 고른 부분에 주석 달기, 선택 팝업 둘째 줄",
+   "gap": "답변 카드의 답은 카드를 닫으면 사라졌고, 고른 부분에 사용자의 메모를 바로 남길 방법이 선택 팝업에 없었다.",
+   "entryPoint": "PDF 선택 팝업 → 주석 달기 · 복사 · AI에게 묻기 / 논문 도우미 → 설명",
+   "sources": [
+    {
+     "file": "src/reader-assist.js",
+     "marker": "async function saveInlineComment(session)"
+    },
+    {
+     "file": "src/reader-assist.js",
+     "marker": "function keepInline(session,thread)"
+    },
+    {
+     "file": "src/reader-study.js",
+     "marker": "function keepExplanation(session,card)"
+    },
+    {
+     "file": "src/reader-study.js",
+     "marker": "async function saveComment(session,passage,text)"
+    },
+    {
+     "file": "src/paper-study.js",
+     "marker": "function keepExplanation"
+    },
+    {
+     "file": "src/selfcheck-reader.js",
+     "marker": "selection buttons that do not say what a press does"
+    }
+   ],
+   "tests": [
+    {
+     "file": "test/reader-assist.test.mjs",
+     "name": "0.59.71 주석 달기 on a selection saves the reader"
+    },
+    {
+     "file": "test/reader-assist.test.mjs",
+     "name": "0.59.71 every answer of the card is kept with the paper and listed on the 설명 tab, where it is searched, copied, taken up again or removed"
+    },
+    {
+     "file": "test/reader-assist.test.mjs",
+     "name": "설명 on a selection answers in a card over the paper: the passage goes with its page, the panel stays shut and the saved conversation is untouched"
+    },
+    {
+     "file": "test/paper-study.test.mjs",
+     "name": "an answer from the card over the paper is kept as one record per card, newest first, without its picture"
+    },
+    {
+     "file": "test/selfcheck-reader.test.mjs",
+     "name": "0.59.71 a button of the selection popup that does not say what a press does fails the popup check"
+    }
+   ],
+   "status": "verified",
+   "review": "카드가 받은 답(설명 · 번역 · 질문 · 영역)은 카드 하나당 한 기록으로 논문과 함께 저장되어 설명 탭에 모인다. 거기서 검색 · 복사 · 하위 노트 저장 · 삭제하고, 이어서 묻기를 누르면 그 부분의 카드가 앞의 문답과 함께 다시 열린다(여는 것만으로는 아무것도 보내지 않는다). 영역 설명의 그림은 저장하지 않으므로 다시 연 카드에는 그림이 없다. 주석 달기는 AI를 부르지 않고 고른 글에 사용자의 메모를 단 하이라이트를 만든다. 읽기 전용 라이브러리에서는 이유를 카드에 알리고 쓴 글을 남긴다. 선택 팝업의 모든 단추가 누르면 무엇을 하는지(data-safe · data-opens · data-writes) 표시하도록 리더 셀프체크를 넓혔다."
+  },
+  {
+   "round": "R189",
+   "title": "인용 카드: 인용한 문헌을 카드로 보고 정보와 인용 이유를 묻기",
+   "gap": "참고문헌은 그림 · 표 레일의 목록으로만 볼 수 있어서, 어떤 문헌인지(제목 · 저자 · 초록)와 이 논문이 왜 인용했는지를 알려면 리더 밖에서 찾아야 했다.",
+   "entryPoint": "논문 도우미 → 인용",
+   "sources": [
+    {
+     "file": "src/reader-study.js",
+     "marker": "async function fetchWork(session,ref)"
+    },
+    {
+     "file": "src/reader-study.js",
+     "marker": "async function askWhy(session,ref)"
+    },
+    {
+     "file": "src/reader-study.js",
+     "marker": "function citingSentences(session,ref,structured)"
+    },
+    {
+     "file": "src/paper-study.js",
+     "marker": "function crossrefWork"
+    },
+    {
+     "file": "src/paper-study.js",
+     "marker": "function sameWork"
+    },
+    {
+     "file": "src/paper-study.js",
+     "marker": "function citeInput"
+    },
+    {
+     "file": "content/reader-assist.css",
+     "marker": ".sc-st-chip{"
+    }
+   ],
+   "tests": [
+    {
+     "file": "test/reader-assist.test.mjs",
+     "name": "0.59.71 the 인용 tab shows the cited works as cards: where the body cites each, its details from Crossref on a press, why it is cited on another, and a pin"
+    },
+    {
+     "file": "test/reader-assist.test.mjs",
+     "name": "0.59.71 a reference Crossref does not know, or answers with another paper for, stays as the paper printed it"
+    },
+    {
+     "file": "test/paper-study.test.mjs",
+     "name": "a cited work is read from Crossref, matched to its reference with care, and asked about with only the sentences that cite it"
+    }
+   ],
+   "status": "verified",
+   "review": "참고문헌마다 카드 한 장: 본문에서 인용한 쪽으로 가는 단추, 정보 가져오기(Crossref에 그 참고문헌의 글 또는 DOI만 보낸다. 단추에 data-opens=network), 인용 이유(인용한 문장과 알려진 정보만 AI에 보낸다), 고정. 탭을 여는 것만으로는 아무것도 가져오지 않는다. Crossref가 다른 논문을 돌려주면 받아들이지 않고 논문에 인쇄된 그대로 둔다. 인용한 문장을 찾지 못하면 보내지 않고 그렇게 말한다. 받은 정보와 인용 이유는 논문과 함께 저장된다. 가짜 서버로 단위 테스트했고 실제 Crossref 응답으로는 확인하지 못했다."
+  },
+  {
+   "round": "R190",
+   "title": "읽기 노트와 이해도 퀴즈",
+   "gap": "읽으며 떠오른 생각을 논문 옆에 적어 둘 곳이 없었고, 읽은 내용을 확인해 볼 방법도 없었다.",
+   "entryPoint": "논문 도우미 → 노트 / 퀴즈",
+   "sources": [
+    {
+     "file": "src/reader-study.js",
+     "marker": "async function saveNote(session)"
+    },
+    {
+     "file": "src/reader-study.js",
+     "marker": "function noteChanged(session,{now=false}={})"
+    },
+    {
+     "file": "src/reader-study.js",
+     "marker": "async function makeQuiz(session)"
+    },
+    {
+     "file": "src/reader-study.js",
+     "marker": "function questionCard(session,parent,quiz,index,{review})"
+    },
+    {
+     "file": "src/paper-study.js",
+     "marker": "function parseQuiz"
+    },
+    {
+     "file": "content/reader-assist.css",
+     "marker": ".sc-ra .sc-st-choice:disabled"
+    }
+   ],
+   "tests": [
+    {
+     "file": "test/reader-assist.test.mjs",
+     "name": "0.59.71 the 노트 tab keeps what is typed with the paper, and writes it to one Zotero note until that note is edited there"
+    },
+    {
+     "file": "test/reader-assist.test.mjs",
+     "name": "0.59.71 the 퀴즈 tab asks once for questions, takes one answer a question, explains it, and keeps the answers with the paper"
+    },
+    {
+     "file": "test/paper-study.test.mjs",
+     "name": "a quiz is read from the model"
+    }
+   ],
+   "status": "verified",
+   "review": "노트는 치는 대로 논문과 함께 자동 저장되고(입력이 멎은 뒤), Zotero 하위 노트로 저장한다. 다시 저장하면 같은 노트를 갱신하되, 그 노트를 Zotero에서 고쳤으면 덮어쓰지 않고 새 노트를 만든다. PDF의 하이라이트를 노트 끝에 붙일 수 있다. 입력 칸은 Zotero 리더가 글 상자로 알아보는 contenteditable이라 단축키가 가로채지 않는다. 퀴즈는 문제 수(3 · 5 · 10)와 난이도를 골라 한 번 요청해 만들고, 한 문제씩 풀며 힌트 · 정답 · 해설을 보고 점수와 함께 전체를 다시 본다. 고른 답은 논문과 함께 저장되어 다음에 열어도 이어진다. 모델의 답에서 문제를 읽지 못하면 저장하지 않고 그렇게 말한다."
+  },
+  {
+   "round": "R191",
+   "title": "AI 탭의 3줄 요약 · 키워드 사전 · 한 번에 만들기, 번역 탭의 쪽을 넘기면 자동 번역",
+   "gap": "3줄 요약과 용어 사전은 대화의 빠른 질문으로만 받을 수 있어서 대화 기록에 섞였고, 번역은 쪽을 넘길 때마다 단추를 눌러야 했다.",
+   "entryPoint": "논문 도우미 → AI / 번역",
+   "sources": [
+    {
+     "file": "src/reader-study.js",
+     "marker": "async function runBrief(session,kind,{force=false}={})"
+    },
+    {
+     "file": "src/reader-study.js",
+     "marker": "async function runAllBrief(session)"
+    },
+    {
+     "file": "src/reader-assist.js",
+     "marker": "async function makeAll(session)"
+    },
+    {
+     "file": "src/reader-assist.js",
+     "marker": "function autoTranslatePage(session)"
+    },
+    {
+     "file": "src/reader-assist.js",
+     "marker": "const AUTO_DWELL=1200;"
+    },
+    {
+     "file": "src/paper-study.js",
+     "marker": "function briefPrompt"
+    }
+   ],
+   "tests": [
+    {
+     "file": "test/reader-assist.test.mjs",
+     "name": "0.59.71 the AI tab opens with a 3-line summary and a keyword glossary, one request each, and one button makes them and the summary in turn"
+    },
+    {
+     "file": "test/reader-assist.test.mjs",
+     "name": "0.59.71 쪽을 넘기면 자동 번역 is off until asked for, says it calls a translator, and sends a page only once the reader has stayed on it"
+    },
+    {
+     "file": "test/paper-study.test.mjs",
+     "name": "the three-line summary and the keyword list are asked for in a fixed shape and read leniently"
+    }
+   ],
+   "status": "verified",
+   "review": "3줄 요약과 키워드 사전은 AI 탭 맨 위의 카드로 따로 만들어 언어별로 저장하고, 한 번에 만들기는 3줄 요약 → 키워드 사전 → AI 요약을 차례로 요청하되 이미 있는 것은 다시 요청하지 않는다. 자동 번역은 기본으로 꺼져 있고, 켜면 번역 탭이 열려 있는 동안 머문 쪽(1.2초)만 한 번씩 번역기에 보낸다. 번역기 사용량을 쓴다는 점을 그 자리에 적었고 체크 상자는 data-opens=ai로 표시했다."
   }
  ],
  "introducedInVersion": "0.6.0"

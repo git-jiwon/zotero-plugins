@@ -207,7 +207,7 @@ test('a spied call from the reader modules is recorded and swallowed; anyone els
 
 /* ---- the run, against a fake Zotero ---------------------------------------- */
 
-function liveFake({speakDuringCheck = false, existingReader = false, unmarkedAsk = false} = {}) {
+function liveFake({speakDuringCheck = false, existingReader = false, unmarkedAsk = false, unmarkedTool = false} = {}) {
   const {Z, win, io} = libraryFake();
   const calls = {open: [], reserve: [], closed: 0, guard: [], writes: [], selected: []};
   const {document: vdoc} = parseHTML('<html><body><div id="viewerContainer"></div><div class="page" data-page-number="1"><div class="textLayer"><span>Hello world text.</span></div></div></body></html>');
@@ -231,7 +231,10 @@ function liveFake({speakDuringCheck = false, existingReader = false, unmarkedAsk
     selectionPopup(params, append) {
       const row = vdoc.createElement('div'); row.className = 'sc-ra-selection-row';
       for (const [kind, label] of [['explain', 'Explain'], ['translate', 'Translate'], ['ask', 'Ask']]) { const d = vdoc.createElement('button'); d.className = 'sc-ra-selection-do'; if (!(unmarkedAsk && kind === 'ask')) d.setAttribute('data-opens', 'ai'); d.textContent = label; row.appendChild(d); }
-      const b = vdoc.createElement('button'); b.className = 'sc-ra-selection-listen'; b.setAttribute('data-opens', 'audio'); b.textContent = 'Listen from here'; append(row, b); },
+      // The second row as 0.59.71 makes it: 주석 달기 writes, 복사 only copies, AI에게 묻기 opens the panel's question box.
+      const more = vdoc.createElement('div'); more.className = 'sc-ra-selection-row sc-ra-selection-more';
+      for (const [label, attr, value] of [['Comment', 'data-writes', 'library'], ['Copy', 'data-safe', 'view'], ['Ask AI', 'data-opens', 'ai'], ...(unmarkedTool ? [['Mystery', '', '']] : [])]) { const d = vdoc.createElement('button'); d.className = 'sc-ra-selection-tool'; if (attr) d.setAttribute(attr, value); d.textContent = label; more.appendChild(d); }
+      const b = vdoc.createElement('button'); b.className = 'sc-ra-selection-listen'; b.setAttribute('data-opens', 'audio'); b.textContent = 'Listen from here'; append(row, more, b); },
     readAloudState: () => reader._internalReader._state.readAloudState, speech: () => ({present: true, voices: 2, speaking: false, pending: false}),
     player: () => null, handlers: () => ({doc: [], view: [], win: []}), targets: () => ({}), count: () => ({doc: 0, view: 0}), alive: () => false, release() { calls.released = true; }};
   const service = {diagnose: (r, o) => { calls.diagnose = o; return handle; }, reserve: (r, on) => calls.reserve.push(on), setGuard: fn => calls.guard.push(fn), sessions: () => []};
@@ -257,7 +260,7 @@ test('the live run opens its own background tab, measures, closes it and writes 
   assert.equal(steps['extraction: body found with positions, no fallback'].pass, false, 'a failure is reported, not hidden');
   assert.match(steps['re-fit: page 1 fits the viewer narrowed by the panel'].detail, /zoom is fixed at 1.5/);
   assert.equal(steps['selection popup: the listen-from-here button is offered'].pass, true);
-  assert.match(steps['selection popup: the listen-from-here button is offered'].detail, /3 AI button\(s\) \(data-opens=ai\), none pressed/);
+  assert.match(steps['selection popup: the listen-from-here button is offered'].detail, /3 AI button\(s\) \(data-opens=ai\), none pressed; 7 button\(s\) in the popup, each marked/);
   assert.equal(steps['Zotero Read Aloud: its state is readable'].pass, true);
   assert.equal(steps['speech: a voice is available without speaking'].pass, true);
   assert.equal(steps['cleanup: the check\'s tab is closed and forgotten'].pass, true, steps['cleanup: the check\'s tab is closed and forgotten'].detail);
@@ -671,4 +674,16 @@ test('0.59.70 a selection button that asks the AI without saying so fails the po
   assert.match(step.detail, /selection buttons that do not say they ask the AI: Ask/);
   const source = fs.readFileSync(new URL('../src/selfcheck-reader.js', import.meta.url), 'utf8');
   assert.match(source, /for \(const sel of \[[^\]]*'\.sc-ra-inline'[^\]]*\]\)/, 'a closed card that still shows is reported like the other overlays');
+});
+
+test('0.59.71 a button of the selection popup that does not say what a press does fails the popup check', async () => {
+  const f = liveFake({unmarkedTool: true});
+  const report = await Live.run(f.Z, f.runtime, {io: f.fileIO, paths: {join: (...p) => p.join('/')}, els: null, sleep: fast, after: never, paperText: PT});
+  const step = report.steps.find(s => s.name === 'selection popup: the listen-from-here button is offered');
+  assert.equal(step.pass, false);
+  assert.match(step.detail, /selection buttons that do not say what a press does: Mystery/);
+  assert.doesNotMatch(step.detail, /do not say they ask the AI/, 'the three that ask the AI said so');
+  // 주석 달기 (data-writes), 복사 (data-safe) and AI에게 묻기 (data-opens) are each a way of saying it.
+  const source = fs.readFileSync(new URL('../src/selfcheck-reader.js', import.meta.url), 'utf8');
+  assert.match(source, /\['data-safe', 'data-opens', 'data-writes'\]\.some\(a => b\.hasAttribute\(a\)\)/);
 });

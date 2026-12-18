@@ -141,21 +141,28 @@ test('the open state is remembered for the next reader, and the panel waits for 
  const c=fixture();await c.sync();await settle();assert.equal(c.panel().hidden,true,'closed until opened');c.stop();
 });
 
+const ALL_TABS=['ask','marks','explain','comments','cites','note','quiz','translate','listen'];
 test('every button in the panel says what it does, and nothing that plays, calls or writes is a view button',async()=>{
  const f=fixture();await f.open();
- for(const id of ['ask','translate','listen']){f.press(f.panel().querySelector(`[data-tab="${id}"]`));await settle();}
+ assert.deepEqual([...f.panel().querySelectorAll('.sc-ra-tabs [data-tab]')].map(b=>b.getAttribute('data-tab')),ALL_TABS,'the nine tabs, in this order');
+ for(const id of ALL_TABS){f.press(f.panel().querySelector(`[data-tab="${id}"]`));await settle();}
  assert.deepEqual(ReaderAssist.unmarkedButtons(f.panel()).map(b=>b.textContent||b.getAttribute('aria-label')),[]);
  const marks=Object.fromEntries([...f.panel().querySelectorAll('button')].map(b=>[(b.textContent.trim()||b.getAttribute('aria-label')||b.title),b.getAttribute('data-safe')?'safe':b.getAttribute('data-opens')?'opens:'+b.getAttribute('data-opens'):'writes:'+b.getAttribute('data-writes')]));
  assert.equal(marks['Make summary'],'opens:ai');assert.equal(marks['Send'],'opens:ai');assert.equal(marks['Translate all'],'opens:ai');assert.equal(marks['From this page'],'opens:ai');
  assert.equal(marks['Add to memo'],'writes:memo');assert.equal(marks['Save as note'],'writes:note');assert.equal(marks['Clear conversation'],'writes:cache');
  assert.equal(marks['Read body only'],'opens:audio');assert.equal(marks['Next sentence'],'opens:audio');assert.equal(marks['Refresh usage'],'opens:network');
- for(const b of f.panel().querySelectorAll('[data-safe="view"]'))assert.doesNotMatch(b.textContent+b.title,/Make summary|Send|Translate|Read aloud|memo|note/i,'a view button must not be one of the others');
+ // A tab (and its twin on the folded rail) only shows a pane, and the 노트 tab is named for what it shows: these are
+ // held to showing their pane and nothing else (the next test presses every one and counts what went out).
+ const shows=b=>b.getAttribute('role')==='tab'||b.hasAttribute('data-rail-tab');
+ for(const b of f.panel().querySelectorAll('[data-safe="view"]'))if(!shows(b))assert.doesNotMatch(b.textContent+b.title,/Make summary|Send|Translate|Read aloud|memo|note/i,'a view button must not be one of the others');
+ assert.deepEqual([...f.panel().querySelectorAll('[data-safe="view"]')].filter(shows).map(b=>b.getAttribute('data-tab')||b.getAttribute('data-rail-tab')),[...ALL_TABS,...ALL_TABS],'the rail lists the same nine');
  f.stop();
 });
 
 test('opening the panel, switching tabs and syncing for a while sends nothing and speaks nothing',async()=>{
  const f=fixture();await f.open();
- for(const id of ['translate','listen','ask']){f.press(f.panel().querySelector(`[data-tab="${id}"]`));await settle();}
+ for(const id of ['marks','explain','comments','cites','note','quiz','translate','listen','ask']){f.press(f.panel().querySelector(`[data-tab="${id}"]`));await settle();}
+ for(const b of f.panel().querySelectorAll('[data-rail-tab]')){f.press(b);await settle();}
  for(let i=0;i<5;i++)await f.sync();
  assert.deepEqual(f.requests.filter(r=>!r.url.endsWith('.css')),[],'no AI, no translator');
  assert.deepEqual(f.synth.log,[]);
@@ -338,7 +345,7 @@ test('losing focus mid-word does not arm a clear that eats the next question',as
 test('the five quick prompts exist; the one about my research sends the memo and tags, the others do not',async()=>{
  const f=fixture();await f.open();
  const chips=[...f.panel().querySelectorAll('.sc-ra-chip')].map(b=>b.textContent.trim());
- assert.deepEqual(chips,['Central claim','Methods summary','Limitations','Explain this figure','Related to my research?','3-line summary','Glossary']);
+ assert.deepEqual(chips,['Central claim','Methods summary','Limitations','Explain this figure','Related to my research?'],'the 3-line summary and the glossary have their own cards above (0.59.71)');
  f.remarks.set(10,'I engineer thermostable enzymes.');
  f.press(f.byText('Central claim'));await settle(20);
  assert.doesNotMatch(f.requests.find(r=>r.body).body.messages[0].content,/OWN NOTES/);
@@ -2018,9 +2025,12 @@ test('an answer\'s follow-up questions become chips under it; one press asks it;
 test('"AI에게 묻기" in the selection popup asks about the selected text with its page; without a selection it is not offered',async()=>{
  const f=fixture();await f.sync();
  const made=[];f.service.selectionPopup({reader:f.reader,doc:f.doc,params:{annotation:{text:'Variant M7 retained 80 percent activity',position:{pageIndex:3,rects:[[80,664,200,676]]}}},append:(...n)=>made.push(...n)});
- assert.equal(made.length,3);assert.equal(made[1].textContent,'Listen from here');
+ assert.equal(made.length,3);assert.equal(made[2].textContent,'Listen from here');
  assert.deepEqual([...made[0].querySelectorAll('button')].map(b=>b.textContent),['Explain','Translation','Ask'],'the row that answers beside the selection comes first');
- const ask=made[2];assert.equal(ask.textContent,'Ask AI');assert.equal(ask.getAttribute('data-opens'),'ai');assert.equal(ask.getAttribute('data-tabstop'),'1');
+ // 0.59.71: the second row is the selection's other tools (주석 · 복사 · AI에게 묻기), one tab stop for the three.
+ assert.deepEqual([...made[1].querySelectorAll('button')].map(b=>b.textContent),['Comment','Copy','Ask AI']);
+ assert.equal(made[1].getAttribute('data-tabstop'),'1');
+ const ask=made[1].querySelector('.sc-ra-selection-ask');assert.equal(ask.textContent,'Ask AI');assert.equal(ask.getAttribute('data-opens'),'ai');assert.equal(ask.getAttribute('tabindex'),'-1');
  f.aiReplies.push('It is the main result (Results, p. 4).');
  ask.dispatchEvent(new f.win.Event('click'));await settle(40);
  assert.equal(f.panel().hidden,false,'the panel opens on the conversation');
@@ -2851,7 +2861,7 @@ const pageThreeOnScreen=f=>{
 };
 const drawablePdf=f=>{f.core._primaryView._iframeWindow.PDFViewerApplication={pdfDocument:{numPages:10,getPage:async()=>({view:[0,0,612,792],rotate:0,getViewport:({scale})=>({width:612*scale,height:792*scale}),render:()=>({promise:Promise.resolve()})})}};};
 
-test('설명 on a selection answers in a card over the paper: the passage goes with its page, the panel stays shut and nothing is saved',async()=>{
+test('설명 on a selection answers in a card over the paper: the passage goes with its page, the panel stays shut and the saved conversation is untouched',async()=>{
  const f=fixture();await f.sync();
  const made=popupFor(f),row=made[0];
  assert.equal(row.getAttribute('role'),'group');assert.equal(row.getAttribute('data-tabstop'),'1','one tab stop for the three');
@@ -2873,6 +2883,7 @@ test('설명 on a selection answers in a card over the paper: the passage goes w
  assert.deepEqual([...card.querySelectorAll('.sc-ra-followups button')].map(b=>b.textContent.trim()),['How was activity measured?','What limits it?']);
  assert.equal(card.querySelector('.sc-ra-inline-note').textContent,'m1','who answered');
  assert.deepEqual(f.sessionOf().data.chat,[],'the saved conversation is untouched');
+ assert.equal(f.sessionOf().data.ex.length,1,'and the answer is kept for the 설명 tab (0.59.71)');
  assert.deepEqual(ReaderAssist.unmarkedButtons(card),[],'every button of the card says what it does');
  // A follow-up chip asks about the same passage, with the first exchange as history.
  f.aiReplies.push('By residual activity after a heat challenge (Methods, p. 3).');
@@ -3177,5 +3188,615 @@ test('an AI bridge from before 1.3.0 is named where an answer is asked for when 
  f.allPrefs.aiLocalModel='fable';
  f.press(f.panel().querySelector('[data-tab="translate"]'));await settle();f.press(f.panel().querySelector('[data-tab="ask"]'));await settle();
  assert.match(note(),/too old/,'a model the old bridge does not know');
+ f.stop();
+});
+
+/* ==== 0.59.71: the panel as a study desk. 하이라이트 · 설명 · 주석 · 인용 · 노트 · 퀴즈 beside AI · 번역 · 듣기, and the
+   selection tools. Every request below is the fixture's fake server; every annotation is the fake library's. ==== */
+const paneOf=(f,id)=>f.panel().querySelector(`[data-pane="${id}"]`);
+const goTab=async(f,id,n=20)=>{f.press(f.panel().querySelector(`[data-tab="${id}"]`));await settle(n);};
+const keysIn=root=>[...root.querySelectorAll('.sc-st-row')].map(x=>x.getAttribute('data-key'));
+const wait=ms=>new Promise(r=>realSetTimeout(r,ms));
+const typeIn=(f,box,text)=>{box.value=text;box.dispatchEvent(new f.win.Event('input',{bubbles:true}));};
+/* An annotation as Zotero hands it over: `top` is how far down its page it starts. */
+const mark=(key,type,text,comment,color,pageIndex,top,added)=>({key,annotationType:type,annotationText:text,annotationComment:comment,annotationColor:color,annotationPageLabel:String(pageIndex+1),
+ annotationSortIndex:String(pageIndex).padStart(5,'0')+'|000000|'+String(top).padStart(5,'0'),annotationPosition:JSON.stringify({pageIndex,rects:[[72,780-top,372,792-top]]}),dateAdded:added,dateModified:added});
+/* The PDF's annotations, and the three calls that write one, find one and erase one. */
+const withAnnotations=(f,list=[])=>{
+ const store=list.slice(),saved=[],erased=[];let n=0;
+ const attachment=f.Z.Items.get(11);
+ attachment.getAnnotations=()=>store.filter(a=>!a.deleted);attachment.isEditable=()=>true;
+ f.Z.DataObjectUtilities={generateKey:()=>'KEY'+String(++n).padStart(5,'0')};
+ f.Z.Annotations={saveFromJSON:async(target,json)=>{
+  assert.equal(target,attachment,'written on this PDF');saved.push(JSON.parse(JSON.stringify(json)));
+  const at='2026-12-18 10:00:'+String(n).padStart(2,'0');
+  const item={key:json.key,annotationType:json.type,annotationText:json.text||'',annotationComment:json.comment||'',annotationColor:json.color,annotationPageLabel:json.pageLabel||'',annotationSortIndex:json.sortIndex,
+   annotationPosition:JSON.stringify(json.position),dateAdded:at,dateModified:at,isEditable:()=>true,async eraseTx(){erased.push(item.key);item.deleted=true;}};
+  store.push(item);return item;}};
+ f.Z.Items.getByLibraryAndKey=(library,key)=>(library===1&&store.find(a=>a.key===key))||null;
+ return {store,saved,erased,attachment};
+};
+/* Ten sentences of body, long enough to be worth marking. */
+const longPaper=()=>{const p=paper();
+ p.sections[0].paragraphs=[para(0,'DNA polymerases drive the polymerase chain reaction.','Thermal stability limits how fast a cycle can run.','No polymerase so far keeps its activity above 95 C for long.')];
+ p.sections[1].paragraphs=[para(2,'Libraries were screened by compartmentalised self-replication.','Kinetics were measured at 72 C with a fluorescent primer.','Each variant was purified to homogeneity before the assay.')];
+ p.sections[2].paragraphs=[para(3,'Variant M7 retained 80 percent activity after 30 minutes at 95 C.','Its half-life at 97 C was four times that of the wild type.','Fidelity was unchanged within the error of the measurement.','We did not test templates longer than two kilobases.')];
+ return p;};
+const citingPaper=()=>({title:'Dual ATPase-activated MANTIS',abstract:'We characterise MANTIS.',
+ sections:[
+  {heading:'Introduction',level:1,page:2,kind:'body',paragraphs:[para(2,'Antiviral systems [1] are widespread in bacteria and archaea.')]},
+  {heading:'Results',level:1,page:4,kind:'body',paragraphs:[para(4,'Activity depends on MtsA as predicted by earlier tools [1, 2].')]}],
+ captions:[],references:[{page:7,text:'1. Tesson, F. et al. Systematic view of antiviral systems. Nat. Commun. 13, 2561 (2022).'},{page:7,text:'2. Payne, L. J. et al. PADLOC web server. Nucleic Acids Res. 49 (2021). https://doi.org/10.1093/nar/gkab883'}],
+ footnotes:[],skipped:{headers:[],footers:[],pageNumbers:[],equations:[],tables:[],other:[]},stats:{pages:10}});
+
+test('0.59.71 the panel is nine tabs, each named for a screen reader; the player lives on 듣기, and a strip too narrow for its labels shows icons, with the chosen tab named while there is room',async()=>{
+ const f=fixture();await f.open();
+ const bar=f.panel().querySelector('.sc-ra-tabs'),tabs=[...bar.querySelectorAll('[role="tab"]')],texts=[...bar.querySelectorAll('.sc-ra-tab-text')];
+ assert.deepEqual(tabs.map(b=>b.getAttribute('data-tab')),ALL_TABS);
+ assert.deepEqual(texts.map(n=>n.textContent),['AI','Highlight','Explain','Annotations','Cited','Notes','Quiz','Translation','Listen']);
+ assert.deepEqual(tabs.map(b=>b.getAttribute('aria-label')),['With AI: 3-line summary · keyword glossary · summary · chat','Highlights and auto-highlight','Explanations received, and explaining a region','Comments left on the PDF',
+  'Citation cards: the works this paper cites','Reading notes','Comprehension quiz','Paragraph translation','Listening and the sentence list']);
+ for(const b of tabs)assert.equal(b.title,b.getAttribute('aria-label'),'the tooltip says the same');
+ assert.deepEqual([...f.panel().querySelectorAll('[data-pane]')].map(p=>p.getAttribute('data-pane')),ALL_TABS,'one pane each');
+ assert.equal(f.panel().querySelectorAll('.sc-ra-player').length,1);assert.ok(paneOf(f,'listen').querySelector('.sc-ra-player'),'the player is on 듣기');
+ for(const id of ALL_TABS){await goTab(f,id,6);assert.deepEqual([...f.panel().querySelectorAll('[data-pane]')].filter(p=>!p.hidden).map(p=>p.getAttribute('data-pane')),[id]);assert.equal(f.runtime.cache.readerAssist.tab,id);}
+ // Not laid out (linkedom measures nothing): nothing is decided.
+ assert.equal(bar.hasAttribute('data-compact'),false);
+ Object.defineProperty(bar,'clientWidth',{value:344,configurable:true});
+ for(const n of texts){Object.defineProperty(n,'clientWidth',{value:30,configurable:true});Object.defineProperty(n,'scrollWidth',{value:30,configurable:true});}
+ await goTab(f,'marks');assert.equal(bar.hasAttribute('data-compact'),false,'every label fits');
+ Object.defineProperty(texts[3],'scrollWidth',{value:52,configurable:true});
+ await goTab(f,'explain');assert.equal(bar.getAttribute('data-compact'),'true','one label cut short is enough: icons, and the chosen tab\'s name');
+ Object.defineProperty(bar,'scrollWidth',{value:380,configurable:true});
+ await goTab(f,'comments');assert.equal(bar.getAttribute('data-compact'),'tight','not even that fits: the icons alone');
+ Object.defineProperty(bar,'scrollWidth',{value:344,configurable:true});
+ Object.defineProperty(texts[3],'scrollWidth',{value:30,configurable:true});
+ await goTab(f,'note');assert.equal(bar.hasAttribute('data-compact'),false,'and the labels come back when there is room');
+ f.stop();
+});
+
+test('0.59.71 an empty tab says what fills it; a button that needs an AI, a writable library or a longer paper says which is missing and sends nothing',async()=>{
+ const f=fixture({prefs:{aiEndpoint:'',aiModel:''}});await f.open();
+ const a=withAnnotations(f);
+ const empty=async id=>{await goTab(f,id);return [...paneOf(f,id).querySelectorAll('.sc-st-empty')].map(n=>n.textContent);};
+ assert.deepEqual(await empty('marks'),['No highlights yet. Select text in the PDF and press a colour, or start auto-highlight above.']);
+ assert.deepEqual(await empty('explain'),['No explanations yet.']);
+ assert.deepEqual(await empty('comments'),['No comments yet.']);
+ await goTab(f,'cites',40);assert.equal(paneOf(f,'cites').querySelectorAll('.sc-st-cite').length,1,'the paper\'s one reference');
+ // No AI: the line under the button already says so, and a press changes nothing but its colour.
+ await goTab(f,'marks');
+ const status=paneOf(f,'marks').querySelector('.sc-st-auto [role="status"]'),idle=status.textContent;
+ assert.ok(idle.length>20);assert.doesNotMatch(idle,/Nothing is sent until you press/);
+ f.press(f.byText('Start auto-highlight',paneOf(f,'marks')));await settle(40);
+ assert.equal(status.textContent,idle);assert.equal(status.getAttribute('data-error'),'true');assert.deepEqual(a.saved,[]);
+ await goTab(f,'quiz');f.press(f.byText('Make a quiz',paneOf(f,'quiz')));await settle(40);
+ assert.equal(paneOf(f,'quiz').querySelector('.sc-st-quizcard [role="status"]').textContent,idle);assert.ok(!f.sessionOf().data.quiz);
+ await goTab(f,'ask');f.press(f.byText('Make 3-line summary',paneOf(f,'ask')));await settle(40);
+ assert.equal(paneOf(f,'ask').querySelector('[data-brief="tldr"] .sc-ra-error').textContent,idle);
+ assert.equal(aiBodies(f).length,0);
+ f.stop();
+ // An AI, but nowhere to write an annotation: said before anything is sent.
+ const g=fixture({structured:longPaper()});await g.open();await goTab(g,'marks');
+ const line=()=>paneOf(g,'marks').querySelector('.sc-st-auto [role="status"]').textContent,start=g.byText('Start auto-highlight',paneOf(g,'marks'));
+ g.press(start);await settle(40);
+ assert.equal(line(),'This Zotero cannot create annotations.');
+ withAnnotations(g).attachment.isEditable=()=>false;
+ g.press(start);await settle(40);
+ assert.equal(line(),'This library is read-only, so the annotation cannot be saved.');
+ assert.equal(aiBodies(g).length,0);
+ g.stop();
+ // A body too short to choose from.
+ const h=fixture();await h.open();await goTab(h,'marks');withAnnotations(h);
+ h.press(h.byText('Start auto-highlight',paneOf(h,'marks')));await settle(60);
+ assert.equal(paneOf(h,'marks').querySelector('.sc-st-auto [role="status"]').textContent,'No sentences to mark were found in the body.');
+ assert.equal(aiBodies(h).length,0);
+ h.stop();
+});
+
+test('0.59.71 오토 하이라이트 sends the body once as numbered sentences and marks what the model picked as Zotero highlights in the colour of their category; 지우기 takes back only its own',async()=>{
+ const f=fixture({structured:longPaper()});await f.open();await goTab(f,'marks');
+ const a=withAnnotations(f),pane=paneOf(f,'marks'),status=()=>pane.querySelector('.sc-st-auto [role="status"]').textContent;
+ const run=f.byText('Start auto-highlight',pane),clear=pane.querySelector('.sc-st-auto button[data-writes="library"]');
+ assert.equal(run.getAttribute('data-opens'),'ai');assert.match(status(),/^Nothing is sent until you press\./);
+ assert.equal(clear.hidden,true,'nothing of its own to take back yet');
+ assert.deepEqual([...pane.querySelectorAll('.sc-st-cat')].map(b=>[b.textContent.trim(),b.getAttribute('aria-pressed')]),[["What's new",'true'],['Methods','true'],['Result','true'],['Limitations','true']]);
+ f.aiReplies.push('1 new\n4 method\n7 result\n10 limit\n99 result');
+ f.press(run);await settle(80);
+ const bodies=aiBodies(f);assert.equal(bodies.length,1,'one request');
+ assert.match(bodies[0].messages[0].content,/Choose between 3 and 3 sentences/,'a short paper is asked for few');
+ assert.match(bodies[0].messages[1].content,/^TITLE: Thermostable polymerase evolution\n\n## Introduction \(p\. 1\)\n\[1\] DNA polymerases drive the polymerase chain reaction\./);
+ assert.match(bodies[0].messages[1].content,/## Results \(p\. 4\)\n\[7\] Variant M7 retained/);
+ assert.doesNotMatch(bodies[0].messages[1].content,/Smith 2020/,'the reference list is not sent');
+ const rect=[[72,680,372,692]];
+ assert.deepEqual(a.saved,[
+  {key:'KEY00001',type:'highlight',color:'#a28ae5',comment:"What's new · Auto-highlight",text:'DNA polymerases drive the polymerase chain reaction.',pageLabel:'1',sortIndex:'00000|000000|00100',position:{pageIndex:0,rects:rect}},
+  {key:'KEY00002',type:'highlight',color:'#2ea8e5',comment:'Methods · Auto-highlight',text:'Libraries were screened by compartmentalised self-replication.',pageLabel:'3',sortIndex:'00002|000000|00100',position:{pageIndex:2,rects:rect}},
+  {key:'KEY00003',type:'highlight',color:'#5fb236',comment:'Result · Auto-highlight',text:'Variant M7 retained 80 percent activity after 30 minutes at 95 C.',pageLabel:'4',sortIndex:'00003|000000|00100',position:{pageIndex:3,rects:rect}}],
+  'the first three named, in PDF coordinates: the fourth is over what was asked for, and there is no sentence 99');
+ assert.equal(status(),"Marked 3 highlights. (What's new 1 · Methods 1 · Result 1)");
+ const hl=f.sessionOf().data.hl;
+ assert.deepEqual(Object.keys(hl.keys),['KEY00001','KEY00002','KEY00003']);assert.equal(hl.keys.KEY00003.cat,'result');assert.equal(hl.last.made,3);assert.equal(hl.last.model,'m1');
+ // The list under it shows them, each under its category, and the colours in use become filters named the same.
+ assert.deepEqual(keysIn(pane),['KEY00001','KEY00002','KEY00003']);
+ assert.equal(pane.querySelector('.sc-st-listcard .sc-ra-h3').textContent,'Highlights · 3');
+ assert.deepEqual([...pane.querySelectorAll('.sc-st-row .sc-st-kind')].map(n=>n.textContent),["What's new",'Methods','Result']);
+ assert.equal(pane.querySelector('.sc-st-row .sc-st-comment'),null,'the label it wrote is the row\'s kind already, not repeated under it');
+ assert.deepEqual([...pane.querySelectorAll('.sc-st-color')].map(b=>b.title),["What's new",'Methods','Result']);
+ // Its own label is not a comment of the reader's.
+ await goTab(f,'comments');assert.deepEqual(keysIn(paneOf(f,'comments')),[]);await goTab(f,'marks');
+ // Asked again: what is already highlighted is left as it is.
+ f.aiReplies.push('1 new\n4 method\n7 result');
+ f.press(run);await settle(80);
+ assert.equal(a.saved.length,3);assert.equal(status(),'No new sentences were marked. Skipped 3 that were already highlighted or could not be placed.');
+ // 지우기: the first press says what the second will do.
+ assert.equal(clear.hidden,false);assert.equal(clear.textContent.trim(),'Clear 3 auto-highlights');
+ f.press(clear);await settle(5);
+ assert.deepEqual(a.erased,[]);assert.equal(status(),'Press again to remove 3 auto-highlights from the PDF. This cannot be undone.');assert.equal(clear.textContent.trim(),'Confirm: clear 3');
+ a.store.find(x=>x.key==='KEY00002').annotationComment='My own words on the screen';
+ f.press(clear);await settle(20);
+ assert.deepEqual(a.erased,['KEY00001','KEY00003'],'the one the reader has written on is theirs now');
+ assert.equal(status(),'Removed 2 auto-highlights. Kept 1 whose comment was changed or that could not be removed.');
+ assert.deepEqual(f.sessionOf().data.hl.keys,{});assert.equal(clear.hidden,true);
+ assert.deepEqual(keysIn(pane),['KEY00002']);assert.equal(pane.querySelector('.sc-st-row .sc-st-kind').textContent,'Highlight');
+ assert.equal(pane.querySelector('.sc-st-row .sc-st-comment').textContent,'My own words on the screen');
+ await goTab(f,'comments');assert.deepEqual(keysIn(paneOf(f,'comments')),['KEY00002'],'and it is a comment now');
+ assert.deepEqual(ReaderAssist.unmarkedButtons(f.panel()),[]);
+ f.stop();
+});
+
+test('0.59.71 only the chosen categories are asked for, the amount is the reader\'s, and both are remembered',async()=>{
+ const state={};
+ const f=fixture({structured:longPaper(),runtimeState:state});await f.open();await goTab(f,'marks');
+ const a=withAnnotations(f),pane=paneOf(f,'marks'),cat=id=>pane.querySelector(`.sc-st-cat[data-cat="${id}"]`);
+ f.press(cat('method'));await settle(5);f.press(cat('limit'));await settle(5);
+ assert.deepEqual(state.readerAssist.study.cats,['new','result']);assert.equal(cat('method').getAttribute('aria-pressed'),'false');
+ f.press(f.byText('More',pane));await settle(5);assert.equal(state.readerAssist.study.density,'high');
+ f.aiReplies.push('4 method\n7 result');
+ f.press(f.byText('Start auto-highlight',pane));await settle(80);
+ const system=aiBodies(f)[0].messages[0].content;
+ assert.match(system,/^- new: /m);assert.match(system,/^- result: /m);assert.doesNotMatch(system,/^- (method|limit): /m);
+ assert.deepEqual(a.saved.map(x=>x.color),['#5fb236'],'a category that was switched off is not marked even when the model names it');
+ // With none chosen there is nothing to ask for.
+ f.press(cat('new'));await settle(5);f.press(cat('result'));await settle(5);
+ assert.equal(f.byText('Start auto-highlight',pane).disabled,true);
+ f.stop();
+ const g=fixture({structured:longPaper(),runtimeState:state});await g.open();await goTab(g,'marks');
+ assert.deepEqual([...paneOf(g,'marks').querySelectorAll('.sc-st-cat')].map(b=>b.getAttribute('aria-pressed')),['false','false','false','false'],'as it was left');
+ assert.equal(g.byText('More',paneOf(g,'marks')).getAttribute('aria-pressed'),'true');
+ g.stop();
+});
+
+test('0.59.71 the 하이라이트 and 주석 tabs list what is on the PDF: filtered by colour, source and words, ordered, copied out, kept in step with the PDF, and each row a way back to its place',async()=>{
+ const f=fixture();
+ const a=withAnnotations(f,[
+  mark('A','highlight','Variant M7 retained 80 percent activity','check this against Fig. 2','#ffd400',3,100,'2026-01-02 09:00:00'),
+  mark('B','highlight','Kinetics were measured at 72 C','','#5fb236',2,116,'2026-01-03 09:00:00'),
+  mark('C','underline','DNA polymerases drive PCR','','#ff6666',0,100,'2026-01-01 09:00:00'),
+  mark('D','note','','a sticky note','#ffd400',4,50,'2026-01-04 09:00:00'),
+  mark('E','image','','','#ffd400',5,50,'2026-01-05 09:00:00')]);
+ await f.open();await goTab(f,'marks');
+ const pane=paneOf(f,'marks'),title=()=>pane.querySelector('.sc-st-listcard .sc-ra-h3').textContent;
+ assert.deepEqual(keysIn(pane),['C','B','A'],'in the order of the paper; a note and an area are not highlights');
+ assert.equal(title(),'Highlights · 3');
+ assert.deepEqual([...pane.querySelectorAll('.sc-st-row .sc-st-kind')].map(n=>n.textContent),['Underline','Highlight','Highlight']);
+ assert.equal(pane.querySelector('[data-key="A"] .sc-st-comment').textContent,'check this against Fig. 2');
+ assert.equal(pane.querySelector('[data-key="B"] .sc-st-comment'),null);
+ // The colours in use, with how many of each: pressing one shows only that colour.
+ const colors=()=>[...pane.querySelectorAll('.sc-st-color')];
+ assert.deepEqual(colors().map(b=>[b.textContent.trim(),b.getAttribute('aria-pressed')]),[['1','false'],['1','false'],['1','false']]);
+ assert.ok(colors().every(b=>/^Show only /.test(b.getAttribute('aria-label'))));
+ f.press(colors()[1]);await settle(5);
+ assert.deepEqual(keysIn(pane),['B']);assert.equal(title(),'Highlights · 1/3');assert.equal(colors()[1].getAttribute('aria-pressed'),'true');
+ f.press(colors()[1]);await settle(5);assert.deepEqual(keysIn(pane),['C','B','A']);
+ // Order, remembered.
+ f.press(f.byText('Newest first',pane));await settle(10);
+ assert.deepEqual(keysIn(pane),['B','A','C']);assert.equal(f.runtime.cache.readerAssist.study.sort,'new');
+ f.press(f.byText('Oldest first',pane));await settle(10);assert.deepEqual(keysIn(pane),['C','A','B']);
+ f.press(f.byText('Paper order',pane));await settle(10);assert.deepEqual(keysIn(pane),['C','B','A']);
+ // Who made it: nothing here is the auto-highlight's.
+ f.press(f.byText('Automatic',pane));await settle(10);
+ assert.deepEqual(keysIn(pane),[]);assert.equal(pane.querySelector('.sc-st-list .sc-st-empty').textContent,'No highlights match.');
+ f.press(f.byText('By hand',pane));await settle(10);assert.deepEqual(keysIn(pane),['C','B','A']);
+ f.press(f.byText('All',pane));await settle(10);
+ // Words, in any order, a moment after the typing stops.
+ const box=pane.querySelector('.sc-st-search');assert.equal(box.getAttribute('aria-label'),'Search highlights');
+ typeIn(f,box,'72 kinetics');assert.deepEqual(keysIn(pane),['C','B','A'],'not on every key');
+ await wait(220);await settle(5);assert.deepEqual(keysIn(pane),['B']);
+ typeIn(f,box,'');await wait(220);await settle(5);assert.deepEqual(keysIn(pane),['C','B','A']);
+ // Out of the panel: Markdown, CSV, a child note.
+ f.press(f.byText('Copy as Markdown',pane));await settle(5);
+ assert.equal(f.copied.at(-1),'# Thermostable polymerase evolution\n\n> DNA polymerases drive PCR (Underline, p. 1)\n\n> Kinetics were measured at 72 C (Highlight, p. 3)\n\n> Variant M7 retained 80 percent activity (Highlight, p. 4)\n\ncheck this against Fig. 2\n');
+ f.press(f.byText('Copy as CSV',pane));await settle(5);
+ assert.deepEqual(f.copied.at(-1).split('\r\n').slice(0,2),['page,type,label,color,text,comment,added','1,underline,Underline,#ff6666,DNA polymerases drive PCR,,2026-01-01 09:00:00']);
+ f.press(f.byText('Save as a child note',pane));await settle(10);
+ assert.equal(f.notes.at(-1).id,10);assert.match(f.notes.at(-1).html,/Variant M7 retained 80 percent activity/);assert.match(f.notes.at(-1).html,/check this against Fig\. 2/);
+ // Back to the place: the annotation itself, by its key.
+ f.press(pane.querySelector('[data-key="A"] .sc-st-quote'));await settle(5);
+ assert.deepEqual(f.navs.at(-1),{annotationID:'A'});
+ const chip=pane.querySelector('[data-key="B"] .sc-ref-chip');assert.equal(chip.textContent,'p. 3');assert.equal(chip.getAttribute('aria-label'),'Go to p. 3');
+ f.press(chip);await settle(5);assert.deepEqual(f.navs.at(-1),{annotationID:'B'});
+ // A highlight made in the PDF shows up at the next tick, without a press.
+ a.store.push(mark('F','highlight','Thermal stability limits cycling speed','','#ffd400',0,116,'2026-01-06 09:00:00'));
+ await f.sync();
+ assert.deepEqual(keysIn(pane),['C','F','B','A']);assert.equal(title(),'Highlights · 4');
+ // 주석: what carries the reader's own words.
+ await goTab(f,'comments');
+ const notes=paneOf(f,'comments');
+ assert.deepEqual(keysIn(notes),['A','D'],'a commented highlight and a note');
+ assert.equal(notes.querySelector('.sc-ra-h3').textContent,'Annotations · 2');
+ assert.equal(notes.querySelector('[data-key="D"] .sc-st-quote'),null,'a note has none of the paper\'s text to show');
+ assert.equal(notes.querySelector('[data-key="D"] .sc-st-kind').textContent,'Note');assert.equal(notes.querySelector('[data-key="D"] .sc-st-comment').textContent,'a sticky note');
+ f.press(notes.querySelector('[data-key="D"] .sc-ref-chip'));await settle(5);assert.deepEqual(f.navs.at(-1),{annotationID:'D'},'its page chip goes to it');
+ f.press(f.byText('Newest first',notes));await settle(10);assert.deepEqual(keysIn(notes),['D','A']);
+ typeIn(f,notes.querySelector('.sc-st-search'),'sticky');await wait(220);await settle(5);
+ assert.deepEqual(keysIn(notes),['D']);assert.equal(notes.querySelector('.sc-ra-h3').textContent,'Annotations · 1/2');
+ f.press(f.byText('Copy as Markdown',notes));await settle(5);
+ assert.equal(f.copied.at(-1),'# Thermostable polymerase evolution\n\n- Note, p. 5\n\na sticky note\n');
+ a.store.find(x=>x.key==='B').annotationComment='added in the PDF';a.store.find(x=>x.key==='B').dateModified='2026-01-07 09:00:00';
+ typeIn(f,notes.querySelector('.sc-st-search'),'');await wait(220);await f.sync();
+ assert.deepEqual(keysIn(notes),['D','B','A'],'newest first, and the new comment is there');
+ assert.deepEqual(ReaderAssist.unmarkedButtons(f.panel()),[]);
+ f.stop();
+});
+
+test('0.59.71 주석 달기 on a selection saves the reader\'s own words as a highlight that carries them: no AI is asked, the card says so and goes away, and a failure keeps the words',async()=>{
+ const f=fixture({holdTimers:true});await f.sync();
+ const a=withAnnotations(f);
+ const made=popupFor(f),tools=made[1],tool=tools.querySelector('[data-tool="comment"]');
+ assert.equal(tool.getAttribute('data-writes'),'library');assert.equal(tool.title,'Leave your own comment on the selection as an annotation');
+ f.press(tool);await settle(20);
+ const card=cardOf(f),send=card.querySelector('.sc-ra-send'),input=card.querySelector('.sc-ra-input'),line=()=>card.querySelector('.sc-ra-inline-note').textContent;
+ assert.equal(card.hidden,false);assert.equal(f.panel().hidden,true,'the panel is left shut');
+ assert.equal(card.querySelector('.sc-ra-inline-title').textContent,'Comment');assert.equal(card.querySelector('.sc-ra-inline-quote').textContent,M7.text);
+ assert.equal(send.getAttribute('data-writes'),'library');assert.equal(send.hasAttribute('data-opens'),false,'this press writes; it asks nobody');
+ assert.equal(send.getAttribute('aria-label'),'Save comment');assert.equal(input.getAttribute('data-placeholder'),'Write your comment on this part');assert.equal(input.getAttribute('aria-label'),'Comment text');
+ assert.equal(line(),'Enter saves. The selected text becomes a highlight carrying this comment.');
+ assert.equal(send.disabled,true,'nothing to save yet');
+ assert.deepEqual(ReaderAssist.unmarkedButtons(card),[]);
+ // A read-only library: said in the card, with the words still in the box.
+ a.attachment.isEditable=()=>false;
+ typeInCard(f,'Compare with the wild type in Fig. 2.');assert.equal(send.disabled,false);
+ f.press(send);await settle(30);
+ assert.equal(line(),'This library is read-only, so the annotation cannot be saved.');assert.equal(input.textContent,'Compare with the wild type in Fig. 2.');assert.deepEqual(a.saved,[]);
+ a.attachment.isEditable=()=>true;
+ const enter=new f.win.Event('keydown',{bubbles:true,cancelable:true});Object.assign(enter,{key:'Enter',shiftKey:false,isComposing:false,keyCode:13});
+ input.dispatchEvent(enter);await settle(30);
+ assert.deepEqual(a.saved,[{key:'KEY00001',type:'highlight',color:'#ffd400',comment:'Compare with the wild type in Fig. 2.',text:M7.text,pageLabel:'4',sortIndex:M7.sortIndex,position:M7.position}]);
+ assert.equal(aiBodies(f).length,0,'no AI is asked');
+ assert.equal(line(),'Saved as an annotation. It shows at that place in the PDF.');assert.equal(input.textContent,'');assert.equal(card.hidden,false,'long enough to be read');
+ await f.fire();assert.equal(card.hidden,true,'then it goes away by itself');
+ assert.deepEqual(f.sessionOf().data.ex||[],[],'a comment is not an explanation');
+ // It is on the 주석 tab, and the next card is an ordinary one again.
+ await f.open();await goTab(f,'comments');
+ assert.deepEqual(keysIn(paneOf(f,'comments')),['KEY00001']);assert.equal(paneOf(f,'comments').querySelector('.sc-st-comment').textContent,'Compare with the wild type in Fig. 2.');
+ doKind(f,popupFor(f),'ask');await settle(20);
+ assert.equal(send.getAttribute('data-opens'),'ai');assert.equal(send.hasAttribute('data-writes'),false);assert.equal(send.getAttribute('aria-label'),'Send');
+ // 복사 copies what was selected and says so on the button.
+ const again=popupFor(f)[1],copy=again.querySelector('[data-tool="copy"]');
+ assert.equal(copy.getAttribute('data-safe'),'view');
+ f.press(copy);await settle(5);
+ assert.equal(f.copied.at(-1),M7.text);assert.equal(copy.textContent.trim(),'Copied');
+ f.stop();
+});
+
+test('0.59.71 every answer of the card is kept with the paper and listed on the 설명 tab, where it is searched, copied, taken up again or removed',async()=>{
+ const f=fixture();await f.sync();
+ f.aiReplies.push('It is the headline result (Results, p. 4).');
+ doKind(f,popupFor(f),'explain');await settle(60);
+ let kept=f.sessionOf().data.ex;
+ assert.equal(kept.length,1);
+ assert.deepEqual([kept[0].kind,kept[0].page,kept[0].text,kept[0].sortIndex,kept[0].color],['explain',4,M7.text,M7.sortIndex,M7.color]);assert.deepEqual(kept[0].position,M7.position);
+ assert.deepEqual(kept[0].thread.map(m=>[m.role,!!m.auto]),[['user',true],['assistant',false]]);assert.equal(kept[0].thread[1].content,'It is the headline result (Results, p. 4).');
+ // A translation is kept the same way, under its own record.
+ doKind(f,popupFor(f,{...M7,text:'Kinetics were measured at 72 C.'}),'translate');await settle(60);
+ kept=f.sessionOf().data.ex;
+ assert.deepEqual(kept.map(r=>r.kind),['translate','explain'],'the newest first');assert.equal(kept[0].thread.at(-1).kind,'translation');
+ escape(f);
+ await f.open();await goTab(f,'explain');
+ const pane=paneOf(f,'explain'),cards=()=>[...pane.querySelectorAll('.sc-st-ex')],title=()=>pane.querySelector('.sc-ra-h3').textContent;
+ assert.equal(title(),'Explanations · 2');
+ assert.deepEqual(cards().map(c=>c.querySelector('.sc-st-kind').textContent),['Translation','Explain']);
+ const first=cards()[1];
+ assert.equal(first.querySelector('.sc-st-quote-text').textContent,M7.text);assert.match(first.querySelector('.sc-ra-md').textContent,/headline result/);
+ assert.equal(first.querySelector('.sc-st-asked'),null,'the standing question is not shown as if it had been typed');
+ assert.equal(first.querySelector('.sc-ref-chip').textContent,'p. 4');
+ assert.match(first.querySelector('.sc-ra-note').textContent,/^m1 · /,'who answered, and when');
+ // Words and kinds.
+ typeIn(f,pane.querySelector('.sc-st-search'),'headline');await wait(220);await settle(5);
+ assert.equal(cards().length,1);assert.equal(title(),'Explanations · 1/2');
+ typeIn(f,pane.querySelector('.sc-st-search'),'');await wait(220);await settle(5);
+ f.press(f.byText('Region',pane));await settle(5);
+ assert.equal(cards().length,0);assert.equal(pane.querySelector('.sc-st-empty').textContent,'No explanations match.');
+ f.press(f.byText('All',pane));await settle(5);
+ f.press(f.byText('Copy as Markdown',pane));await settle(5);
+ assert.match(f.copied.at(-1),/^# Thermostable polymerase evolution\n\n## “Kinetics were measured at 72 C\.” \(p\. 4\)\n\n/);assert.match(f.copied.at(-1),/## “Variant M7 retained 80 percent activity” \(p\. 4\)\n\nIt is the headline result \(Results, p\. 4\)\.\n$/);
+ f.press(f.byText('Copy answer',cards()[1]));await settle(5);assert.equal(f.copied.at(-1),'It is the headline result (Results, p. 4).');
+ f.press(f.byText('Save as a child note',cards()[1]));await settle(10);
+ assert.match(f.notes.at(-1).html,/headline result/);assert.match(f.notes.at(-1).html,/Variant M7 retained 80 percent activity/);
+ // 이어서 묻기 opens the card on that passage with what was said, and the next answer lengthens the same record.
+ f.press(f.byText('Ask a follow-up',cards()[1]));await settle(20);
+ const card=cardOf(f);
+ assert.equal(card.hidden,false);assert.equal(card.querySelector('.sc-ra-inline-title').textContent,'Explain');assert.equal(card.querySelector('.sc-ra-inline-quote').textContent,M7.text);
+ assert.match(card.querySelector('.sc-ra-inline-answer .sc-ra-md').textContent,/headline result/,'the earlier answer is there to read');
+ const before=aiBodies(f).length;
+ typeInCard(f,'Why 95 C?');f.aiReplies.push('PCR denatures at 95 C.');
+ f.press(card.querySelector('.sc-ra-send'));await settle(60);
+ assert.equal(aiBodies(f).length,before+1,'opening it sent nothing; the question did');
+ const body=aiBodies(f).at(-1);
+ assert.equal(body.messages.at(-1).content,'Why 95 C?');assert.match(body.messages[0].content,/SELECTED PASSAGE \(the reader selected this on p\. 4/);
+ assert.ok(body.messages.some(m=>m.role==='assistant'&&/headline result/.test(m.content)),'the first answer goes back as history');
+ kept=f.sessionOf().data.ex;
+ assert.deepEqual(kept.map(r=>[r.kind,r.thread.length]),[['explain',4],['translate',1]],'the same record, longer, and on top');
+ assert.equal(cards()[0].querySelector('.sc-st-asked').textContent,'Q. Why 95 C?');
+ escape(f);
+ // Removed one at a time, or all at once after a second press.
+ f.press(f.byText('Remove this explanation',cards()[1]));await settle(5);
+ assert.deepEqual(f.sessionOf().data.ex.map(r=>r.kind),['explain']);
+ const clear=f.byText('Clear all explanations',pane);assert.equal(clear.getAttribute('data-writes'),'cache');
+ f.press(clear);await settle(5);
+ assert.equal(f.sessionOf().data.ex.length,1,'the first press only asks');
+ assert.equal(f.panel().querySelector('.sc-ra-status').textContent,'Press again to remove every kept explanation (1).');
+ f.press(clear);await settle(5);
+ assert.deepEqual(f.sessionOf().data.ex,[]);assert.equal(clear.hidden,true);assert.equal(title(),'Explain');
+ assert.deepEqual(ReaderAssist.unmarkedButtons(f.panel()),[]);
+ f.stop();
+});
+
+test('0.59.71 the 인용 tab shows the cited works as cards: where the body cites each, its details from Crossref on a press, why it is cited on another, and a pin',async()=>{
+ const f=fixture({structured:citingPaper()});await f.open();await goTab(f,'cites',40);
+ const pane=paneOf(f,'cites'),cards=()=>[...pane.querySelectorAll('.sc-st-cite')],crossref=()=>f.requests.filter(r=>/api\.crossref\.org/.test(r.url));
+ assert.equal(pane.querySelector('.sc-ra-h3').textContent,'Citation cards · 2');
+ assert.deepEqual(cards().map(c=>c.getAttribute('data-ref')),['ref:1','ref:2']);
+ assert.equal(cards()[0].querySelector('.sc-st-cite-raw').textContent,'Tesson, F. et al. Systematic view of antiviral systems. Nat. Commun. 13, 2561 (2022).');
+ assert.equal(crossref().length,0,'nothing is fetched by opening the tab');assert.equal(aiBodies(f).length,0);
+ // Where the body cites it: each press goes to the next of those pages.
+ const where=f.byText('Cited on p. 3, 5',cards()[0]);assert.equal(where.getAttribute('data-safe'),'view');
+ f.press(where);await settle(10);assert.equal(f.navs.at(-1).pageIndex,2);
+ f.press(where);await settle(10);assert.equal(f.navs.at(-1).pageIndex,4);
+ assert.ok(f.byText('Cited on p. 5',cards()[1]));
+ // Details: the reference's own text goes to Crossref, and only the candidate that is this work is taken.
+ const fetch=f.byText('Fetch details',cards()[0]);assert.equal(fetch.getAttribute('data-opens'),'network');
+ f.aiReplies.push(()=>({status:200,response:{message:{items:[
+  {title:['An unrelated study of soil phages and their hosts'],issued:{'date-parts':[[2022]]}},
+  {title:['Systematic view of antiviral systems'],author:[{given:'F.',family:'Tesson'},{given:'A.',family:'Bernheim'}],issued:{'date-parts':[[2022,5]]},'container-title':['Nat. Commun.'],'is-referenced-by-count':412,DOI:'10.1038/s41467-022-30269-9',abstract:'<jats:p>Bacteria carry many defence systems.</jats:p>'}]}}}));
+ f.press(fetch);await settle(40);
+ assert.equal(crossref().length,1);assert.equal(crossref()[0].method,'GET');assert.equal(crossref()[0].body,null);
+ assert.equal(crossref()[0].url,'https://api.crossref.org/works?rows=3&query.bibliographic='+encodeURIComponent('Tesson, F. et al. Systematic view of antiviral systems. Nat. Commun. 13, 2561 (2022).'));
+ assert.equal(cards()[0].querySelector('.sc-st-cite-title').textContent,'Systematic view of antiviral systems');
+ assert.equal(cards()[0].querySelector('.sc-st-cite-meta').textContent,'F. Tesson, A. Bernheim · 2022 · Nat. Commun. · Cited by 412');
+ assert.equal(cards()[0].querySelector('.sc-st-abstract').textContent,'Bacteria carry many defence systems.');
+ assert.equal(f.sessionOf().data.cite['ref:1'].work.doi,'10.1038/s41467-022-30269-9');
+ assert.equal(f.byText('Fetch details',cards()[0]),undefined,'once is enough');
+ assert.equal(f.byText('DOI',cards()[0]).getAttribute('data-opens'),'network','it opens the browser, and says so');
+ // A reference that prints its DOI is asked for by it.
+ f.aiReplies.push(()=>({status:200,response:{message:{title:['PADLOC: a web server for the identification of antiviral defence systems'],author:[{given:'L. J.',family:'Payne'}],issued:{'date-parts':[[2021]]},'container-title':['Nucleic Acids Res.'],DOI:'10.1093/nar/gkab883'}}}));
+ f.press(f.byText('Fetch details',cards()[1]));await settle(40);
+ assert.equal(crossref().at(-1).url,'https://api.crossref.org/works/10.1093%2Fnar%2Fgkab883');
+ assert.match(cards()[1].querySelector('.sc-st-cite-title').textContent,/^PADLOC: a web server/);
+ // Why it is cited: the citing sentences with their pages, and what is known of the work.
+ const why=f.byText('Why cited',cards()[0]);assert.equal(why.getAttribute('data-opens'),'ai');
+ f.aiReplies.push('It is cited for the survey of defence systems (Introduction, p. 3).');
+ f.press(why);await settle(60);
+ assert.equal(aiBodies(f).length,1);
+ const body=aiBodies(f)[0];
+ assert.match(body.messages[0].content,/why ONE paper cites ONE of its references/);
+ assert.equal(body.messages[1].content,'PAPER: Thermostable polymerase evolution\nREFERENCE: Tesson, F. et al. Systematic view of antiviral systems. Nat. Commun. 13, 2561 (2022).\nREFERENCE TITLE: Systematic view of antiviral systems (2022)\nREFERENCE ABSTRACT: Bacteria carry many defence systems.\n\n'
+  +'CITING SENTENCES:\n[p. 3, Introduction] Antiviral systems [1] are widespread in bacteria and archaea.\n[p. 5, Results] Activity depends on MtsA as predicted by earlier tools [1, 2].');
+ assert.match(cards()[0].querySelector('.sc-st-why .sc-ra-md').textContent,/survey of defence systems/);
+ assert.equal(f.sessionOf().data.cite['ref:1'].why.model,'m1');assert.ok(f.byText('Ask again why it is cited',cards()[0]));
+ f.press(f.byText('Copy',cards()[0]));await settle(5);
+ assert.equal(f.copied.at(-1),'F. Tesson, A. Bernheim (2022) Systematic view of antiviral systems. Nat. Commun. https://doi.org/10.1038/s41467-022-30269-9');
+ // Words find a card by what Crossref said of it too.
+ typeIn(f,pane.querySelector('.sc-st-search'),'bernheim');await wait(220);await settle(5);
+ assert.deepEqual(cards().map(c=>c.getAttribute('data-ref')),['ref:1']);assert.equal(pane.querySelector('.sc-ra-h3').textContent,'Citation cards · 1/2');
+ typeIn(f,pane.querySelector('.sc-st-search'),'');await wait(220);await settle(5);
+ // A pin keeps a work at the top, and by itself under 고정됨.
+ f.press(f.byText('Pinned',pane));await settle(5);
+ assert.equal(pane.querySelector('.sc-st-empty').textContent,"Nothing pinned. Press a card's pin to collect it here.");
+ f.press(f.byText('All',pane));await settle(5);
+ const pin=f.byText('Pin',cards()[1]);assert.equal(pin.getAttribute('data-writes'),'cache');assert.equal(pin.getAttribute('aria-pressed'),'false');
+ f.press(pin);await settle(5);
+ assert.deepEqual(f.sessionOf().data.pins,['ref:2']);
+ assert.deepEqual(cards().map(c=>[c.getAttribute('data-ref'),c.getAttribute('data-pinned')]),[['ref:2','true'],['ref:1','false']]);
+ assert.equal(f.byText('Unpin',cards()[0]).getAttribute('aria-pressed'),'true');
+ f.press(f.byText('Pinned',pane));await settle(5);
+ assert.deepEqual(cards().map(c=>c.getAttribute('data-ref')),['ref:2']);
+ assert.deepEqual(ReaderAssist.unmarkedButtons(f.panel()),[]);
+ f.stop();
+});
+
+test('0.59.71 a reference Crossref does not know, or answers with another paper for, stays as the paper printed it',async()=>{
+ const f=fixture({structured:citingPaper()});await f.open();await goTab(f,'cites',40);
+ const pane=paneOf(f,'cites'),card=()=>pane.querySelector('.sc-st-cite[data-ref="ref:1"]');
+ f.aiReplies.push(()=>({status:200,response:{message:{items:[{title:['A different study of phage defence in soil bacteria'],issued:{'date-parts':[[2022]]}}]}}}));
+ f.press(f.byText('Fetch details',card()));await settle(40);
+ assert.equal(card().querySelector('.sc-st-cite-title'),null);assert.ok(card().querySelector('.sc-st-cite-raw'));
+ assert.equal(card().querySelector('.sc-ra-note').textContent,'Crossref has no match for this reference.');
+ assert.ok(!f.sessionOf().data.cite['ref:1'],'nothing is kept');
+ assert.ok(f.byText('Fetch details',card()),'and it can be asked again');
+ // A sentence that cites nothing gives the AI nothing to explain: said, not sent.
+ const g=fixture();await g.open();await goTab(g,'cites',40);
+ g.press(g.byText('Why cited',paneOf(g,'cites')));await settle(40);
+ assert.equal(paneOf(g,'cites').querySelector('.sc-st-cite .sc-ra-error').textContent,'No sentence citing this work was found in the body.');
+ assert.equal(aiBodies(g).length,0);
+ f.stop();g.stop();
+});
+
+test('0.59.71 the 노트 tab keeps what is typed with the paper, and writes it to one Zotero note until that note is edited there',async()=>{
+ const f=fixture({holdTimers:true});
+ withAnnotations(f,[mark('A','highlight','Variant M7 retained 80 percent activity','check this','#ffd400',3,100,'2026-01-02 09:00:00')]);
+ await f.open();await goTab(f,'note');
+ const pane=paneOf(f,'note'),box=pane.querySelector('.sc-st-note'),line=()=>pane.querySelector('[role="status"]').textContent;
+ const type=text=>{box.textContent=text;box.dispatchEvent(new f.win.Event('input',{bubbles:true}));};
+ assert.equal(box.getAttribute('contenteditable'),'true');assert.equal(box.getAttribute('role'),'textbox');assert.equal(box.getAttribute('data-placeholder'),'Write here');assert.equal(box.getAttribute('aria-label'),'Reading notes');
+ assert.equal(line(),'');
+ type('M7 is the one to follow up.');
+ assert.ok(!(f.sessionOf().data.note&&f.sessionOf().data.note.text),'not on every key');
+ await f.fire();
+ assert.equal(f.sessionOf().data.note.text,'M7 is the one to follow up.');assert.equal(line(),'27 characters · Saved automatically');
+ // To Zotero: a child note of the paper.
+ const save=f.byText('Save as a Zotero note',pane);assert.equal(save.getAttribute('data-writes'),'note');
+ f.press(save);await settle(20);
+ assert.equal(f.notes.length,1);assert.equal(f.notes[0].id,10);assert.match(f.notes[0].html,/M7 is the one to follow up\./);assert.match(f.notes[0].html,/Reading notes/);
+ assert.equal(f.sessionOf().data.note.noteID,'1');assert.equal(save.textContent.trim(),'Update the Zotero note');assert.match(line(),/Saved as a Zotero note: /);
+ // Saved again: the same note is rewritten while it still holds exactly what was written last time.
+ let current=f.notes[0].html;const writes=[],get=f.Z.Items.get;
+ f.Z.Items.get=id=>id===1?{id:1,deleted:false,isNote:()=>true,getNote:()=>current,setNote(html){current=html;writes.push(html);},async saveTx(){},isEditable:()=>true}:get(id);
+ type('M7 is the one to follow up. Ask about the wild type.');
+ f.press(save);await settle(20);
+ assert.equal(f.notes.length,1,'no second note');assert.equal(writes.length,1);assert.match(writes[0],/Ask about the wild type\./);
+ assert.equal(f.sessionOf().data.note.text,'M7 is the one to follow up. Ask about the wild type.','a save takes what is in the box now');
+ // Edited in Zotero since: that note is the reader's, and a new one is made.
+ current+='<p>edited in Zotero</p>';
+ type('A third thought.');
+ f.press(save);await settle(20);
+ assert.equal(f.notes.length,2);assert.equal(writes.length,1,'the edited note is left alone');assert.match(f.notes[1].html,/A third thought\./);
+ // The PDF's highlights, appended.
+ const add=f.byText('Append highlights',pane);assert.equal(add.getAttribute('data-writes'),'cache');
+ f.press(add);await settle(10);
+ assert.equal(box.textContent,'A third thought.\n\n- “Variant M7 retained 80 percent activity” (Highlight, p. 4) — check this\n');
+ // (linkedom's innerText folds line breaks, which a browser keeps: compared without them.)
+ const flat=text=>String(text).replace(/\s+/g,' ').trim();
+ assert.equal(flat(f.sessionOf().data.note.text),flat(box.textContent));
+ f.press(f.byText('Copy what is written',pane));await settle(5);assert.equal(flat(f.copied.at(-1)),flat(box.textContent));
+ assert.deepEqual(ReaderAssist.unmarkedButtons(f.panel()),[]);
+ f.stop();
+});
+
+test('0.59.71 the 퀴즈 tab asks once for questions, takes one answer a question, explains it, and keeps the answers with the paper',async()=>{
+ const state={};
+ const f=fixture({runtimeState:state});await f.open();await goTab(f,'quiz');
+ const pane=paneOf(f,'quiz'),note=pane.querySelector('.sc-st-quizcard [role="status"]');
+ const make=f.byText('Make a quiz',pane);assert.equal(make.getAttribute('data-opens'),'ai');assert.match(note.textContent,/^Nothing is sent until you press\./);
+ f.press(f.byText('3',pane));await settle(5);f.press(f.byText('Hard',pane));await settle(5);
+ assert.deepEqual([state.readerAssist.study.quizCount,state.readerAssist.study.quizLevel],[3,'hard']);
+ // An answer that is not a quiz is said to be one, and nothing is kept.
+ f.aiReplies.push('Sorry, I cannot write questions for this.');
+ f.press(make);await settle(80);
+ assert.equal(note.textContent,"The questions could not be read from the AI's answer. Try making it again.");assert.equal(note.getAttribute('data-error'),'true');assert.ok(!f.sessionOf().data.quiz);
+ const Q=[{q:'What was evolved?',choices:['A polymerase','A ligase','A kinase','A protease'],answer:0,hint:'It copies DNA.',why:'The abstract says so (Abstract, p. 1).'},
+  {q:'At what temperature was it challenged?',choices:['72 C','95 C','37 C','4 C'],answer:1,why:'Thirty minutes at 95 C.'},
+  {q:'How were libraries screened?',choices:['By phage display','By yeast display','By self-replication','By cell sorting'],answer:2,why:'Compartmentalised self-replication.'}];
+ f.aiReplies.push('```json\n'+JSON.stringify(Q)+'\n```');
+ // The order of the choices is mixed by chance; here chance leaves it as written.
+ const random=Math.random;Math.random=()=>0.999;
+ try{f.press(make);await settle(80);}finally{Math.random=random;}
+ const body=aiBodies(f).at(-1);
+ assert.match(body.messages[0].content,/Write 3 multiple-choice questions/);assert.match(body.messages[0].content,/plausible misreadings/);assert.match(body.messages[1].content,/Thermostable polymerase evolution/);
+ const quiz=()=>f.sessionOf().data.quiz;
+ assert.equal(quiz().questions.length,3);assert.equal(quiz().level,'hard');assert.deepEqual(quiz().picked,[]);assert.equal(quiz().model,'m1');
+ assert.equal(make.textContent.trim(),'Make a new quiz');assert.match(note.textContent,/^3 questions · Hard · m1/);assert.equal(note.getAttribute('data-error'),'false');
+ // One question at a time.
+ const cards=()=>[...pane.querySelectorAll('.sc-st-question')],choices=()=>[...pane.querySelectorAll('.sc-st-question .sc-st-choice')];
+ assert.equal(cards().length,1);assert.equal(cards()[0].querySelector('.sc-st-kind').textContent,'Question 1 / 3');assert.equal(cards()[0].querySelector('.sc-st-q').textContent,'What was evolved?');
+ assert.deepEqual(choices().map(b=>[b.querySelector('.sc-st-choice-mark').textContent,b.querySelector('.sc-st-choice-text').textContent]),[['A','A polymerase'],['B','A ligase'],['C','A kinase'],['D','A protease']]);
+ assert.ok(choices().every(b=>b.getAttribute('data-writes')==='cache'),'an answer is kept, and the button says so');
+ assert.equal(pane.querySelector('.sc-st-hint'),null);assert.equal(pane.querySelector('.sc-st-why'),null,'no explanation before an answer');
+ f.press(f.byText('Show hint',pane));await settle(5);
+ assert.equal(pane.querySelector('.sc-st-hint').textContent,'Hint: It copies DNA.');
+ f.press(choices()[1]);await settle(5);
+ assert.deepEqual(quiz().picked,[1]);assert.equal(pane.querySelector('.sc-st-verdict').textContent,'Wrong');
+ assert.deepEqual(choices().map(b=>[b.getAttribute('data-state'),b.querySelector('.sc-st-choice-mark').textContent,b.disabled]),[['right','✓',true],['wrong','✗',true],['rest','C',true],['rest','D',true]]);
+ assert.equal(choices()[0].getAttribute('aria-label'),'A polymerase (correct answer)');assert.equal(choices()[1].getAttribute('aria-label'),'A ligase (your answer, wrong)');
+ assert.match(pane.querySelector('.sc-st-why').textContent,/The abstract says so/);
+ f.press(f.byText('Next question',pane));await settle(5);
+ assert.equal(cards()[0].querySelector('.sc-st-kind').textContent,'Question 2 / 3');
+ f.press(choices()[1]);await settle(5);assert.equal(pane.querySelector('.sc-st-verdict').textContent,'Correct');
+ f.press(f.byText('Next question',pane));await settle(5);
+ f.press(choices()[2]);await settle(5);
+ assert.equal(f.byText('Next question',pane),undefined);
+ f.press(f.byText('Show result',pane));await settle(5);
+ assert.equal(pane.querySelector('.sc-st-score').textContent,'2 of 3 correct · 67%');
+ assert.equal(cards().length,3,'every question, with what was chosen and why');
+ f.press(f.byText('Copy result',pane));await settle(5);
+ assert.match(f.copied.at(-1),/^1\. What was evolved\?\n   ✓ A polymerase\n   ✗ A ligase\n   · A kinase\n   · A protease\n   The abstract says so \(Abstract, p\. 1\)\.\n\n2\. /);
+ assert.deepEqual(ReaderAssist.unmarkedButtons(f.panel()),[]);
+ f.stop();await settle(20);
+ // The next time the paper is opened the quiz is where it was left: here, finished, so its result.
+ const files=f.fileIO;
+ const g=fixture({runtimeState:state,io:files});await g.open();await goTab(g,'quiz');
+ assert.deepEqual(g.sessionOf().data.quiz.picked,[1,1,2]);
+ assert.equal(paneOf(g,'quiz').querySelector('.sc-st-score').textContent,'2 of 3 correct · 67%');
+ g.press(g.byText('Retake',paneOf(g,'quiz')));await settle(5);
+ assert.deepEqual(g.sessionOf().data.quiz.picked,[]);assert.equal(paneOf(g,'quiz').querySelectorAll('.sc-st-question').length,1);
+ assert.equal(paneOf(g,'quiz').querySelector('.sc-st-question .sc-st-kind').textContent,'Question 1 / 3');
+ g.stop();
+});
+
+test('0.59.71 the AI tab opens with a 3-line summary and a keyword glossary, one request each, and one button makes them and the summary in turn',async()=>{
+ const f=fixture();await f.open();
+ const pane=paneOf(f,'ask'),tldr=pane.querySelector('[data-brief="tldr"]'),keys=pane.querySelector('[data-brief="keys"]'),buttons=()=>[...pane.querySelectorAll('button')];
+ assert.equal(tldr.querySelector('.sc-ra-h3').textContent,'3-line summary');assert.equal(keys.querySelector('.sc-ra-h3').textContent,'Keyword glossary');
+ assert.equal(tldr.querySelector('.sc-ra-note').textContent,'The paper in three lines: what it asked, what it did, what it found.');
+ assert.ok(buttons().indexOf(f.byText('Make 3-line summary',pane))<buttons().indexOf(f.byText('Make keyword glossary',pane)));
+ assert.ok(buttons().indexOf(f.byText('Make keyword glossary',pane))<buttons().indexOf(f.byText('Make summary',pane)),'above the long summary');
+ f.aiReplies.push('1. What limits PCR speed?\n2. A polymerase was evolved by self-replication.\n3. Variant M7 keeps 80% activity at 95 C.');
+ const start=f.byText('Make 3-line summary',pane);assert.equal(start.getAttribute('data-opens'),'ai');
+ f.press(start);await settle(80);
+ assert.equal(aiBodies(f).length,1);
+ assert.match(aiBodies(f)[0].messages[0].content,/exactly three lines/);assert.match(aiBodies(f)[0].messages[1].content,/Thermostable polymerase evolution/);
+ assert.deepEqual([...tldr.querySelectorAll('.sc-st-lines li')].map(li=>li.textContent.trim()),['What limits PCR speed?','A polymerase was evolved by self-replication.','Variant M7 keeps 80% activity at 95 C.']);
+ assert.equal(f.sessionOf().data.brief.tldr.English.model,'m1');assert.match(tldr.querySelector('.sc-ra-note').textContent,/^m1 · /);
+ assert.equal(start.hidden,true,'made: the button to make it is gone');
+ f.press(f.byText('Copy the 3-line summary',pane));await settle(5);assert.match(f.copied.at(-1),/^1\. What limits PCR speed\?\n2\. /);
+ f.press(f.byText('Save the 3-line summary as a child note',pane));await settle(10);assert.match(f.notes.at(-1).html,/3-line summary/);assert.match(f.notes.at(-1).html,/What limits PCR speed/);
+ f.aiReplies.push('**CSR** — compartmentalised self-replication, the screen used here.\n**PCR** — polymerase chain reaction.');
+ f.press(f.byText('Make keyword glossary',pane));await settle(80);
+ assert.match(aiBodies(f)[1].messages[0].content,/\*\*term\*\* — one sentence/);
+ assert.deepEqual([...keys.querySelectorAll('.sc-st-terms dt')].map(n=>n.textContent),['CSR','PCR']);
+ assert.equal(keys.querySelector('.sc-st-terms dd').textContent,'compartmentalised self-replication, the screen used here.');
+ // Made again on request, and only then.
+ f.aiReplies.push('1. A.\n2. B.\n3. C.');
+ f.press(f.byText('Regenerate the 3-line summary',pane));await settle(80);
+ assert.equal(aiBodies(f).length,3);assert.deepEqual([...tldr.querySelectorAll('.sc-st-lines li')].map(li=>li.textContent.trim()),['A.','B.','C.']);
+ assert.deepEqual(ReaderAssist.unmarkedButtons(f.panel()),[]);
+ f.stop();
+ // 한 번에 만들기: three requests, one after another, and what is already there is not asked for twice.
+ const g=fixture();await g.open();
+ const gp=paneOf(g,'ask'),all=g.byText('Make all three: 3 lines, keywords, summary',gp);
+ assert.equal(all.getAttribute('data-opens'),'ai');
+ g.aiReplies.push('1. One.\n2. Two.\n3. Three.','**Term** — what it means here.','The long summary (Results, p. 4).');
+ g.press(all);await settle(240);
+ const sent=aiBodies(g);assert.equal(sent.length,3);
+ assert.match(sent[0].messages[0].content,/exactly three lines/);assert.match(sent[1].messages[0].content,/\*\*term\*\* — one sentence/);
+ assert.equal(Object.keys(g.sessionOf().data.summary).length,1,'and the summary');
+ assert.ok(g.sessionOf().data.brief.tldr.English&&g.sessionOf().data.brief.keys.English);
+ g.press(all);await settle(120);
+ assert.equal(aiBodies(g).length,3,'everything is there: nothing more is sent');
+ g.stop();
+});
+
+test('0.59.71 쪽을 넘기면 자동 번역 is off until asked for, says it calls a translator, and sends a page only once the reader has stayed on it',async()=>{
+ const state={};
+ const f=fixture({prefs:{deeplApiKey:'abc:fx'},holdTimers:true,runtimeState:state});await f.open();await goTab(f,'translate',30);
+ const box=f.panel().querySelector('[data-tr="auto"]'),posts=()=>f.requests.filter(r=>/deepl\.com/.test(r.url)&&r.method==='POST');
+ assert.equal(box.checked,false);assert.equal(box.getAttribute('data-opens'),'ai');assert.equal(box.hasAttribute('data-safe'),false,'ticking it leads to requests, so it does not call itself a view switch');
+ assert.equal(box.getAttribute('aria-label'),'Translate each page as I reach it');assert.match(box.parentNode.title,/uses the translator's quota/);
+ // Off: reading on sends nothing.
+ f.sessionOf().onActivity();await wait(320);await settle(10);await f.fire();
+ assert.equal(posts().length,0);
+ const stay=async()=>{f.sessionOf().onActivity();await wait(320);await settle(10);const now=Date.now;Date.now=()=>now()+5000;try{await f.fire();await settle(40);}finally{Date.now=now;}};
+ box.checked=true;box.dispatchEvent(new f.win.Event('change',{bubbles:true}));
+ assert.equal(state.readerAssist.trAuto,true,'remembered');
+ await wait(320);await settle(10);
+ assert.equal(posts().length,0,'a page only just reached is not sent');
+ await stay();
+ assert.equal(posts().length,1,'stayed on: that page goes');
+ assert.equal(posts()[0].body.text.length,1);assert.match(posts()[0].body.text[0],/^Libraries were screened by compartmentalised self-replication\./);
+ await stay();
+ assert.equal(posts().length,1,'the same page is not sent twice');
+ // The next page the reader stays on.
+ f.core._state.primaryViewStats.pageIndex=3;
+ await stay();
+ assert.equal(posts().length,2);assert.match(posts()[1].body.text[0],/^Variant \S+ retained 80 percent activity/);
+ // Another tab: reading on is not a request.
+ await goTab(f,'ask');f.core._state.primaryViewStats.pageIndex=0;
+ await stay();
+ assert.equal(posts().length,2);
+ // Unticked: off again.
+ await goTab(f,'translate',30);
+ box.checked=false;box.dispatchEvent(new f.win.Event('change',{bubbles:true}));
+ await stay();
+ assert.equal(posts().length,2);assert.equal(state.readerAssist.trAuto,false);
  f.stop();
 });

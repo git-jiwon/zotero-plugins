@@ -311,13 +311,21 @@
 .sc-ra-menu-item:hover{background:var(--sc-soft2)}
 .sc-ra-menu-item[aria-checked="true"]{font-weight:700;background:var(--sc-soft)}
 
-/* tabs */
-.sc-ra-tabs{position:relative;display:flex;gap:2px;padding:3px;border-radius:999px;background:var(--sc-track);container-type:inline-size}
-.sc-ra-tab{position:relative;z-index:1;flex:1 1 auto;display:inline-flex;align-items:center;justify-content:center;gap:4px;height:30px;padding:0 6px;border:0;border-radius:999px;background:transparent;color:var(--sc-muted);font-size:12px;white-space:nowrap;min-width:0;transition:color var(--sc-slide)}
+/* tabs: nine of them, each an icon over a short word. When the words do not fit (a narrow panel, a longer language)
+   reader-assist.js marks the bar compact and the icons stay alone, each with its tooltip and its accessible name. */
+.sc-ra-tabs{position:relative;display:flex;gap:2px;padding:3px;border-radius:17px;background:var(--sc-track)}
+.sc-ra-tab{position:relative;z-index:1;flex:1 1 auto;display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;height:42px;padding:0 3px;border:0;border-radius:14px;background:transparent;color:var(--sc-muted);font-size:11px;line-height:1.15;white-space:nowrap;min-width:26px;transition:color var(--sc-slide)}
 .sc-ra-tab:hover:not([aria-selected="true"]){color:var(--sc-ink)}
-.sc-ra-tab-text{overflow:hidden;text-overflow:ellipsis;min-width:0}
-/* A narrow panel keeps the words and drops the tab icons. */
-@container (max-width:330px){.sc-ra-tab svg{display:none}}
+.sc-ra-tab-text{overflow:hidden;text-overflow:ellipsis;min-width:0;max-width:100%}
+/* Too narrow for nine labels (reader-assist.js fitTabs): icons, with the chosen tab's name beside its icon ("true"),
+   or icons alone when even that does not fit ("tight"). Every tab keeps its name in aria-label and its tooltip. */
+.sc-ra-tabs[data-compact] .sc-ra-tab{flex-direction:row;gap:5px;height:34px;padding:0 3px;min-width:22px}
+.sc-ra-tabs[data-compact] .sc-ra-tab-text{display:none}
+.sc-ra-tabs[data-compact="true"] .sc-ra-tab[aria-selected="true"]{flex:0 0 auto;padding:0 11px}
+.sc-ra-tabs[data-compact="true"] .sc-ra-tab[aria-selected="true"] .sc-ra-tab-text{display:inline;overflow:visible;max-width:none;font-size:12px}
+/* The counts are in each tab's own card title: nine badges would crowd the bar. */
+.sc-ra-tab .sc-ra-badge{display:none}
+.sc-ra-tabs .sc-ra-ind{border-radius:14px}
 .sc-ra-tab[aria-selected="true"]{color:var(--sc-sel-ink);font-weight:650}
 .sc-ra-tabs:not([data-ind="on"]) .sc-ra-tab[aria-selected="true"]{background:var(--sc-sel);box-shadow:var(--sc-sel-shadow)}
 /* The pill that slides between the chosen items. Placed and sized from the DOM (reader-assist.js slideIndicator). */
@@ -411,3 +419,84 @@
 /* translation rows: the paragraph of the page on screen gets a plain grey ring all round, no edge bar */
 .sc-ra-row-card[data-here="true"]{box-shadow:0 0 0 1.5px var(--sc-muted)}
 .sc-ra-row-tools{display:flex;align-items:center;justify-content:space-between;gap:6px}
+
+/* ---- the study tabs (src/reader-study.js): 하이라이트 · 설명 · 주석 · 인용 카드 · 노트 · 퀴즈 ----
+   The panel's own cards, rows and pills; what is new here is the list row, the colour dot, the quiz choice and
+   the reading note. No coloured bar along a card's edge: a category is a dot and a word. */
+.sc-st-all{justify-content:flex-end}
+.sc-ra-note[data-error="true"]{color:var(--sc-bad)}
+.sc-st-dot{flex:none;width:10px;height:10px;border-radius:999px;background:var(--sc-dot,#ffd400);box-shadow:inset 0 0 0 1px rgba(0,0,0,0.18)}
+.sc-st-cats,.sc-st-colors{display:flex;flex-wrap:wrap;gap:var(--sc-row-gap)}
+.sc-st-cat,.sc-st-color{gap:6px}
+.sc-st-cat{height:28px;border-radius:var(--sc-radius-btn);padding:0 11px;font-size:12px;background:var(--sc-soft);box-shadow:inset 0 0 0 1px var(--sc-line)}
+.sc-st-cat:hover:not(:disabled){background:var(--sc-soft2)}
+.sc-st-cat[aria-pressed="false"]{color:var(--sc-muted);box-shadow:none;background:transparent}
+.sc-st-cat[aria-pressed="false"] .sc-st-dot{opacity:.35}
+.sc-st-cat[aria-pressed="true"],.sc-st-color[aria-pressed="true"]{background:var(--sc-sel);box-shadow:var(--sc-sel-shadow);font-weight:650}
+.sc-st-color{height:26px;padding:0 9px;border-radius:999px;background:var(--sc-soft);font-size:12px;font-variant-numeric:tabular-nums}
+.sc-st-color:hover:not(:disabled){background:var(--sc-soft2)}
+.sc-st-search-wrap{display:flex}
+.sc-st-search{width:100%;height:30px;padding:0 12px;border:1px solid var(--sc-line);border-radius:999px;background:var(--sc-card);color:var(--sc-ink);font:inherit;font-size:12px;outline:none}
+.sc-st-search:focus{border-color:var(--sc-link);box-shadow:0 0 0 2px color-mix(in srgb,var(--sc-link) 28%,transparent)}
+.sc-st-search::placeholder{color:var(--sc-muted)}
+.sc-st-list{display:flex;flex-direction:column;gap:var(--sc-row-gap)}
+.sc-st-list>.sc-ra-secondary{align-self:center}
+.sc-st-empty{font-size:12px;padding:4px 0}
+.sc-st-row{display:flex;flex-direction:column;gap:5px;padding:9px 10px;border-radius:14px;background:var(--sc-soft)}
+.sc-st-row-head{display:flex;align-items:center;gap:6px;min-width:0;min-height:24px}
+.sc-st-row-head .sc-ra-actions{margin-inline-start:auto}
+.sc-st-kind{font-size:11px;font-weight:650;color:var(--sc-muted);white-space:nowrap}
+.sc-st-quote{display:block;width:100%;min-height:22px;padding:1px 0;border:0;border-radius:6px;background:transparent;text-align:start;font-size:12.5px;line-height:1.5;color:var(--sc-ink);white-space:normal}
+.sc-st-quote-in{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5;overflow:hidden;overflow-wrap:anywhere}
+.sc-st-quote:hover{color:var(--sc-link)}
+.sc-st-quote:focus-visible{outline:2px solid var(--sc-link);outline-offset:2px}
+.sc-st-comment{margin:0;padding:6px 8px;border-radius:10px;background:var(--sc-card);font-size:12px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;-moz-user-select:text;user-select:text}
+.sc-st-ex{gap:6px}
+.sc-st-quote-text{margin:0;padding:7px 9px;border-radius:10px;background:var(--sc-soft);font-size:12px;line-height:1.45;color:var(--sc-muted);overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden;-moz-user-select:text;user-select:text}
+.sc-st-asked{margin:6px 0 2px;font-size:12px;font-weight:650;overflow-wrap:anywhere}
+.sc-st-fold[data-folded="true"]{max-height:11em;overflow:hidden;mask-image:linear-gradient(to bottom,#000 65%,transparent)}
+.sc-st-ex>.sc-ra-fold,.sc-st-cite>.sc-ra-fold{align-self:flex-start}
+/* citation cards. .sc-st-chip is the rail's chip (.sc-ref-chip) for a button the panel's button() made: that one also
+   carries .sc-ra-btn, whose rule comes after the rail's and would flatten it. */
+.sc-st-chip{height:24px;padding:0 9px;border-radius:999px;background:var(--sc-soft);font-size:11.5px;gap:4px;font-variant-numeric:tabular-nums}
+.sc-st-chip:hover:not(:disabled){background:var(--sc-soft2)}
+.sc-st-chip[data-tone="accent"]{background:color-mix(in srgb,var(--sc-link) 13%,var(--sc-card));color:var(--sc-link);font-weight:600}
+.sc-st-cite-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.sc-st-cite-title{font-size:12.5px;line-height:1.4;font-weight:650;overflow-wrap:anywhere;-moz-user-select:text;user-select:text}
+.sc-st-cite-meta{margin:0;font-size:11px;color:var(--sc-muted);overflow-wrap:anywhere}
+.sc-st-cite-raw{margin:0;font-size:12px;line-height:1.45;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;-moz-user-select:text;user-select:text}
+.sc-st-abstract{margin:0;font-size:12px;line-height:1.5;color:var(--sc-muted);overflow-wrap:anywhere;-moz-user-select:text;user-select:text}
+.sc-st-pin{flex:none;color:var(--sc-muted)}
+.sc-st-pin[aria-pressed="true"]{color:var(--sc-link);background:color-mix(in srgb,var(--sc-link) 13%,var(--sc-card))}
+.sc-st-why{display:flex;flex-direction:column;gap:4px;padding:8px 10px;border-radius:12px;background:var(--sc-soft);font-size:12.5px}
+/* the reading note */
+.sc-st-note-wrap{display:flex}
+.sc-st-note{flex:1;min-width:0;min-height:220px;max-height:52vh;overflow-y:auto;padding:10px 12px;border:1px solid var(--sc-line);border-radius:14px;background:var(--sc-soft);color:var(--sc-ink);font:inherit;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;cursor:text;outline:none;-moz-user-select:text;user-select:text}
+.sc-st-note:focus{border-color:var(--sc-link);box-shadow:0 0 0 2px color-mix(in srgb,var(--sc-link) 30%,transparent)}
+.sc-st-note:empty::before{content:attr(data-placeholder);color:var(--sc-muted);pointer-events:none}
+/* the quiz */
+.sc-st-opts{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:6px 10px}
+.sc-st-opt-label{font-size:12px;color:var(--sc-muted);white-space:nowrap}
+.sc-st-quiz{display:flex;flex-direction:column;gap:var(--sc-gap)}
+.sc-st-quiz:empty,.sc-st-brief-body:empty{display:none}
+.sc-st-q{margin:0;font-size:13.5px;line-height:1.5;font-weight:650;overflow-wrap:anywhere}
+.sc-st-choices{display:flex;flex-direction:column;gap:6px}
+.sc-st-choice{display:flex;align-items:flex-start;gap:8px;width:100%;min-height:34px;padding:7px 10px;border:0;border-radius:12px;background:var(--sc-soft);box-shadow:inset 0 0 0 1px var(--sc-line);text-align:start;font-size:12.5px;line-height:1.45;color:var(--sc-ink)}
+.sc-st-choice:hover:not(:disabled){background:var(--sc-soft2)}
+.sc-ra .sc-st-choice:disabled{opacity:1}
+.sc-st-choice-mark{flex:none;width:20px;height:20px;border-radius:999px;background:var(--sc-card);box-shadow:inset 0 0 0 1px var(--sc-line);display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:700}
+.sc-st-choice-text{flex:1;min-width:0;overflow-wrap:anywhere}
+.sc-st-choice[data-state="right"]{background:color-mix(in srgb,var(--accent-green,#2f9e5b) 16%,var(--sc-card));box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--accent-green,#2f9e5b) 70%,var(--sc-ink));font-weight:650}
+.sc-st-choice[data-state="wrong"]{background:color-mix(in srgb,var(--accent-red,#db2c3a) 12%,var(--sc-card));box-shadow:inset 0 0 0 1.5px var(--sc-bad)}
+.sc-st-choice[data-state="rest"]{color:var(--sc-muted)}
+.sc-st-verdict{font-size:11px;font-weight:700;padding:1px 8px;border-radius:999px;background:var(--sc-card);box-shadow:inset 0 0 0 1px var(--sc-line);color:var(--sc-ink)}
+.sc-st-verdict[data-right="false"]{color:var(--sc-bad)}
+.sc-st-hint{margin:0;font-size:12px;color:var(--sc-muted);overflow-wrap:anywhere}
+.sc-st-score{font-size:15px;font-weight:650}
+/* 3줄 요약 · 키워드 사전 */
+.sc-st-lines{margin:0;padding-inline-start:20px;display:flex;flex-direction:column;gap:4px}
+.sc-st-lines li p{margin:0}
+.sc-st-terms{margin:0;display:flex;flex-direction:column;gap:2px;-moz-user-select:text;user-select:text}
+.sc-st-terms dt{font-weight:650;font-size:12.5px;margin-top:6px}
+.sc-st-terms dt:first-child{margin-top:0}
+.sc-st-terms dd{margin:0;font-size:12.5px;line-height:1.5;color:var(--sc-muted);overflow-wrap:anywhere}

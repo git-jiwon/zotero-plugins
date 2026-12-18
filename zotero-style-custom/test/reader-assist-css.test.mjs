@@ -173,3 +173,44 @@ test('0.59.70 the answer card and the region layer carry the panel\'s variables,
  // The buttons of the card take the panel's reset: the reader's own button rule would otherwise unset them.
  assert.match(css,/:where\([^)]*\.sc-ra-inline[^)]*\) button\{/);
 });
+
+test('0.59.71 nine tabs fit one strip: icon over a readable label, icons with the chosen tab named when compact; the study tabs use the panel\'s tokens, no black fill, no edge bar, and no class without a rule',()=>{
+ const all=rules(css),px=v=>Number((/(-?[\d.]+)px/.exec(String(v||''))||[])[1]);
+ const declsOf=sel=>Object.assign({},...all.filter(r=>r.sel===sel).map(r=>r.decls)),decl=(sel,prop)=>declsOf(sel)[prop];
+ assert.equal(decl('.sc-ra-tab','flex-direction'),'column','the icon over its label');
+ assert.ok(px(decl('.sc-ra-tab','font-size'))>=11);
+ // Compact: the labels go, the target stays big enough to hit, and the name stays in aria-label and the tooltip.
+ assert.equal(decl('.sc-ra-tabs[data-compact] .sc-ra-tab-text','display'),'none');
+ assert.ok(px(decl('.sc-ra-tabs[data-compact] .sc-ra-tab','min-width'))>=22&&px(decl('.sc-ra-tabs[data-compact] .sc-ra-tab','height'))>=22);
+ // ...except the chosen tab's, beside its icon, unless the strip is "tight".
+ const chosen='.sc-ra-tabs[data-compact="true"] .sc-ra-tab[aria-selected="true"]';
+ assert.equal(decl(chosen+' .sc-ra-tab-text','display'),'inline');assert.ok(px(decl(chosen+' .sc-ra-tab-text','font-size'))>=11);
+ assert.equal(decl(chosen,'flex'),'0 0 auto','as wide as its name: the other eight share the rest');
+ assert.ok(!all.some(r=>/data-compact="tight"/.test(r.sel)),'tight is the plain compact strip: no rule brings a label back');
+ assert.doesNotMatch(css,/@container|container-type/,'decided by measuring the labels (fitTabs), not by a width the stylesheet guesses');
+ const study=all.filter(r=>/\.sc-st-/.test(r.sel));
+ assert.ok(study.length>60);
+ for(const r of study){
+  if(r.decls['font-size'])assert.ok(px(r.decls['font-size'])>=11,r.sel+' is at least 11px');
+  assert.ok(!Object.keys(r.decls).some(k=>/^border-(inline-start|left|inline-end|right)(-|$)/.test(k)),r.sel+' has no bar along an edge');
+  for(const k of ['background','background-color','color'])assert.doesNotMatch(String(r.decls[k]||''),/#000(?:000)?\b|\bblack\b|rgb\(0, ?0, ?0\)/,r.sel+' '+k+' is not black');
+ }
+ // The chosen one is the raised white pill, as everywhere in the panel.
+ for(const sel of ['.sc-st-cat[aria-pressed="true"]','.sc-st-color[aria-pressed="true"]']){assert.equal(decl(sel,'background'),'var(--sc-sel)');assert.equal(decl(sel,'box-shadow'),'var(--sc-sel-shadow)');}
+ // A chip made by the panel's button() also carries .sc-ra-btn: its rule has to come after that one to win.
+ const order=sel=>all.find(r=>r.sel===sel).order;
+ assert.ok(order('.sc-st-chip')>order('.sc-ra-btn'));assert.ok(order('.sc-st-cat')>order('.sc-ra-btn'));
+ assert.ok(px(decl('.sc-st-chip','height'))>=22&&px(decl('.sc-st-choice','min-height'))>=22&&px(decl('.sc-st-quote','min-height'))>=22,'targets of at least 22px');
+ // What the reader types and reads can be selected; an answered choice is not greyed out by the disabled rule.
+ for(const sel of ['.sc-st-note','.sc-st-comment','.sc-st-terms'])assert.equal(decl(sel,'user-select'),'text',sel);
+ assert.equal(decl('.sc-ra .sc-st-choice:disabled','opacity'),'1');
+ assert.equal(decl('.sc-st-note:empty::before','content'),'attr(data-placeholder)');
+ // Every class the study tabs put on a node has a rule, or is one of the names kept only to find the node by.
+ const defined=new Set([...css.replace(/\/\*[\s\S]*?\*\//g,'').matchAll(/\.(sc-[\w-]+)/g)].map(m=>m[1]));
+ const source=fs.readFileSync(new URL('../src/reader-study.js',import.meta.url),'utf8'),used=new Set();
+ for(const m of source.matchAll(/'class':'([^']+)'|cls:'([^']+)'/g))for(const c of String(m[1]||m[2]).split(/\s+/))if(c)used.add(c);
+ assert.ok(used.size>60);
+ const HOOKS=['sc-st-auto','sc-st-listcard','sc-st-notecard','sc-st-quizcard','sc-st-result','sc-st-question','sc-st-brief','sc-st-brief-body','sc-ra-btn-text'];
+ assert.deepEqual([...used].filter(c=>!defined.has(c)&&!HOOKS.includes(c)),[]);
+ assert.deepEqual([...defined].filter(c=>c.startsWith('sc-st-')&&!source.includes(c)&&!fs.readFileSync(new URL('../src/reader-assist.js',import.meta.url),'utf8').includes(c)),[],'no rule for a class nothing uses');
+});

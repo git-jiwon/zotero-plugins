@@ -1100,13 +1100,17 @@
         // 설명 · 번역 · 질문 send the selection to the AI: each must say so, which is also why none is pressed here.
         const doers = made.flatMap(n => n && n.querySelectorAll ? [...(n.classList && n.classList.contains('sc-ra-selection-do') ? [n] : []), ...n.querySelectorAll('.sc-ra-selection-do')] : []);
         const unsaid = doers.filter(b => b.getAttribute('data-opens') !== 'ai').map(b => clean(b.textContent));
+        // 주석 · 복사 · AI에게 묻기, and whatever joins them later: every button in the popup says what a press does.
+        const every = made.flatMap(n => n && n.querySelectorAll ? [...(String(n.localName || '').toLowerCase() === 'button' ? [n] : []), ...n.querySelectorAll('button')] : []);
+        const silent = every.filter(b => !doers.includes(b) && !['data-safe', 'data-opens', 'data-writes'].some(a => b.hasAttribute(a))).map(b => clean(b.textContent));
         for (const n of made) { try { n.remove(); } catch (ignored) {} }
         const problems = [];
         if (unsaid.length) problems.push('selection buttons that do not say they ask the AI: ' + unsaid.join(' | '));
+        if (silent.length) problems.push('selection buttons that do not say what a press does: ' + silent.join(' | '));
         if (!hooked) problems.push('no renderTextSelectionPopup listener is registered');
         if (!button) problems.push('the popup hook made no listen button');
         else if (button.getAttribute('data-opens') !== 'audio') problems.push('the listen button does not say it plays audio');
-        return {pass: !problems.length, detail: problems.length ? problems.join('; ') : `${hooked} popup listener(s); the hook made "${label}" (data-opens=audio) and ${doers.length} AI button(s) (data-opens=ai), none pressed`};
+        return {pass: !problems.length, detail: problems.length ? problems.join('; ') : `${hooked} popup listener(s); the hook made "${label}" (data-opens=audio) and ${doers.length} AI button(s) (data-opens=ai), none pressed; ${every.length} button(s) in the popup, each marked`};
       });
 
       await check('Zotero Read Aloud: its state is readable', async () => {
