@@ -1,5 +1,7 @@
 # Zotelier for Zotero, and ZotPoP
 
+> Based on [JAEYOONSUNG/zotero-plugins](https://github.com/JAEYOONSUNG/zotero-plugins) by **Jae Yoon Sung**, under the MIT licence. The original commits are kept here under their author's name; the changes after them are maintained by [git-jiwon](https://github.com/git-jiwon).
+
 Two plugins for Zotero on Windows and macOS, kept in one repository and used independently. 한국어 안내는 [WINDOWS.md](WINDOWS.md)에 있습니다.
 
 | Plugin | What it does | Latest |
