@@ -381,7 +381,7 @@ test('the note names the provider of each run of paragraphs',()=>{
 
 /* ---- Translate for Zotero 2.4.8: api.translate(raw,{pluginID,langto,service}) resolves with its task object ---- */
 // The shape read from the 2.4.8 XPI (src/api.ts): the task, with status 'success' or 'fail' and the error text in result.
-const t4zTask=(raw,{status='success',result='',service='deeplfree',langto='ko-KR'}={})=>({id:'x',type:'custom',raw,result,audio:[],service,candidateServices:[],itemId:-1,status,extraTasks:[],silent:true,langto,callerID:'style-custom@sungjaeyoon.dev',processed:true});
+const t4zTask=(raw,{status='success',result='',service='deeplfree',langto='ko-KR'}={})=>({id:'x',type:'custom',raw,result,audio:[],service,candidateServices:[],itemId:-1,status,extraTasks:[],silent:true,langto,callerID:'zotelier@git-jiwon.github.io',processed:true});
 test('Translate for Zotero: a task that failed is an error, never a translation, and nothing is cached',async()=>{
  const pdf={translate:async raw=>t4zTask(raw,{status:'fail',result:'번역 오류: DeepL Free\n\nRequest error: 403'})};
  const h=harness({prefs:{translateTarget:'KO'},pdf});
@@ -396,7 +396,7 @@ test('Translate for Zotero: a successful task gives its result; a thrown string 
  const h=harness({prefs:{translateTarget:'KO'},pdf,t4z:{translateSource:'deeplfree',targetLanguage:'ko-KR'}});
  const out=[];await h.service.translateAll([para('a','One.')],{onParagraph:(p,t)=>out.push(t)});
  assert.deepEqual(out,['번역:One.']);
- assert.deepEqual(seen[0],{langto:'ko-KR',pluginID:'style-custom@sungjaeyoon.dev',service:'deeplfree'},'its own configured service, fixed for the run');
+ assert.deepEqual(seen[0],{langto:'ko-KR',pluginID:'zotelier@git-jiwon.github.io',service:'deeplfree'},'its own configured service, fixed for the run');
  const bad=harness({prefs:{translateTarget:'KO'},pdf:{translate:async()=>{throw '[Translate for Zotero:api.translate] pluginID is required';}}});
  const s=await bad.service.translateAll([para('a','One.')]);assert.equal(s.stopped,'pdft');assert.equal(bad.store.size,0);
 });

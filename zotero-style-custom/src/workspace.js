@@ -11,7 +11,8 @@
     every dash-like character onto the plain hyphen. Hangul survives the round
     trip because its jamo are letters, not marks, and NFC puts them back. */
  const DASHES=/[‐-―−]/g;
- const norm=value=>text(value).normalize('NFKD').replace(/\p{M}+/gu,'').normalize('NFC').toLowerCase().replace(DASHES,'-');
+ // Plain ASCII, most of what there is, has no accents, no compatibility forms and one dash: only its case is taken off.
+ const norm=value=>{const said=text(value);return /[^\x00-\x7f]/.test(said)?said.normalize('NFKD').replace(/\p{M}+/gu,'').normalize('NFC').toLowerCase().replace(DASHES,'-'):said.toLowerCase();};
  /* Typographic quotes count as quotes: the hint itself shows “phrase”, and a
     Mac turns a typed " into one when smart quotes are on. */
  const QUOTES=/[“”„‟«»＂]/g;
@@ -332,14 +333,21 @@
   }
   return label;
  }
+ /* A paper's search text, made once: it was normalised again for every paper at every letter typed, and with nothing typed at all. Kept by the paper's own
+    record (a reload makes new ones) while what it is made from is the same: a memo saved under a card changes `remark` in place. */
+ const HAYS=new WeakMap();
+ function hayOf(item){
+  const parts=[item.title,item.authors,item.venue,item.doi,item.abstract,item.year,item.itemType,item.issn,item.remark,...(item.tags||[])],held=HAYS.get(item);
+  if(held&&held.parts.length===parts.length&&held.parts.every((part,i)=>part===parts[i]))return held.hay;
+  const hay=norm(parts.join(' '));HAYS.set(item,{parts,hay});return hay;
+ }
  function filter(items,options={}) {
   const terms=parseQuery(options.query),initials=terms.some(t=>!t.field&&INITIAL.test(t.value)),rules=(options.rules||[]).filter(ruleActive);
   const tree=isBoolean(options.query)?parseTree(options.query):null,records=options.records||null;
   return items.filter(item=>{
    // The reader's own memo counts: a paper is found by what was written about it.
    const extra=records?(records.get?records.get(String(item.id)):records(String(item.id))):null;
-   const hay=norm([item.title,item.authors,item.venue,item.doi,item.abstract,item.year,item.itemType,item.issn,item.remark,...(item.tags||[])].join(' '))
-    +(extra?' '+(extra.note||'')+' '+(extra.annotation||''):'');
+   const hay=!terms.length&&!tree?'':hayOf(item)+(extra?' '+(extra.note||'')+' '+(extra.annotation||''):'');
    const starts=initials?wordsOf(hay):null;
    return (tree?evalTree(tree,item,hay,starts,extra):terms.every(t=>termHit(item,hay,t,starts,extra)!==t.neg)) && (!options.type||item.itemType===options.type)
     && (!options.tag||(item.tags||[]).some(t=>t===options.tag||t.startsWith(options.tag+'/')))

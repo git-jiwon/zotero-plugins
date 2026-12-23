@@ -36,7 +36,8 @@
 
   /* ---------------------------------------------------------------- text */
 
-  const VERSION = '2';
+  // 3: a sentence keeps the raised citation numbers taken out of its text (cites).
+  const VERSION = '3';
   const LIGATURES = {'ﬀ': 'ff', 'ﬁ': 'fi', 'ﬂ': 'fl', 'ﬃ': 'ffi', 'ﬄ': 'ffl', 'ﬅ': 'st', 'ﬆ': 'st'};
   const SOFT = '­';
   const isAsciiLetter = c => !!c && ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'));
@@ -1390,6 +1391,21 @@
     return [...byLine.values()].sort((p, q) => p.y0 - q.y0 || p.x0 - q.x0).map(r => [round1(r.x0), round1(r.y0), round1(r.x1 - r.x0), round1(r.y1 - r.y0)]);
   }
 
+  /* The citation numbers taken out of a stretch of the text (joinParts strips raised ones): one string per
+     place, the raised characters there joined ("1,2", "3–5"). The marks that belong are the ones rectsOf draws. A
+     sentence kept no number of the references it cites, and 인용 이유 found no sentence citing a reference that the
+     page chips showed was cited on its pages. */
+  function citesOf(marks, a, b) {
+    const at = new Map();
+    for (const m of marks) if (m.pos > a && m.pos <= b) at.set(m.pos, (at.get(m.pos) || '') + String(m.part && m.part.str || ''));
+    const out = [];
+    for (const raw of at.values()) {
+      const s = raw.replace(/\s+/g, '').replace(/^[,;]+|[,;]+$/g, '');
+      if (/^\d{1,3}(?:[,\u2013\u2014-]\d{1,3})*$/.test(s)) out.push(s);
+    }
+    return out;
+  }
+
   const URL_ONLY = /^(?:(?:https?:\/\/|www\.|ftp:\/\/)\S+|(?:doi:\s*)?10\.\d{4,9}\/\S+|\S+@\S+\.\S+|(?:e-?mail|doi|url)\s*:\s*\S+)[.,;)]*$/i;
 
   function chunkLong(text, maxWords) {
@@ -1443,10 +1459,13 @@
         offset = cb;
         const ft = st.toks[ca] || firstTok;
         const line = ft ? lineById.get(ft.part.lineId) : null;
-        result.push({
+        const row = {
           text: ch, spoken: spokenOf(ch), page: ft ? ft.part.page : page, rects: rectsOf(st.toks, st.marks, ca, cb),
           col: line ? line.col : 0, zone: line ? line.zone : 0, y: ft ? round1(ft.part.y) : 0,
-        });
+        };
+        const cites = citesOf(st.marks, ca, cb);
+        if (cites.length) row.cites = cites;
+        result.push(row);
       }
     }
     return result;
@@ -1933,7 +1952,7 @@
 
   const sentenceless = (lines, ctx) => buildStream(lines, ctx.lex, ctx.notes.hyphenation).toks.map(t => t.ch).join('').replace(/\s+/g, ' ').trim();
 
-  function assemble(byIndex, blocks, ctx) {
+  function* assemble(byIndex, blocks, ctx) {
     const T = ctx.skipped, log = ctx.log, bodySize = ctx.bodySize;
     const out = {title: '', captions: [], references: [], footnotes: [], sections: []};
     const note = (page, kind, reason, text, b) => log.push({page, kind, reason, text: String(text).slice(0, 90), col: b ? b.col : undefined, y: b && b.lines ? round1(b.lines[0].top) : undefined, why: b ? b.why : undefined});
@@ -1951,7 +1970,7 @@
       }
     }
 
-    const seenKept = new Set();
+    yield;const seenKept = new Set();
     const contRun = new Map();
     let state = ctx.titleFound ? 'front' : 'body';
     let section = null, pend = null, interposed = 0, capOpen = null, abstractExplicit = false, abstractStyle = null;
@@ -2022,7 +2041,22 @@
       note(b.page, kind, reason, f.text, b);
       interposed++;
     };
+    /* The typefaces the reference list is set in, from its entries so far. A plot beside the list (Nature
+       sets one next to the first references) has its labels in another typeface; read in the list's place, they were
+       glued onto the entry before them ("…planet formation. 0.01 Zirconia 0 Spinel") or kept as entries of their own.
+       A block none of whose type is the list's, and which has no year, DOI or address, is kept out of it, unless it
+       reads as the rest of an entry (pages "571–578", an abbreviated journal "Phys. Rev.", "et al."). */
+    const refFonts = new Set();
+    const fontsOf = b => { const k = new Set(); for (const l of b.lines) for (const q of l.parts) if (nsLen(q.str) > 1) k.add(fontKey(q.font)); return k; };
+    const foreignToRefs = (b, text) => {
+      if (!refFonts.size) return false;
+      const fonts = fontsOf(b);
+      if (!fonts.size || [...fonts].some(k => refFonts.has(k))) return false;
+      return !/\b(?:19|20)\d{2}[a-z]?\b|\bdoi\b|https?:\/\//i.test(text) && !/\b\d{1,5}[\u2013-]\d{1,5}\b|\b[A-Z][a-z]{0,8}\.(?:\s|$)|\bet al\b/.test(text);
+    };
     const refEntries = (b, f, why) => {
+      if (foreignToRefs(b, f.text)) { skipBlock(b, f, 'other', 'other', 'figure text beside the reference list'); return; }
+      for (const k of fontsOf(b)) refFonts.add(k);
       const entries = splitRefs(b.lines);
       entries.forEach((e, k) => {
         const text = sentenceless(e.lines, ctx);
@@ -2129,7 +2163,7 @@
     };
 
     let inForm = false;
-    for (let bi = 0; bi < blocks.length; bi++) {
+    for (let bi = 0; bi < blocks.length; bi++) {if(bi)yield;
       const b = blocks[bi], f = feats[bi];
       if (ctx.formPage != null && b.page >= ctx.formPage && state !== 'refs') {
         // a form is back matter: its subheadings ("Statistics", "Methodology") open back sections only
@@ -2417,7 +2451,55 @@
       sections.splice(at.si + 1, 0, ...parts);
     }
     out.sections = sections.filter(s => s.paragraphs.length || s.kind === 'abstract' || s.heading);
+    recoverLeadingRefs(out, T);
     return out;
+  }
+
+  /* A numbered reference list whose first entries were taken for something else. Nature can open the list
+     beside a figure, where three reference-like blocks in a row (refRun) do not begin until the third entry: a paper's
+     references 1 and 2 went to the skipped text as figure text and into a paragraph of the body. When the list starts
+     at k > 1, entries k-1 … 1 are looked for on the page where it starts or the page before, in the skipped text and
+     in paragraphs of one or two sentences, nearest number first, and the search stops at the first one missing. Each
+     must open with its number, then an author as a reference list writes one, and have a year. */
+  function recoverLeadingRefs(out, T) {
+    const refs = out.references;
+    if (!refs || !refs.length) return 0;
+    const first = /^\s*\[?(\d{1,3})[\].)]\s/.exec(refs[0].text);
+    const k = first ? +first[1] : 0;
+    if (!(k > 1 && k <= 12)) return 0;
+    const pages = new Set([refs[0].page, refs[0].page - 1]);
+    const found = [];
+    for (let n = k - 1; n >= 1; n--) {
+      const opens = new RegExp('^\\s*\\[?' + n + '[\\].)]\\s+\\S');
+      // A book or a chapter ("… (Elsevier, 2014).") has no volume and pages, which refLike looks for: its number, an
+      // author written as the list writes them and a year are enough this close to where the list starts.
+      const fits = text => opens.test(text) && /\b(?:19|20)\d{2}[a-z]?\b/.test(text) && REF_START.test(text);
+      let hit = null;
+      const other = T.other || [];
+      const oi = other.findIndex(x => x && pages.has(x.page) && fits(String(x.text || '')));
+      if (oi >= 0) { hit = {text: String(other[oi].text).replace(/\s+/g, ' ').trim(), page: other[oi].page}; other.splice(oi, 1); }
+      else {
+        search: for (const sec of out.sections) {
+          const paras = sec.paragraphs || [];
+          for (let pi = 0; pi < paras.length; pi++) {
+            const ss = paras[pi].sentences || [];
+            if (!ss.length || ss.length > 2 || !pages.has(ss[0].page)) continue;
+            const text = ss.map(x => x.text).join(' ').replace(/\s+/g, ' ').trim();
+            if (!fits(text)) continue;
+            hit = {text, page: ss[0].page};
+            paras.splice(pi, 1);
+            break search;
+          }
+        }
+      }
+      if (!hit) break;
+      found.unshift(hit);
+    }
+    if (found.length) {
+      refs.unshift(...found);
+      out.sections = out.sections.filter(sec => (sec.paragraphs || []).length || sec.kind === 'abstract' || sec.heading);
+    }
+    return found.length;
   }
 
   /* ------------------------------------------------------------- title */
@@ -2522,14 +2604,17 @@
     }
   }
 
-  function structure(input) {
+  /* The same work whole, or a step at a time (structure.steps), so whoever asks can let the window breathe in between. */
+  function structure(input) { const steps = structureSteps(input); let step; do step = steps.next(); while (!step.done); return step.value; }
+  structure.steps = structureSteps;
+  function* structureSteps(input) {
     const pagesIn = (input && input.pages) || [];
     const meta = (input && input.meta) || {};
     const skipped = {headers: [], footers: [], pageNumbers: [], equations: [], tables: [], other: []};
     const log = [];
     const notes = {hyphenation: []};
     let totalChars = 0;
-    const P = pagesIn.map((pg, idx) => {
+    const P=[];for(const [idx,pg] of pagesIn.entries()){P.push((() => {
       const index = pg.index != null ? pg.index : idx;
       const parts = [], rotated = [];
       for (const it of pg.items || []) {
@@ -2547,12 +2632,12 @@
         if (it.dir === 'ttb') rotated.push(part); else parts.push(part);
       }
       return {index, width: +pg.width || 612, height: +pg.height || 792, parts, rotated};
-    });
-    dropBullets(P);
-    dropStaleLayer(P, skipped);
-    fixRunSizes(P);
-    inferBold(P);
-    for (const pg of P) {
+    })());yield;}
+    dropBullets(P);yield;
+    dropStaleLayer(P, skipped);yield;
+    fixRunSizes(P);yield;
+    inferBold(P);yield;
+    for (const pg of P) {yield;
       pg.segs = segmentsOf(pg.parts);
       pg.overlays = dropOverlays(pg);
       if (pg.rotated.length) {
@@ -2560,11 +2645,11 @@
         if (text) skipped.other.push({text, page: pg.index, reason: 'rotated margin text'});
       }
     }
-    detectMargins(P, skipped, meta);
-    { const size0 = bodyFontSize(P); for (const pg of P) detectWideTables(pg, skipped, size0); }
+    yield;detectMargins(P, skipped, meta);yield;
+    { const size0 = bodyFontSize(P); for (const pg of P) {detectWideTables(pg, skipped, size0);yield;} }
     const bodySize = bodyFontSize(P);
     // gutters page by page, then the ones the document keeps using (odd and even pages differ)
-    for (const pg of P) { const g = []; findGutters(pg.segs.filter(s => !s.skip), pg.width, 0, pg.width, g, 0); pg.pageGutters = g.sort((a, b) => a - b); }
+    for (const pg of P) { const g = []; findGutters(pg.segs.filter(s => !s.skip), pg.width, 0, pg.width, g, 0); pg.pageGutters = g.sort((a, b) => a - b);yield; }
     const docGutters = [];
     {
       const all = P.flatMap(pg => pg.pageGutters).sort((a, b) => a - b);
@@ -2573,8 +2658,8 @@
       for (const g of all) { if (run.length && g - run[run.length - 1] > 4) close(); run.push(g); }
       close();
     }
-    for (const pg of P) layoutPage(pg, bodySize, docGutters);
-    const lex = buildLexicon(P);
+    for (const pg of P) {layoutPage(pg, bodySize, docGutters);yield;}
+    const lex = buildLexicon(P);yield;
     const fontWeight = new Map();
     for (const pg of P) for (const p of pg.parts) { const k = sizeKey(p.size) + '|' + fontKey(p.font); fontWeight.set(k, (fontWeight.get(k) || 0) + nsLen(p.str)); }
     const famWeight = new Map();
@@ -2587,7 +2672,7 @@
       for (const [k, w] of fontWeight) { const [sz, ...f] = k.split('|'); const cur = best.get(sz); if (!cur || w > cur.w) best.set(sz, {w, font: f.join('|')}); }
       for (const [sz, v] of best) domFont.set(+sz, v.font);
     }
-    const titleFound = detectTitle(P[0], bodySize, meta);
+    yield;const titleFound = detectTitle(P[0], bodySize, meta);yield;
     const docPitch = new Map();
     {
       const by = new Map();
@@ -2599,7 +2684,7 @@
       for (const [k, ps] of by) if (ps.length >= 5) docPitch.set(k, median(ps));
     }
     const blocks = [];
-    for (const pg of P) for (const b of buildBlocks(pg, bodySize, docPitch)) blocks.push(b);
+    yield;for (const pg of P) {for (const b of buildBlocks(pg, bodySize, docPitch)) blocks.push(b);yield;}
     const byIndex = []; P.forEach(pg => { byIndex[pg.index] = pg; });
     // the sizes the paper sets running text in: the body, and a smaller one for Methods or legends set as text
     const sizeWeight = new Map();
@@ -2629,8 +2714,8 @@
       for (const [k, n] of w) { const [sz, fam] = k.split('|'); const b = best.get(sz); if (!b || n > b.n) best.set(sz, {n, fam}); }
       for (const [sz, b] of best) domFamily.set(+sz, b.fam);
     }
-    const res = assemble(byIndex, blocks, {domFamily, fontWidth, formPage, textSize, skipped, log, notes, bodySize, lex, titleFound, meta, domFont, bodyFamily, bodyFont: domFont.get(sizeKey(bodySize)) || '', firstPage: P.length ? P[0].index : 0});
-    assignLevels(res.sections);
+    yield;const res = yield* assemble(byIndex, blocks, {domFamily, fontWidth, formPage, textSize, skipped, log, notes, bodySize, lex, titleFound, meta, domFont, bodyFamily, bodyFont: domFont.get(sizeKey(bodySize)) || '', firstPage: P.length ? P[0].index : 0});
+    yield;assignLevels(res.sections);yield;
 
     // "Abstract:" run in front of the first sentence is a label, not text
     const absSec = res.sections.find(s => s.kind === 'abstract');
@@ -2735,7 +2820,7 @@
     return lines.join('\n');
   }
 
-  const api = {VERSION, structure, readingOrder, pageFromPdfjs, fontsOf, debug, splitSentences, normalizeText, decideHyphen, headingName, sectionTopic, isCiteSup, spokenOf, _: {segmentsOf, findGutters, joinParts, clusterRows, breakReason, lineify}};
+  const api = {VERSION, structure, readingOrder, pageFromPdfjs, fontsOf, debug, splitSentences, normalizeText, decideHyphen, headingName, sectionTopic, isCiteSup, spokenOf, _: {segmentsOf, findGutters, joinParts, clusterRows, breakReason, lineify, recoverLeadingRefs}};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.StyleCustomPaperText = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

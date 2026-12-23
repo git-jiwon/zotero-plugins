@@ -109,7 +109,7 @@ function fixture(initialCache,toolbar,{nativeJCR=false,catalog,locale}={}){
  const click=async label=>{const b=findButton(label);assert.ok(b,'button: '+label);b.dispatchEvent(new win.Event('click',{bubbles:true}));await settle();};
  // The panel search waits 150ms before it acts; a test types and then looks.
  const input=(label,value)=>{const el=bench.panel.querySelector('[aria-label="'+label+'"]');assert.ok(el,label);el.value=value;el.dispatchEvent(new win.Event('input',{bubbles:true}));bench.flushSearch?.();return el;};
- return {win,doc,bench,runtime,library,reader,assist,calls,errors,papers,refs,body,click,input,findButton,setLibrary:id=>{libraryID=id;},setSelection:ids=>{mainSelection=ids.map(id=>refs.get(id));},notify:()=>notify(),record};
+ return {win,doc,bench,runtime,library,reader,assist,model,calls,errors,papers,refs,body,click,input,findButton,setLibrary:id=>{libraryID=id;},setSelection:ids=>{mainSelection=ids.map(id=>refs.get(id));},notify:(...what)=>notify(...what),record};
 }
 
 test('the notes tab offers the open, recent and searched papers when none is chosen, and the pick brings the editor', async () => {
@@ -161,7 +161,7 @@ test('all tabs expose functional primary actions and use library service contrac
  await f.bench.show('journals');
  await f.click('등급 조회');assert.ok(f.calls.find(c=>c[0]==='ranks'));
  await f.bench.show('assist');await f.click('제목 번역');await f.click('선택 문헌에 적용');assert.equal(f.runtime.entry(f.refs.get(1)).translatedTitle,'Generated result');
- await f.bench.show('appearance');f.input('Custom 패널 CSS','.sc-card { color: red; }');await f.click('패널 CSS 적용');assert.ok(f.calls.find(c=>c[0]==='css'));f.input('추가 문헌 열','DOI, language');await f.click('추가 열 적용');assert.ok(f.calls.find(c=>c[0]==='customFields'&&c[1]==='DOI, language'));f.bench.destroy();
+ await f.bench.show('appearance');f.input('Zotelier 패널 CSS','.sc-card { color: red; }');await f.click('패널 CSS 적용');assert.ok(f.calls.find(c=>c[0]==='css'));f.input('추가 문헌 열','DOI, language');await f.click('추가 열 적용');assert.ok(f.calls.find(c=>c[0]==='customFields'&&c[1]==='DOI, language'));f.bench.destroy();
 });
 
 test('주석: 선택 해제 appears the moment the first card is selected, with no full render in between',async()=>{
@@ -256,6 +256,61 @@ test('notifier refresh preserves note and remark drafts and successful note save
  await f.bench.show('explore');await f.click('자세히');f.input('읽기 메모','Unsaved remark');await f.bench.load();assert.equal(f.body().querySelector('textarea').value,'Unsaved remark');f.bench.destroy();
 });
 
+test('the list is worked out once a draw, and a record changed in place is seen at once',async()=>{
+ const f=fixture(),recent=new Date(Date.now()-864e5).toISOString();
+ const known={1:{status:'reading',lastRead:recent},2:{status:'reading',lastRead:recent}};
+ f.runtime.state=ref=>({citations:3,impactFactor:4,...known[ref.id]});
+ for(const id of [1,2])f.runtime.cache.items[id]={seconds:300,lastRead:recent};
+ f.runtime.pageProgress=()=>({pages:{2:300},total:12,visited:1,percent:8,attachmentID:100,lastPageIndex:2});
+ await f.bench.show('explore');
+ let filtered=0;const filter=f.model.filter;f.model.filter=(...asked)=>{filtered++;return filter(...asked);};
+ await f.bench.render();
+ assert.equal(filtered,1,'the list, the counts over it and the bar under it are given one answer');
+ f.input('작업 패널 검색','Alpha');await settle();assert.equal(filtered,2,'and another question is another answer');
+ assert.equal(f.body().querySelectorAll('.sc-paper-card').length,1);
+ f.input('작업 패널 검색','');await settle();
+ // 읽기 진행 showing the papers being read: the runtime draws the list again as it saves, before the record here has its new status.
+ f.runtime.canEdit=()=>true;
+ f.runtime.edit=async(items,patch)=>{known[items[0].id].status=patch.status;f.runtime.stateGeneration=(f.runtime.stateGeneration||0)+1;f.bench.refreshReading();};
+ await f.bench.show('reading');f.bench.filters.set([{id:'q-status',kind:'status',mode:'in',values:['reading']}]);await f.bench.render();
+ const listed=()=>[...f.body().querySelectorAll('.sc-resume-row')],titles=()=>[...new Set(listed().map(c=>/Paper (Alpha|Beta)/.exec(c.textContent)?.[1]))].sort();
+ assert.deepEqual(titles(),['Alpha','Beta']);
+ const card=listed().find(c=>/Paper Alpha/.test(c.textContent));
+ [...card.querySelectorAll('.sc-reading-status button')].find(b=>b.textContent==='완료').click();await new Promise(r=>setTimeout(r,10));
+ assert.deepEqual(titles(),['Beta'],'a paper closed out leaves the list of those being read at the press');
+ // The same for figures taken in without a draw (refreshMetrics).
+ known[2].status='done';f.bench.refreshMetrics(2);f.bench.refreshReading();
+ assert.deepEqual(titles(),[]);
+ f.bench.destroy();
+});
+test('another Zotero tab draws the page again from what is held; a changed paper reads the library again',async()=>{
+ const f=fixture(),wait=()=>new Promise(resolve=>setTimeout(resolve,230));await f.bench.show('explore');
+ f.doc._focusedElement=null;   // nobody is typing in the panel: a page under a caret is never drawn again
+ const reads=()=>f.calls.filter(c=>c[0]==='snapshot').length,first=()=>f.body().querySelector('.sc-paper-card');
+ let had=reads(),card=first();assert.ok(card);
+ f.notify('select','tab',['tab1']);await wait();await settle();
+ assert.equal(reads(),had,'no paper changed: the library is not read');assert.notEqual(first(),card,'the page is drawn again all the same');
+ f.notify('modify','item',[1]);await wait();await settle();assert.equal(reads(),had+1);
+ // A paper and a tab in the same moment: the paper counts, whichever came last.
+ f.notify('modify','item',[1]);f.notify('add','tab',['tab2']);await wait();await settle();assert.equal(reads(),had+2);
+ f.notify('close','tab',['tab2']);await wait();await settle();assert.equal(reads(),had+2,'and it is not remembered for the next tab');
+ f.bench.destroy();
+});
+test('a large library is taken in a hundred papers at a time, with a turn for Zotero between',async()=>{
+ const f=fixture();let turns=0;f.runtime.Z.Promise={delay:async()=>{turns++;}};
+ const many=Array.from({length:250},(_,i)=>({...f.papers[0],id:String(1000+i),title:'Paper '+i}));
+ f.library.snapshot=async()=>many;await f.bench.show('explore');
+ assert.equal(f.bench.state.items.length,250);assert.equal(turns,2,'after the first hundred and the second');
+ // A memo saved during one of those turns is on the rows that come out of it.
+ const ref=f.refs.get(1);many[0]={...many[0],id:'1'};f.runtime.stateGeneration=1;let told=false;
+ f.runtime.Z.Promise={delay:async()=>{if(told)return;told=true;f.runtime.entry(ref).remark='written meanwhile';f.runtime.stateGeneration++;}};
+ await f.bench.load();assert.equal(f.bench.state.items[0].remark,'written meanwhile');
+ // Closed while it is read: what was read so far is dropped, and nothing is drawn.
+ let go;f.runtime.Z.Promise={delay:()=>new Promise(resolve=>{go=resolve;})};
+ const loading=f.bench.load();await settle();await f.bench.toggle(false);go();await loading;
+ assert.equal(f.body().childNodes.length,0);
+ f.bench.destroy();
+});
 test('AI response and draft cannot be applied to another paper',async()=>{
  const f=fixture(),pending=deferred();f.assist.run=()=>pending.promise;await f.bench.show('assist');f.findButton('제목 번역').dispatchEvent(new f.win.Event('click'));
  f.setSelection([2]);await f.bench.show('assist');pending.resolve('Result for Alpha');await settle();assert.equal(f.body().querySelector('.sc-ai-output').value,'');await f.click('선택 문헌에 적용');assert.equal(f.runtime.entry(f.refs.get(2)).translatedTitle,undefined);
@@ -2085,7 +2140,8 @@ test('following an author adds them to the panel and surfaces what is new next t
 test('window chrome is icons, but every one still says what it does',async()=>{
  const f=fixture();await f.bench.toggle(true);
  const chrome=[...f.bench.panel.querySelectorAll('.sc-header-actions button')];
- assert.equal(chrome.length,5);
+ // density, tab, own window, maximise, find, close
+ assert.equal(chrome.length,6);
  for(const button of chrome){
   assert.ok(button.textContent.trim().length<=2,'chrome should be a glyph, not a sentence: '+button.textContent);
   // A glyph with no name is unusable by anyone who cannot see it.
@@ -2118,7 +2174,7 @@ test('a journal is listed once, and its impact factor is stated once',async()=>{
 test('chrome icons share one grid and one stroke, so they read as a set',async()=>{
  const f=fixture();await f.bench.toggle(true);
  const icons=[...f.bench.panel.querySelectorAll('.sc-header-actions button svg')];
- assert.equal(icons.length,5,'each chrome button should carry a drawn icon, not a text glyph');
+ assert.equal(icons.length,6,'each chrome button should carry a drawn icon, not a text glyph');
  for(const svg of icons){
   // Unicode glyphs come from different blocks and land at different optical
   // sizes; a shared viewBox and stroke is what makes them look like one set.
@@ -2150,7 +2206,7 @@ test('the toolbar button survives a document that rejects innerHTML on SVG',asyn
   assert.ok(toolbarButton,'attach must reach the toolbar button');
   assert.match(toolbarButton.getAttribute('image'),/style-custom-toolbar\.svg$/);
   // The header icons must still be drawn, not silently skipped.
-  assert.equal(f.bench.panel.querySelectorAll('.sc-header-actions button svg').length,5);
+  assert.equal(f.bench.panel.querySelectorAll('.sc-header-actions button svg').length,6);
   f.bench.destroy();
  } finally {
   if(original)Object.defineProperty(proto,'innerHTML',original);
@@ -2443,6 +2499,17 @@ test('the toolbar button sits with the other tools, not off at the far edge', as
     'after the other plugin, which itself sits after the last Zotero tool');
   assert.ok(ids.indexOf('style-custom-workbench-button') < ids.indexOf('spacer'),
     'and before the spacer, rather than past the search box');
+  f.bench.destroy();
+});
+
+test('with ZotPoP\'s PDF button beside its magnifier, this button comes after both', async () => {
+  const f = fixture(undefined, [
+    ['zotero-tb-add', 'toolbarbutton'], ['zotero-tb-note-add', 'toolbarbutton'],
+    ['zotpop-toolbar-button', 'toolbarbutton'], ['zotpop-pdf-button', 'toolbarbutton'],
+    ['', 'spacer'], ['zotero-tb-search', 'searchbox']]);
+  const ids = [...f.doc.getElementById('zotero-items-toolbar').children].map(child => child.id || child.localName);
+  assert.deepEqual(ids.slice(ids.indexOf('zotpop-toolbar-button'), ids.indexOf('spacer')),
+    ['zotpop-toolbar-button', 'zotpop-pdf-button', 'style-custom-workbench-button']);
   f.bench.destroy();
 });
 
@@ -3696,7 +3763,7 @@ test('a missing ZotPoP journal-search integration is reported without opening or
  const {catalog,category}=capturedJCRControl(),f=fixture(undefined,undefined,{nativeJCR:true,catalog});
  f.bench.state.jcrBrowserState={view:'journals',categoryKey:category.key};await f.bench.show('journals');
  await f.click('저널 검색');
- assert.match(f.body().querySelector('.sc-jcr-error[role="alert"]').textContent,/도구 → 부가 기능에서 ZotPoP를 설치·활성화한 뒤 다시 시도하세요\./);
+ assert.match(f.body().querySelector('.sc-jcr-error[role="alert"]').textContent,/도구 → Plugins에서 ZotPoP를 설치·활성화한 뒤 다시 시도하세요\./);
  assert.match(f.errors[0].message,/ZotPoP/);assert.equal(f.bench.state.journalBrowser,'jcr');
  assert.ok(f.body().querySelector('tr[data-journal-key="integration-control"]'));
  f.bench.destroy();
@@ -10052,5 +10119,273 @@ test('확인 필요 says why each paper is held: no affiliation, a place only on
  assert.match(f.bench.panel.querySelector('.sc-namesake-group').textContent,/ORCID/);
  const yes=[...f.bench.panel.querySelectorAll('.sc-namesake-confirm')][0];
  assert.equal(yes.getAttribute('data-writes'),'cache','본인 논문 writes the cache: the self-check never presses it');
+ f.bench.destroy();
+});
+
+/* ---- the panel in a window of its own ------------------------------------------------- */
+// A stand-in for content/workbench-window.xhtml as Zotero would have loaded it.
+function ownWindow(){
+ const {window:other,document:otherDoc}=parseHTML('<html id="style-custom-workbench-window"><head></head><body></body></html>');
+ Object.defineProperty(otherDoc,'readyState',{configurable:true,get:()=>'complete'});
+ const seen={focus:0,close:0};
+ other.closed=false;
+ other.focus=()=>{seen.focus++;};
+ // Closing a real window unloads its document first; the panel has to be out by then.
+ other.close=()=>{if(other.closed)return;seen.close++;other.dispatchEvent(new other.Event('unload'));other.closed=true;};
+ return {other,otherDoc,seen};
+}
+function windowFixture(){
+ const f=fixture();
+ const opened=[];
+ f.runtime.chromeRegistered=true;
+ f.win.openDialog=(url,name,features,args)=>{const made=ownWindow();opened.push({url,name,features,args,...made});return made.other;};
+ return {f,opened};
+}
+const waitFor=async(test,ms=3000)=>{const end=Date.now()+ms;while(Date.now()<end){if(test())return true;await new Promise(r=>setTimeout(r,20));}return test();};
+
+test('the panel opens in a window of its own: the same element, moved, with its sheets',async()=>{
+ const {f,opened}=windowFixture();
+ const home=f.bench.panel.parentNode;
+ await f.bench.toggle(true);
+ assert.equal(opened.length,1,'one window was asked for');
+ assert.equal(opened[0].url,'chrome://style-custom/content/workbench-window.xhtml');
+ assert.match(opened[0].features,/\bchrome\b/);assert.match(opened[0].features,/resizable/);assert.match(opened[0].features,/dialog=no/);
+ // The system frames it: no size or place is forced, so the place Zotero remembers for it is used.
+ assert.doesNotMatch(opened[0].features,/width=|height=|left=|top=/);
+ const top=opened[0].otherDoc.documentElement;
+ assert.ok(f.bench.panel.parentNode===top,'the panel itself is in that window, not a copy');
+ assert.equal(f.bench.panel.dataset.docked,'window');
+ assert.equal(f.bench.panel.hidden,false);
+ assert.equal(f.bench.detached(),true);
+ const sheets=[...top.querySelectorAll('link')].map(link=>link.getAttribute('href'));
+ assert.deepEqual(sheets,['file:///plugin/content/workbench.css','file:///plugin/content/jcr-browser.css'],'the panel brings its own sheets');
+ assert.ok(opened[0].seen.focus>=1,'and the window is brought forward');
+ assert.ok(f.body().textContent.includes('Paper Alpha'),'the panel is drawn there');
+ // The toolbar button, pressed again, brings the window forward instead of closing it.
+ const before=opened[0].seen.focus;
+ await f.bench.toggle();
+ assert.equal(f.bench.panel.hidden,false);assert.equal(opened[0].seen.focus,before+1);assert.equal(opened[0].seen.close,0);
+ // Closing the window from its own frame is closing the panel.
+ opened[0].other.dispatchEvent(new opened[0].other.Event('unload'));opened[0].other.closed=true;
+ await settle();
+ assert.ok(f.bench.panel.parentNode===home,'the panel is back in Zotero\'s window');
+ assert.equal(f.bench.panel.hidden,true);
+ assert.equal(f.bench.panel.dataset.docked,undefined);
+ assert.equal(f.bench.detached(),false);
+ assert.equal(top.querySelectorAll('link').length,0,'nothing is left behind in the window');
+ // And it opens again, in a new window.
+ await f.bench.toggle(true);
+ assert.equal(opened.length,2);assert.ok(f.bench.panel.parentNode===opened[1].otherDoc.documentElement);
+ // Closed from the panel's side, the window goes with it.
+ await f.bench.toggle(false);
+ assert.equal(opened[1].seen.close,1);assert.ok(f.bench.panel.parentNode===home);assert.equal(f.bench.panel.hidden,true);
+ f.bench.destroy();
+});
+
+test('a self-check, a setting turned off, or a missing chrome address keeps the panel inside Zotero\'s window',async()=>{
+ {
+  const {f,opened}=windowFixture();
+  f.runtime.selfChecking=true;
+  await f.bench.toggle(true);
+  assert.equal(opened.length,0,'the self-check may not put a window on the screen');
+  assert.equal(f.bench.panel.hidden,false);assert.equal(f.bench.detached(),false);
+  f.bench.destroy();
+ }
+ {
+  const {f,opened}=windowFixture();
+  const pref=f.runtime.pref;f.runtime.pref=(key,fallback)=>key==='workbenchWindow'?false:pref(key,fallback);
+  await f.bench.toggle(true);
+  assert.equal(opened.length,0,'the reader turned it off');
+  assert.equal(f.bench.panel.hidden,false);
+  f.bench.destroy();
+ }
+ {
+  const {f,opened}=windowFixture();
+  f.runtime.chromeRegistered=false;
+  await f.bench.toggle(true);
+  assert.equal(opened.length,0,'without the chrome address there is no window to open');
+  assert.equal(f.bench.panel.hidden,false);
+  assert.equal(f.bench.panel.querySelector('.sc-window').hidden,true,'and no button offers one');
+  f.bench.destroy();
+ }
+});
+
+test('a window that will not open leaves the panel where it always was, and says so once',async()=>{
+ const f=fixture();let asked=0;
+ f.runtime.chromeRegistered=true;
+ f.win.openDialog=()=>{asked++;throw new Error('no such chrome package');};
+ await f.bench.toggle(true);
+ assert.equal(asked,1);
+ assert.equal(f.bench.panel.hidden,false,'the panel still opens');
+ assert.ok(f.bench.panel.parentNode===f.doc.documentElement);
+ assert.equal(f.bench.detached(),false);
+ assert.match(f.bench.panel.querySelector('.sc-status').textContent,/별도 창을 열 수 없습니다/);
+ assert.match(f.bench.detachError(),/no such chrome package/);
+ await f.bench.toggle(false);await f.bench.toggle(true);
+ assert.equal(asked,1,'it is not tried again on every open');
+ assert.equal(f.bench.panel.hidden,false);
+ f.bench.destroy();
+});
+
+test('the window button moves an open panel out and back, and remembers the choice',async()=>{
+ const {f,opened}=windowFixture();
+ const set=[];f.runtime.setSetting=async(key,value)=>{set.push([key,value]);};
+ f.runtime.selfChecking=true;           // opened inside Zotero's window first
+ await f.bench.toggle(true);
+ f.runtime.selfChecking=false;
+ const button=f.bench.panel.querySelector('.sc-window');
+ assert.equal(button.hidden,false);assert.equal(button.getAttribute('aria-pressed'),'false');
+ assert.equal(button.getAttribute('data-opens'),'window','it opens a window and says so');
+ button.click();
+ assert.ok(await waitFor(()=>f.bench.detached()),'the panel moved out');
+ await settle();
+ assert.deepEqual(set,[['workbenchWindow',true]]);
+ assert.ok(f.bench.panel.parentNode===opened[0].otherDoc.documentElement);
+ assert.equal(button.getAttribute('aria-pressed'),'true');
+ assert.equal(f.bench.panel.hidden,false);
+ button.click();
+ assert.ok(await waitFor(()=>!f.bench.detached()),'and back');
+ await settle();
+ assert.deepEqual(set,[['workbenchWindow',true],['workbenchWindow',false]]);
+ assert.ok(f.bench.panel.parentNode===f.doc.documentElement);
+ assert.equal(f.bench.panel.hidden,false,'still open, inside Zotero\'s window');
+ assert.equal(opened[0].seen.close,1);
+ f.bench.destroy();
+});
+
+test('destroying the panel closes its window',async()=>{
+ const {f,opened}=windowFixture();
+ await f.bench.toggle(true);
+ assert.equal(f.bench.detached(),true);
+ f.bench.destroy();
+ assert.equal(opened[0].seen.close,1);
+ assert.equal(f.bench.panel.isConnected,false);
+});
+
+test('the fill button is always in the header, runs the whole-library fill and stops it on a second press',async()=>{
+ const f=fixture();let stopped=0;const gate=deferred();
+ f.runtime.backfilling=null;
+ f.runtime.runBackfill=()=>{f.runtime.backfilling=gate.promise.finally(()=>{f.runtime.backfilling=null;});return f.runtime.backfilling;};
+ f.runtime.stopBackfill=()=>{stopped++;};
+ f.runtime.backfillSummary=()=>'인용 목록: 3편';
+ await f.bench.toggle(true);
+ const button=f.bench.panel.querySelector('.sc-fill-all');
+ assert.ok(button,'the button exists without opening 자료 점검');
+ assert.equal(button.hidden,false);
+ assert.equal(button.textContent,'빈 칸 채우기');
+ assert.equal(button.getAttribute('data-opens'),'network','it asks the network and says so');
+ button.click();await settle();
+ assert.equal(button.textContent,'채우기 중지','while it runs the same button stops it');
+ assert.equal(button.getAttribute('aria-pressed'),'true');
+ gate.resolve({budgetGone:false});await settle();await settle();
+ assert.equal(button.textContent,'빈 칸 채우기');
+ assert.match(f.bench.panel.querySelector('.sc-status').textContent,/인용 목록: 3편/);
+ assert.equal(stopped,0);
+ f.bench.destroy();
+});
+
+test('the AI tab without a server names the bridge installer of this computer, and the compare card translates the bridge label',async()=>{
+ const f=fixture(undefined,undefined,{locale:'en-US'});
+ const pref=f.runtime.pref;f.runtime.pref=(key,fallback)=>key==='aiEndpoint'||key==='aiModel'?'':pref(key,fallback);
+ f.assist.installCommand=()=>'powershell -ExecutionPolicy Bypass -File bridge\\install.ps1';
+ // On Windows the settings install the bridge, so the note names that button and then the command.
+ f.assist.isWindows=()=>true;
+ await f.bench.show('assist');
+ const note=f.body().querySelector('.sc-settings-note');
+ assert.ok(note,'the note that says how AI turns on');
+ assert.ok(note.textContent.endsWith('Install the AI bridge with ‘Install or update the AI bridge’ under Zotero Settings → Zotelier → Translate·AI. To install it yourself: powershell -ExecutionPolicy Bypass -File bridge\\install.ps1'),note.textContent);
+ assert.doesNotMatch(note.textContent,/install\.sh|this Mac|[가-힣]/);
+ // assist.js names the bridge's account in Korean; the compare card shows it in the panel's language.
+ f.runtime.pref=pref;
+ f.runtime.assist={status:()=>({available:true,source:'bridge',provider:'claude',label:'Claude 계정 (이 컴퓨터)'})};
+ await f.bench.show('matrix');
+ f.bench.state.selected=new Set(['1','2']);await f.bench.render();
+ const fold=f.body().querySelector('.sc-compare-insight-fold');
+ assert.ok(fold.textContent.includes('AI connection: Claude account (this computer)'),fold.textContent.slice(0,300));
+ assert.doesNotMatch(fold.textContent,/계정|이 컴퓨터/);
+ f.bench.destroy();
+});
+
+test('the lists of the panel are drawn in it, wherever the panel is, and go with it',async()=>{
+ const f=fixture();await f.bench.show('library');await settle();
+ const selects=[...f.bench.panel.querySelectorAll('select')].filter(node=>!node.hasAttribute('disabled')&&node.querySelectorAll('option').length>1);
+ assert.ok(selects.length,'the library tab has a list to choose from');
+ const press=node=>{const event=new f.win.Event('mousedown',{bubbles:true,cancelable:true});event.button=0;node.dispatchEvent(event);return event;};
+ const list=()=>f.bench.panel.querySelector('.sc-select-list'),select=selects[0],heard=[];select.addEventListener('change',()=>heard.push(select.value));
+ assert.equal(press(select).defaultPrevented,true);assert.equal(list().querySelectorAll('[role="option"]').length,select.querySelectorAll('option').length);
+ const other=[...list().querySelectorAll('[role="option"]')].find(row=>row.getAttribute('aria-selected')!=='true');
+ other.dispatchEvent(new f.win.Event('mouseup',{bubbles:true}));await settle();
+ assert.deepEqual(heard,[other.getAttribute('data-value')],'heard as a choice from the select itself');assert.equal(!!list(),false);
+ // The panel draws itself anew after a choice: the list opens on whichever select is there now.
+ const now=[...f.bench.panel.querySelectorAll('select')].find(node=>!node.hasAttribute('disabled'));press(now);assert.equal(!!list(),true);
+ f.bench.destroy();assert.equal(!!f.bench.panel.querySelector('.sc-select-list'),false);
+});
+
+test('the journals page reads its category table when it is first opened and says so; left meanwhile, it draws nothing',async()=>{
+ const {catalog}=capturedJCRControl(),made=()=>{
+  const f=fixture(undefined,undefined,{nativeJCR:true,catalog:null});let give;const come=new Promise(resolve=>{give=resolve;});
+  f.asked=0;f.give=async value=>{f.runtime.jcrCatalog=value;if(!value)f.runtime.jcrCatalogError='no such file';give();await settle();};
+  f.runtime.loadJCRCatalog=()=>{f.asked++;return come;};return f;
+ },reading=f=>[...f.body().querySelectorAll('.sc-empty')].filter(card=>/자료를 읽는 중/.test(card.textContent)).length;
+ const f=made(),shown=f.bench.show('journals');await settle();
+ assert.equal(f.asked,1);assert.equal(reading(f),1);
+ assert.equal(f.body().querySelector('.sc-jcr-unavailable'),null,'reading is not a failure');
+ assert.ok(f.body().querySelector('.sc-journal-reading'),'what the library itself knows is there meanwhile');
+ await f.give(catalog);await shown;
+ assert.equal(reading(f),0);assert.equal(f.body().querySelectorAll('.sc-jcr-browser').length,1);
+ await f.bench.show('explore');await f.bench.show('journals');
+ assert.equal(f.asked,1,'read once');assert.equal(f.body().querySelectorAll('.sc-jcr-browser').length,1);f.bench.destroy();
+ // Another page is opened before the table is there: it stays as it is.
+ const g=made(),gone=g.bench.show('journals');await settle();await g.bench.show('explore');const drawn=g.body().innerHTML;
+ await g.give(catalog);await gone;
+ assert.equal(g.bench.state.tab,'explore');assert.equal(g.body().querySelector('.sc-jcr-browser'),null);assert.equal(g.body().innerHTML,drawn);g.bench.destroy();
+ // It cannot be read: said once, with the ways on, and not asked for again by every draw.
+ const h=made(),failed=h.bench.show('journals');await settle();await h.give(null);await failed;
+ assert.equal(reading(h),0);assert.ok(h.body().querySelector('.sc-jcr-unavailable'));
+ await h.bench.refresh?.();await h.bench.show('explore');await h.bench.show('journals');
+ assert.equal(h.asked,1);assert.ok(h.body().querySelector('.sc-jcr-unavailable'));h.bench.destroy();
+});
+
+test('the OpenAlex view waits for the order of all journals the first time only, and the overview above it needs none',async()=>{
+ const f=fixture({items:{},readerSettings:{},workbenchUI:{journalBrowser:'openalex'}},undefined,{nativeJCR:true});
+ const registry=[{title:'Science',rank:1,impactFactor:50,levels:[]}];let ready=false,give,asked=0;const come=new Promise(resolve=>{give=resolve;}),ranksAsked=[];
+ f.runtime.journalIdentity={identify:()=>({quartile:1,abbreviation:'X',issns:[],impactFactor:1,year:2025}),colours:()=>({fill:'#eee',ink:'#333',edge:'#999'}),
+  registryRanked:()=>{assert.ok(ready,'the order is not asked for before it is made');return registry;},registryRank:title=>{ranksAsked.push(title);assert.ok(ready);return registry.find(x=>x.title===title)?.rank||null;},
+  registryKey:title=>registry.find(x=>x.title===title)?'science':null};
+ f.runtime.rankJournals=()=>{asked++;return ready?null:come;};
+ const shown=f.bench.show('journals');await settle();
+ assert.equal(asked,1);assert.deepEqual(ranksAsked,[]);assert.match(f.body().textContent,/자료를 읽는 중/);assert.equal(f.body().querySelector('.sc-journal-table'),null);
+ ready=true;give();await shown;await settle();
+ assert.doesNotMatch(f.body().textContent,/자료를 읽는 중/);assert.ok(f.body().querySelector('.sc-journal-table'));
+ await f.bench.show('explore');await f.bench.show('journals');assert.ok(f.body().querySelector('.sc-journal-table'));
+ f.bench.destroy();
+});
+
+test('the list of every stored journal works out only what it shows, and a sort by place looks each place up once',async()=>{
+ const f=fixture(),total=250,genetics={domain:'Life Sciences',field:'Biology',subfield:'Genetics'},ecology={...genetics,subfield:'Ecology'};
+ const registry=Array.from({length:total},(_,i)=>({title:i?'Journal '+String(i).padStart(3,'0'):'Nature',rank:i+1,key:'k'+i,issns:['0028083'+i%10],abbreviation:'J '+i,impactFactor:300-i,year:2025,quartile:1,publisher:'House',levels:i%5?[i%2?genetics:ecology]:[]}));
+ const byTitle=new Map(registry.map(row=>[row.title,row])),asked={identity:[],places:[]};
+ f.runtime.journalIdentity={identify:venue=>{asked.identity.push(venue);return byTitle.get(venue)||null;},
+  registryRanked:()=>registry,registryRank:title=>byTitle.get(title)?.rank||null,registryLevels:title=>byTitle.get(title)?.levels||[],storedLevels:row=>row.levels,
+  // The last journal of the list by figure is the first in its subject here.
+  registryFieldRanks:title=>{asked.places.push(title);const row=byTitle.get(title);return row?.levels.length?[{level:'subfield',name:row.levels[0].subfield,...row.levels[0],rank:total-row.rank+1,of:total,percentile:1,quartile:1}]:[];}};
+ const names=()=>[...f.body().querySelectorAll('tr.sc-journal')].map(row=>row.dataset.venue);
+ await f.bench.show('journals');asked.identity.length=asked.places.length=0;
+ await f.click('저장 저널 250');
+ assert.equal(names().length,100);assert.equal(names().at(-1),'Journal 099');
+ for(const list of [asked.identity,asked.places])assert.ok(list.every(title=>names().includes(title)||title==='Science'),'only the hundred that are drawn: '+list.filter(title=>!names().includes(title)).slice(0,3));
+ // The menus and the line above the list count all of them all the same.
+ const options=level=>[...f.body().querySelectorAll(`.sc-field-line select[data-level="${level}"] option`)].map(o=>o.textContent);
+ assert.deepEqual(options('domain'),['전체 · 1개','분야 미상 · 50','Life Sciences 200']);
+ assert.deepEqual(options('subfield'),['전체 · 2개','Ecology 100','Genetics 100']);
+ // By place: each is looked up once for the sort, whatever the number of comparisons, and once more by the row that shows it.
+ asked.places.length=0;const sort=f.body().querySelector('select[aria-label="저널 정렬"]');sort.value='fieldrank';sort.dispatchEvent(new f.win.Event('change',{bubbles:true}));await settle();
+ assert.deepEqual(names().slice(0,3),['Journal 249','Journal 248','Journal 247']);
+ const times=new Map();for(const title of asked.places)times.set(title,(times.get(title)||0)+1);
+ assert.equal(times.get('Journal 001'),1,'on a later page');assert.ok(Math.max(...times.values())<=2,'at most '+Math.max(...times.values()));
+ // What only an opened profile shows is there when one is opened.
+ await f.click('Journal 249');
+ const value=label=>[...f.body().querySelectorAll('.sc-fact')].find(r=>r.querySelector('dt').textContent===label)?.querySelector('dd').textContent;
+ assert.equal(value('ISSN'),'0028-0839');assert.equal(value('출판사'),'House');assert.equal(value('내 서재'),'없음');assert.match(value('Genetics'),/^1위 \/ 250종/);
  f.bench.destroy();
 });

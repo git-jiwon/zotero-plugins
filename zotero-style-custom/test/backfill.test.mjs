@@ -24,6 +24,7 @@ function host({items = [], fetched = new Map(), budgetAt = null} = {}) {
     citationRecord: item => ({doi: item.doi || ''}),
     outOfBudget: Runtime.prototype.outOfBudget,
     pause: () => Promise.resolve(),
+    abortController: Runtime.prototype.abortController,
     itemsNeedingSignals: Runtime.prototype.itemsNeedingSignals,
     signalsStale: Runtime.prototype.signalsStale,
     SIGNAL_RECHECK_DAYS: 90, PREPRINT_RECHECK_DAYS: 30,
@@ -206,4 +207,24 @@ test("a re-check counts what is newly retracted and newly published, and says so
   assert.equal(report.signals.newRetracted, 1);
   assert.equal(report.signals.newPublished, 1);
   assert.match(h.backfillSummary(report), /새로 철회 1 · 새로 게재 1/);
+});
+
+test("a paper whose affiliations the fill would ask for counts as a gap; one already answered, or with no DOI, does not", async () => {
+  const h = host({items: [paper(1), paper(2), paper(3), paper(4), paper(5, ""), {id: 6, doi: "10.1/f", regular: false}, paper(7)]});
+  const store = {
+    "2": {v: 2, doi: "10.1/2", people: []},     // answered since the corresponding author is kept
+    "3": {doi: "10.1/3", people: []},           // answered before that: its corresponding institution is blank
+    "4": {v: 2, doi: "10.1/old", people: []},   // answered for a DOI the paper no longer has
+    "7": {doi: "10.1/7", missing: true}         // OpenAlex has no such paper: nothing to ask again
+  };
+  Object.assign(h, {paperWorks: () => store, bibliographyRecord: item => ({DOI: item.doi}), journalRecord: () => ({name: "", issn: ""})});
+  const pending = await h.backfillPending(1);
+  assert.equal(pending.works, 3, "1 was never asked, 3 was asked before the corresponding author was kept, 4 has another DOI now");
+  assert.deepEqual(Object.keys(pending).sort(), ["authors", "files", "journals", "signals", "works"]);
+  // The same test the fill itself uses: once everything is answered, nothing is pending.
+  for (const id of [1, 3, 4]) store[String(id)] = {v: 2, doi: "10.1/" + id, people: []};
+  assert.equal((await h.backfillPending(1)).works, 0);
+  // A cache that cannot be read is no gap and no error.
+  h.paperWorks = () => { throw new Error("no store"); };
+  assert.equal((await h.backfillPending(1)).works, 0);
 });

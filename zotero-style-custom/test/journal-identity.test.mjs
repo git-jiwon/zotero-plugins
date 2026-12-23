@@ -505,3 +505,59 @@ test("a leading 'The' and the item's ISSN both reach the registry row", () => {
   assert.equal(journals.registryLookup("whatever", "1089 8603")?.title, "Nitric Oxide-Biology and Chemistry");
   assert.equal(journals.registryLookup("whatever"), null);
 });
+
+test('the order of all journals and their places in each subject can be taken in steps, and are what they were at once', () => {
+  const subjects = ['Life', 'Biology', 'Genetics', 'Ecology', 'Physical', 'Chemistry', 'Polymers'];
+  const made = () => ({subjects, journals: Array.from({length: 1300}, (_, i) => ({title: 'Journal ' + (i * 7919 % 1300), issns: [], impactFactor: i % 11 ? (i * 37 % 400) / 10 : null,
+    levels: [[0, 1, 2 + i % 2], ...(i % 3 ? [] : [[4, 5, 6]]), ...(i % 5 ? [] : [[0, 1, 2 + i % 2]])]}))});
+  journals.loadRegistry(made());
+  const ranked = journals.registryRanked().map(row => [row.rank, row.key, row.title]), titles = made().journals.map(row => row.title);
+  const places = titles.map(title => journals.registryFieldRanks(title));
+  const ranks = titles.map(title => journals.registryRank(title));
+  journals.loadRegistry(made());
+  assert.equal(journals.registryRanksReady(), false);
+  let n = 0; for (const work = journals.rankSteps(); !work.next().done;) n++;
+  assert.ok(n > 300, 'a turn after each figure and every few hundred rows: ' + n);
+  assert.equal(journals.registryRanksReady(), true);
+  assert.deepEqual(journals.registryRanked().map(row => [row.rank, row.key, row.title]), ranked);
+  assert.deepEqual(titles.map(title => journals.registryFieldRanks(title)), places);
+  assert.deepEqual(titles.map(title => journals.registryRank(title)), ranks);
+  assert.equal([...journals.rankSteps()].length, 0, 'made once');
+  // Independently: the place in a subject is one more than the journals there with a higher figure as printed.
+  const rows = made().journals.filter(row => row.impactFactor != null), inside = rows.filter(row => row.levels.some(level => level[2] === 6));
+  for (const row of inside.slice(0, 40)) {
+    const place = journals.registryFieldRanks(row.title).find(rank => rank.level === 'subfield' && rank.name === 'Polymers');
+    assert.equal(place.rank, 1 + inside.filter(other => Number(other.impactFactor.toFixed(1)) > Number(row.impactFactor.toFixed(1))).length);
+    assert.equal(place.of, inside.length);
+  }
+  // Rows read again while an order was being worked out: the order of the old ones goes with them.
+  journals.loadRegistry(made()); const late = journals.rankSteps(); late.next();
+  journals.loadRegistry({journals: [{title: 'Only one', impactFactor: 1}]}); while (!late.next().done);
+  assert.equal(journals.registryRanksReady(), false); assert.deepEqual(journals.registryRanked().map(row => row.title), ['Only one']);
+});
+test('a journal is known by one key whatever spelling it is asked by, without the order of them all', () => {
+  journals.loadRegistry({journals: [{title: 'Cell Host & Microbe', abbreviation: 'CELL HOST MICROBE', issns: ['1931-3128'], impactFactor: 20},
+    {title: 'Modern Philology', issns: ['0026-8232']}, {title: 'Modern philology.', issns: ['1545-6951']}]});
+  const key = journals.registryKey('Cell Host & Microbe');
+  assert.ok(key);
+  for (const spelling of ['cell host and microbe', 'The Cell Host & Microbe', 'Cell Host Microbe']) assert.equal(journals.registryKey(spelling), key, spelling);
+  assert.notEqual(journals.registryKey('Modern Philology'), journals.registryKey('Modern philology.'));
+  for (const unknown of ['Modern-Philology', 'Nowhere', '', null]) assert.equal(journals.registryKey(unknown), null, String(unknown));
+  assert.equal(journals.registryRanksReady(), false);
+});
+test('a row of the registry gives its subjects in objects that every row with the path shares, and they are what its title gives', () => {
+  const subjects = ['Life', 'Biology', 'Genetics', 'Ecology', ''];
+  journals.loadRegistry({subjects, journals: [{title: 'First', levels: [[0, 1, 2], [0, 1, 3], [0, 1, 2]]}, {title: 'Second', levels: [[0, 1, 2]]},
+    {title: 'Third', levels: [[0, 1, 4]]}, {title: 'Fourth'}]});
+  const rows = new Map(journals.registryRanked().map(row => [row.title, journals.storedLevels(row)]));
+  for (const title of rows.keys()) assert.deepEqual(rows.get(title), journals.resolveLevels(title, null), title);
+  assert.equal(rows.get('First')[0], rows.get('Second')[0], 'one object for one path');
+  assert.ok(Object.isFrozen(rows.get('First')[0]));
+  assert.equal(rows.get('First').length, 2, 'a path named twice stands once');
+  assert.deepEqual([rows.get('Third'), rows.get('Fourth')], [[], []], 'half a path is none');
+  // A row that came with its paths written out, and rows that are not in order.
+  const written = {domain: 'Life', field: 'Biology', subfield: 'Genetics'};
+  assert.deepEqual(journals.storedLevels({levels: [written, null, 'x', {domain: 'Life'}, {...written}]}), [written]);
+  assert.equal(Object.isFrozen(written), false, 'what was handed in stays open');
+  for (const odd of [null, undefined, {}, {levels: 'x'}]) assert.deepEqual(journals.storedLevels(odd), []);
+});

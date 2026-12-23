@@ -396,12 +396,16 @@ Do not invent numbers, results or citations; every page you cite must be one of 
   methods:{label:'방법 요약',question:'이 논문의 방법을 단계별로 요약해 주세요.',intent:{parts:['methods']}},
   limits:{label:'한계',question:'이 논문의 한계와 결과를 그대로 믿기 전에 확인할 점은 무엇인가요?',intent:{parts:['discussion','methods']}},
   figure:{label:'현재 그림 설명',question:'지금 보고 있는 쪽의 그림이나 표를 설명해 주세요. 무엇을 보여주고 어떻게 읽어야 하나요?',forcePage:true,intent:{parts:['caption']}},
-  mine:{label:'내 연구와 관련?',question:'제 메모와 태그를 보면 이 논문이 제 연구와 어떻게 관련되나요?',mine:true,intent:null}
+  mine:{label:'내 연구와 관련?',question:'제 메모와 태그를 보면 이 논문이 제 연구와 어떻게 관련되나요?',mine:true,intent:null},
+  tldr3:{label:'3줄 요약',question:'이 논문을 세 줄로 요약해 주세요. 첫 줄은 무엇을 했는지, 둘째 줄은 무엇을 찾았는지, 셋째 줄은 왜 중요한지입니다.',intent:{parts:['abstract','results','discussion']}},
+  glossary:{label:'용어 사전',question:'이 논문을 읽는 데 필요한 핵심 용어와 약어를 5개에서 8개 골라, 이 논문에서 쓰인 뜻으로 한 줄씩 풀이해 주세요.',intent:{parts:['abstract','methods','results']}}
  };
  // Not a chip: the reader's selection popup asks it, with the selected text.
  const PASSAGE={label:'AI에게 묻기',question:'선택한 부분을 쉽게 풀어 설명하고, 논문의 주장에서 어떤 역할을 하는지 알려 주세요.',intent:null};
+ // Not a chip either: the question that goes with a region drawn on a page (a figure, a table, an equation), sent with its picture.
+ const REGION={label:'영역 설명',question:'첨부한 그림은 이 논문의 한 쪽에서 제가 고른 영역입니다. 무엇을 보여 주는지, 축·범례·기호를 어떻게 읽는지, 눈여겨볼 값과 본문의 주장에서 맡은 역할을 설명해 주세요.',forcePage:true,intent:{parts:['caption']}};
  function quickPrompt(id,translate=x=>x){
-  const q=id==='passage'?PASSAGE:QUICK[id];if(!q)return null;
+  const q=id==='passage'?PASSAGE:id==='region'?REGION:QUICK[id];if(!q)return null;
   return {id,question:translate(q.question),forcePage:!!q.forcePage,mine:!!q.mine,intent:q.intent||null};
  }
  /* The messages for one question: system rules with the excerpts, the last few
@@ -501,24 +505,30 @@ Do not invent numbers, results or citations; every page you cite must be one of 
  const PROMPT_REVISION=(()=>{const text=summaryPrompt('X')+'\u0001'+chatSystemPrompt('X')+'\u0001'+summaryPrompt('Korean');let h=0x811c9dc5;for(let i=0;i<text.length;i++){h^=text.charCodeAt(i);h=Math.imul(h,0x01000193)>>>0;}return h.toString(36);})();
 
  /* A summary or an answer as a child note: the same short Markdown the panel draws (headings, bullets, **bold**),
-    every piece of text escaped, and a line naming the paper's question, the account or model and the date. */
+    every piece of text escaped, and a line naming the paper's question, the account or model and the date. `lead`
+    is HTML of our own (a quote, a picture), placed right under the heading. */
  const escHTML=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
- function noteHTML({heading='',title='',question='',text='',source='',date=''}={}){
+ function noteHTML({heading='',title='',lead='',question='',text='',source='',date=''}={}){
   const inline=line=>String(line).split(/(\*\*[^*]+\*\*)/).map(part=>{const m=/^\*\*([^*]+)\*\*$/.exec(part);return m?'<strong>'+escHTML(m[1])+'</strong>':escHTML(part);}).join('');
-  const out=['<h1>'+escHTML(heading)+(title?' — '+escHTML(title):'')+'</h1>'];
+  const out=['<h1>'+escHTML(heading)+(title?' — '+escHTML(title):'')+'</h1>'+String(lead||'')];
   if(clean(question))out.push('<p><strong>Q.</strong> '+escHTML(clean(question))+'</p>');
-  let list=false;const close=()=>{if(list){out.push('</ul>');list=false;}};
+  // A numbered line is a numbered list, which goes on counting after a blank line or a line of its own.
+  let list='';const close=()=>{if(list){out.push('</'+list+'>');list='';}};
   for(const raw of String(text==null?'':text).split(/\r?\n/)){
    const line=raw.trimEnd();if(!line.trim()){close();continue;}
    let m;
    if((m=/^\s{0,3}#{1,4}\s+(.*)$/.exec(line))){close();out.push('<h2>'+escHTML(m[1].replace(/\*+/g,''))+'</h2>');}
-   else if((m=/^\s*(?:[-*•]|\d+[.)])\s+(.*)$/.exec(line))){if(!list){out.push('<ul>');list=true;}out.push('<li>'+inline(m[1])+'</li>');}
+   else if((m=/^\s*(?:[-*•]|(\d+)[.)])\s+(.*)$/.exec(line))){
+    const kind=m[1]?'ol':'ul',from=Number(m[1])||0;
+    if(list!==kind){close();out.push('<'+kind+(from>1&&from<1000?' start="'+from+'"':'')+'>');list=kind;}
+    out.push('<li>'+inline(m[2])+'</li>');
+   }
    else{close();out.push('<p>'+inline(line.trim())+'</p>');}
   }
   close();
   if(source||date)out.push('<p><em>'+escHTML([source,date].filter(Boolean).join(' · '))+'</em></p>');
   return '<div>'+out.join('')+'</div>';
  }
- const api={figureRefs,runsOf,PASSAGE,PROMPT_REVISION,libraryBlock,splitFollowUps,quantScore,HISTORY_CHARS,LANG_HEADINGS,noteHTML,tokenize,stem,expandQuery,partsOf,buildChunks,captionPieces,sectionAtPage,rank,summaryInput,summaryPrompt,chatSystemPrompt,quickPrompt,chatMessages,linkCitations,streamReader,isEventStream,QUICK,SUMMARY_BUDGET,TOP_CHUNKS,HISTORY_TURNS,excerpt};
+ const api={figureRefs,runsOf,PASSAGE,REGION,PROMPT_REVISION,libraryBlock,splitFollowUps,quantScore,HISTORY_CHARS,LANG_HEADINGS,noteHTML,tokenize,stem,expandQuery,partsOf,buildChunks,captionPieces,sectionAtPage,rank,summaryInput,summaryPrompt,chatSystemPrompt,quickPrompt,chatMessages,linkCitations,streamReader,isEventStream,QUICK,SUMMARY_BUDGET,TOP_CHUNKS,HISTORY_TURNS,excerpt};
  root.CustomStylePaperChat=api;if(typeof module!=='undefined'&&module.exports)module.exports=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

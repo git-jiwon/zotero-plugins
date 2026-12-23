@@ -274,3 +274,23 @@ test('the shipped taxonomy validates exact group and category membership coverag
   assert.equal(catalog.source.provider, 'OpenAlex');
   assert.equal(catalog.source.product, 'Sources');
 });
+
+test('the catalogue can be taken in steps: the same one, closed to changes row by row, and what is wrong still stops it', () => {
+  const data = payload();
+  data.journals.push(...Array.from({length: 180}, (_, i) => ({key: 'more-' + i, title: 'More ' + i, abbreviation: null, issns: [], categoryKeys: ['BIOCHEMISTRY & MOLECULAR BIOLOGY'], jif: null, year: null})));
+  data.categories[0].journalCount = 181; data.groups[0].journalCount = 182;
+  const work = Model.building(data), whole = Model.create(data); let n = 0, step;
+  while (!(step = work.next()).done) n++;
+  const taken = step.value;
+  assert.ok(n >= 8, 'several steps: ' + n);
+  for (const part of ['source', 'groups', 'categories', 'journals']) {
+    assert.deepEqual(taken[part], whole[part]);
+    const closed = value => !value || typeof value !== 'object' || Object.isFrozen(value) && Object.values(value).every(closed);
+    assert.ok(closed(taken[part]), part + ' is closed all the way down');
+  }
+  for (const category of data.categories) assert.deepEqual(taken.categoryCoverage(category.key), whole.categoryCoverage(category.key));
+  assert.equal(taken.categoryCoverage('BIOCHEMISTRY & MOLECULAR BIOLOGY').observedJournalCount, 181);
+  assert.equal(data.journals[0].title, 'Journal A'); data.journals[0].title = 'changed'; assert.equal(taken.journals[0].title, 'Journal A', 'copied from what it was given');
+  // One journal more than the group says there are.
+  assert.throws(() => [...Model.building({...payload(), groups: payload().groups.map((group, i) => i ? group : {...group, journalCount: 1})})], /observed journals exceed the official count/);
+});

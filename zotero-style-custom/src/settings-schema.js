@@ -51,7 +51,7 @@
     {
       "id": "ai",
       "label": "번역·AI",
-      "description": "AI는 이 Mac의 AI 브리지를 자동으로 찾아 쓰고, 다른 서버·모델·번역기와 요청 문구는 여기서 정합니다. 요청은 버튼을 누를 때만 보냅니다. ‘논문을 열면 AI 요약을 자동으로 만들기’를 켜면 논문을 열 때도 보냅니다."
+      "description": "AI는 이 컴퓨터의 AI 브리지를 자동으로 찾아 쓰고, 다른 서버·모델·번역기와 요청 문구는 여기서 정합니다. 요청은 버튼을 누를 때만 보냅니다. ‘논문을 열면 AI 요약을 자동으로 만들기’를 켜면 논문을 열 때도 보냅니다."
     },
     {
       "id": "updates",
@@ -90,7 +90,7 @@
       "label": "AI 읽기 메모 제안 사용",
       "type": "boolean",
       "default": true,
-      "description": "이 Mac의 AI 브리지를 찾았거나 번역·AI 분류에 AI 서버 주소와 모델을 넣으면 켜집니다. 요청은 버튼을 누를 때만 보냅니다.",
+      "description": "이 컴퓨터의 AI 브리지를 찾았거나 번역·AI 분류에 AI 서버 주소와 모델을 넣으면 켜집니다. 요청은 버튼을 누를 때만 보냅니다.",
       "consumer": "featureEnabled"
     },
     {
@@ -99,7 +99,7 @@
       "label": "AI 태그 제안 사용",
       "type": "boolean",
       "default": true,
-      "description": "이 Mac의 AI 브리지를 찾았거나 번역·AI 분류에 AI 서버 주소와 모델을 넣으면 켜집니다. 요청은 버튼을 누를 때만 보냅니다.",
+      "description": "이 컴퓨터의 AI 브리지를 찾았거나 번역·AI 분류에 AI 서버 주소와 모델을 넣으면 켜집니다. 요청은 버튼을 누를 때만 보냅니다.",
       "consumer": "featureEnabled"
     },
     {
@@ -117,7 +117,7 @@
       "label": "PDF 테마·사용자 색상·원래 모양 복원 사용",
       "type": "boolean",
       "default": true,
-      "description": "읽기 진행 / PDF Style 도구 · 복원은 Custom이 추적한 원래 테마·사이드바 적용",
+      "description": "읽기 진행 / PDF Style 도구 · 복원은 Zotelier가 추적한 원래 테마·사이드바 적용",
       "consumer": "featureEnabled"
     },
     {
@@ -489,7 +489,7 @@
       "label": "초록 요약 사용",
       "type": "boolean",
       "default": true,
-      "description": "이 Mac의 AI 브리지를 찾았거나 번역·AI 분류에 AI 서버 주소와 모델을 넣으면 켜집니다. 요청은 버튼을 누를 때만 보냅니다.",
+      "description": "이 컴퓨터의 AI 브리지를 찾았거나 번역·AI 분류에 AI 서버 주소와 모델을 넣으면 켜집니다. 요청은 버튼을 누를 때만 보냅니다.",
       "consumer": "featureEnabled"
     },
     {
@@ -609,6 +609,28 @@
       ]
     },
     {
+      "key": "columnMinWidth",
+      "category": "columns",
+      "label": "열 최소 너비 (px)",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 200,
+      "step": 1,
+      "description": "문헌 목록의 열을 끌어서 좁힐 수 있는 한계입니다. 0이면 Zotero가 그릴 수 있는 가장 좁은 너비(30px)까지 줄어듭니다. 좁아진 열은 핵심만 남깁니다(상태는 동그라미, 날짜는 연월일, 피인용은 숫자). 30보다 작은 값은 30으로 봅니다."
+    },
+    {
+      "key": "columnFitMax",
+      "category": "columns",
+      "label": "열 맞춤 최대 너비 (px)",
+      "type": "number",
+      "default": 180,
+      "min": 0,
+      "max": 600,
+      "step": 10,
+      "description": "열을 내용에 맞출 때 기관명·저널명처럼 긴 글은 이 너비까지만 넓힙니다. 같은 열 경계를 한 번 더 두 번 누르면 내용 전체가 보이도록 넓어지고, 다시 누르면 돌아옵니다. 0이면 제한하지 않습니다."
+    },
+    {
       "key": "customFields",
       "keepOnReset": true,
       "category": "columns",
@@ -668,6 +690,14 @@
       "min": 5,
       "max": 300,
       "step": 1
+    },
+    {
+      "key": "workbenchWindow",
+      "category": "views",
+      "label": "작업 패널을 별도 창으로 열기",
+      "type": "boolean",
+      "default": true,
+      "description": "켜면 연구 작업 패널이 Zotero 창과 따로 움직이는 창으로 열립니다. 창은 끌어서 옮기고 가장자리로 크기를 조절하며, 닫은 자리와 크기를 기억합니다. 끄면 예전처럼 Zotero 창 위에 떠서 열립니다. 패널 오른쪽 위의 창 버튼으로도 바꿀 수 있습니다."
     },
     {
       "key": "workbenchDensity",
@@ -866,7 +896,7 @@
       "label": "한국어 논문 읽어주기 목소리",
       "type": "text",
       "default": "",
-      "description": "한국어 논문에 쓰는 목소리입니다. 비워 두면 설치된 한국어 음성 중 가장 좋은 것(Yuna 등)을 고릅니다. 한국어 논문을 연 리더 패널의 ‘목소리’ 메뉴에서 고르면 여기에 저장되어, 영어 논문의 목소리와 따로 기억됩니다."
+      "description": "한국어 논문에 쓰는 목소리입니다. 비워 두면 설치된 한국어 음성 중 가장 좋은 것(macOS는 Yuna, Windows는 Heami 등)을 고릅니다. 한국어 논문을 연 리더 패널의 ‘목소리’ 메뉴에서 고르면 여기에 저장되어, 영어 논문의 목소리와 따로 기억됩니다."
     },
     {
       "key": "readAloudHeadings",
@@ -882,7 +912,7 @@
       "label": "구운 오디오 폴더",
       "type": "text",
       "default": "",
-      "description": "운전용 오디오와 폰에 보낼 라이브러리 정보가 들어가는 폴더의 전체 경로입니다. bridge.json의 audioOut을 바꿨다면 같은 곳을 가리키게 하세요. 비워 두면 Dropbox의 ‘논문 음성’을 씁니다."
+      "description": "운전용 오디오와 폰에 보낼 라이브러리 정보가 들어가는 폴더의 전체 경로입니다. bridge.json의 audioOut을 바꿨다면 같은 곳을 가리키게 하세요. 비워 두면 이 컴퓨터에 있는 동기화 폴더(Dropbox, Windows에서 Dropbox가 없으면 OneDrive) 안의 ‘논문 음성’을 쓰고, 동기화 폴더가 없으면 음악 폴더 안의 ‘논문 음성’을 씁니다. AI 브리지가 굽는 폴더와 같습니다. macOS에서는 iCloud Drive를 열어 보지 않으므로, 브리지가 iCloud Drive에 굽는다면 그 폴더를 여기에 적으세요."
     },
     {
       "key": "shareLibraryFacts",
@@ -1057,7 +1087,8 @@
       "category": "columns",
       "label": "마우스를 올린 열 강조",
       "type": "boolean",
-      "default": true
+      "default": false,
+      "description": "켜면 마우스가 있는 열 전체와 그 칸을 파란색으로 표시합니다. 기본은 꺼짐입니다."
     },
     {
       "key": "hoverDelay",
@@ -1108,7 +1139,7 @@
       "key": "panelCSS",
       "keepOnReset": true,
       "category": "menus",
-      "label": "Custom 패널 CSS",
+      "label": "Zotelier 패널 CSS",
       "type": "textarea",
       "default": "",
       "description": "패널 범위에만 적용됩니다. 외부 파일을 불러오는 CSS는 허용하지 않습니다.",
@@ -1204,18 +1235,198 @@
       "description": "별도 저널 등급 조회용입니다. IF는 공식 카탈로그·검증된 저장값과 자동 매칭합니다."
     },
     {
+      "key": "bridgeSetupStatus",
+      "category": "ai",
+      "label": "AI 브리지 상태",
+      "type": "note",
+      "default": "",
+      "platform": ["windows", "mac"],
+      "notice": true,
+      "description": "이 컴퓨터의 AI 브리지, Claude Code·Codex와 그 로그인 상태입니다. 아래 버튼을 누르면 다시 확인합니다."
+    },
+    {
+      "key": "bridgeSetupTools",
+      "category": "ai",
+      "label": "함께 설치할 AI 도구",
+      "type": "select",
+      "default": "both",
+      "platform": ["windows", "mac"],
+      "options": [
+        {
+          "value": "both",
+          "label": "Claude Code와 Codex"
+        },
+        {
+          "value": "claude",
+          "label": "Claude Code만"
+        },
+        {
+          "value": "codex",
+          "label": "Codex만"
+        },
+        {
+          "value": "none",
+          "label": "설치하지 않음"
+        }
+      ],
+      "description": "‘AI 브리지 설치·업데이트’가 이 컴퓨터에 없는 것만 npm으로 설치합니다(@anthropic-ai/claude-code, @openai/codex). 이미 있는 것은 그대로 둡니다. 둘 다 처음 한 번 로그인해야 답합니다.",
+      "descriptionMac": "‘AI 브리지 설치·업데이트’가 이 컴퓨터에 없는 것만 npm으로 설치합니다(@anthropic-ai/claude-code, @openai/codex). npm의 전역 폴더에 쓸 수 없으면(nodejs.org 설치본) ~/.local에 설치합니다. 이미 있는 것은 그대로 둡니다. 둘 다 처음 한 번 로그인해야 답합니다."
+    },
+    {
+      "key": "bridgeSetupVoices",
+      "category": "ai",
+      "label": "읽어주기 음성도 받기 (약 420MB)",
+      "type": "boolean",
+      "default": false,
+      "platform": ["windows", "mac"],
+      "description": "켜면 설치할 때 Supertonic 3 음성을 내려받아 듣기 탭과 운전용 오디오에 씁니다. 끄면 Windows 음성을 씁니다.",
+      "descriptionMac": "켜면 설치할 때 Supertonic 3 음성을 내려받아 듣기 탭과 운전용 오디오에 씁니다. 끄면 macOS 음성을 씁니다."
+    },
+    {
+      "key": "bridge-setup",
+      "category": "ai",
+      "label": "AI 브리지 설치·업데이트",
+      "type": "action",
+      "default": null,
+      "action": "bridgeSetup",
+      "opens": "installer",
+      "platform": ["windows", "mac"],
+      "description": "한 번에 설치합니다: 위에서 고른 AI 도구(없을 때만), AI 브리지(사용자 폴더의 .style-custom-bridge), Windows 시작 프로그램 항목. Node.js 18 이상이 필요하고, 관리자 권한은 필요 없으며 시스템 설정을 바꾸지 않습니다. 처음 누르면 할 일을 알려 주고, 1분 안에 한 번 더 누르면 시작합니다.",
+      "descriptionMac": "한 번에 설치합니다: 위에서 고른 AI 도구(없을 때만), AI 브리지(~/Library/Application Support/StyleCustomBridge), 로그인할 때 AI 브리지를 시작하는 LaunchAgent. Node.js 18 이상이 필요하고, 관리자 암호는 필요 없으며 시스템 설정을 바꾸지 않습니다. 처음 누르면 할 일을 알려 주고, 1분 안에 한 번 더 누르면 시작합니다."
+    },
+    {
+      "key": "bridge-login-claude",
+      "category": "ai",
+      "label": "Claude Code 로그인",
+      "type": "action",
+      "default": null,
+      "action": "bridgeLoginClaude",
+      "opens": "window",
+      "platform": ["windows", "mac"],
+      "description": "PowerShell 창을 열어 claude auth login을 실행합니다. 브라우저에서 Claude 계정으로 로그인한 뒤 그 창을 닫으면 상태를 다시 확인합니다.",
+      "descriptionMac": "터미널 창을 열어 claude auth login을 실행합니다. 브라우저에서 Claude 계정으로 로그인을 마치면 Zotero가 상태를 스스로 다시 확인합니다."
+    },
+    {
+      "key": "bridge-login-codex",
+      "category": "ai",
+      "label": "Codex 로그인",
+      "type": "action",
+      "default": null,
+      "action": "bridgeLoginCodex",
+      "opens": "window",
+      "platform": ["windows", "mac"],
+      "description": "PowerShell 창을 열어 codex login을 실행합니다. 브라우저에서 ChatGPT 계정으로 로그인한 뒤 그 창을 닫으면 상태를 다시 확인합니다.",
+      "descriptionMac": "터미널 창을 열어 codex login을 실행합니다. 브라우저에서 ChatGPT 계정으로 로그인을 마치면 Zotero가 상태를 스스로 다시 확인합니다."
+    },
+    {
+      "key": "bridge-check",
+      "category": "ai",
+      "label": "AI 브리지 상태 다시 확인",
+      "type": "action",
+      "default": null,
+      "action": "bridgeCheck",
+      "opens": "installer",
+      "platform": ["windows", "mac"],
+      "description": "설치·시작·중지는 하지 않고 Node.js, Claude Code·Codex와 로그인 상태, AI 브리지의 응답을 확인합니다."
+    },
+    {
+      "key": "bridge-remove",
+      "category": "ai",
+      "label": "AI 브리지 제거",
+      "type": "action",
+      "default": null,
+      "action": "bridgeRemove",
+      "opens": "installer",
+      "platform": ["windows", "mac"],
+      "description": "AI 브리지를 멈추고 복사본·토큰·시작 프로그램 항목을 지웁니다. Claude Code와 Codex는 그대로 둡니다. 처음 누르면 확인을 묻고, 1분 안에 한 번 더 누르면 지웁니다.",
+      "descriptionMac": "AI 브리지를 멈추고 복사본·토큰·LaunchAgent를 지웁니다. Claude Code와 Codex는 그대로 둡니다. 처음 누르면 확인을 묻고, 1분 안에 한 번 더 누르면 지웁니다."
+    },
+    {
+      "key": "aiServer",
+      "keepOnReset": true,
+      "category": "ai",
+      "label": "AI 서버",
+      "type": "select",
+      "default": "bridge",
+      "linked": ["aiEndpoint", "aiLocalModel", "aiKey"],
+      "description": "AI 요약·대화·번역이 요청을 보낼 곳입니다. ‘이 컴퓨터의 AI 브리지’는 이 컴퓨터에 로그인된 Claude 계정으로 답하고, Claude가 한도에 걸리거나 답하지 못하면 ChatGPT 계정으로 답합니다(API 키 없음, 각 계정의 사용 한도 적용). Windows와 macOS에서는 위 ‘AI 브리지 설치·업데이트’와 ‘AI 브리지 제거’로 설치·제거합니다. 플러그인 폴더에서 직접 하려면 macOS는 bridge/install.sh와 bridge/install.sh --uninstall, Windows는 powershell -ExecutionPolicy Bypass -File bridge/install.ps1과 그 끝에 -Uninstall을 붙인 명령입니다. ‘OpenAI API’는 https://api.openai.com/v1/chat/completions로, ‘로컬 Ollama’는 http://localhost:11434/v1/chat/completions로 보내고, 둘 다 아래 ‘모델 이름’을 채워야 합니다. ‘직접 입력’을 고르면 Chat Completions 형식 주소를 적는 ‘AI 서버 주소’ 칸이 나타납니다. 다른 서버를 골라도 적어 둔 주소는 남아 있다가 ‘직접 입력’으로 돌아오면 다시 쓰입니다. 아래 ‘API 키’도 서버마다 따로 기억하므로, 서버를 바꿔도 한 서버의 키가 다른 서버로 가지 않습니다.",
+      "options": [
+        { "value": "bridge", "label": "이 컴퓨터의 AI 브리지 (기본)" },
+        { "value": "openai", "label": "OpenAI API" },
+        { "value": "ollama", "label": "로컬 Ollama" },
+        { "value": "custom", "label": "직접 입력 (‘AI 서버 주소’ 칸)" }
+      ]
+    },
+    {
       "key": "aiEndpoint",
       "keepOnReset": true,
-      "description": "비워 두면 이 Mac의 AI 브리지를 찾아 씁니다. 브리지는 이 Mac에 로그인된 Claude 계정으로 답하고, Claude가 한도에 걸리거나 답하지 못하면 ChatGPT 계정으로 답합니다(API 키 없음, 각 계정의 사용 한도 적용). 설치·제거는 플러그인 폴더의 bridge/install.sh, bridge/install.sh --uninstall. 다른 서버를 쓰려면 Chat Completions 형식 주소를 넣으세요. 이 주소가 항상 우선합니다. 예: https://api.openai.com/v1/chat/completions, 로컬 Ollama는 http://localhost:11434/v1/chat/completions",
+      "when": { "aiServer": ["custom"] },
+      "linked": ["aiServer"],
+      "description": "‘AI 서버’에서 ‘직접 입력’을 골랐을 때 요청을 보낼 Chat Completions 형식 주소입니다. https:// 또는 http://localhost로 시작해야 합니다. 예: LM Studio는 http://localhost:1234/v1/chat/completions. 비워 두면 이 컴퓨터의 AI 브리지를 씁니다.",
       "category": "ai",
       "label": "AI 서버 주소 (Chat Completions)",
       "type": "url",
       "default": ""
     },
     {
+      "key": "aiLocalModel",
+      "category": "ai",
+      "label": "로컬 AI 모델 (AI 브리지)",
+      "type": "select",
+      "default": "auto",
+      "when": [{ "aiServer": ["bridge"] }, { "aiServer": ["custom"], "aiEndpoint": [""] }],
+      "moreOptionsAfter": "fable",
+      "notice": true,
+      "morePattern": "^(?:chatgpt|gpt-[a-z0-9._-]{1,60}|o\\d[a-z0-9._-]{0,40}|codex-[a-z0-9._-]{1,60})$",
+      "description": "‘AI 서버’가 이 컴퓨터의 AI 브리지일 때(‘직접 입력’에 주소가 비어 있을 때도) 답할 모델입니다. Claude 모델은 claude 명령(Claude Code)에, ChatGPT 모델은 codex 명령에 로그인된 계정으로 답합니다. ‘자동’은 Claude Sonnet이 답하고, 한도에 걸리거나 답하지 못하면 ChatGPT가 대신합니다. AI 브리지 1.4.0부터는 이 컴퓨터의 Codex가 이 계정에 보여 주는 ChatGPT 모델이 ‘ChatGPT · 모델 이름’으로 하나씩 나옵니다. 목록은 계정과 Codex 버전에 따라 다르며, 나오지 않으면 AI 브리지를 업데이트하세요(Windows는 위 ‘AI 브리지 설치·업데이트’). 브리지가 모델을 알려 주지 않는 동안에는 ‘ChatGPT (Codex 기본 모델)’이 나옵니다. 논문 도우미의 모델 메뉴에 보일 모델은 아래 ‘메뉴에 보일 모델’에서 고릅니다. ‘직접 입력’은 아래 ‘모델 이름’ 칸에 적은 이름을 그대로 넘깁니다 (예: claude-opus-5-5, 또는 Codex가 받는 gpt-로 시작하는 이름).",
+      "options": [
+        { "value": "auto", "label": "자동 (Claude Sonnet, 안 되면 ChatGPT)" },
+        { "value": "sonnet", "label": "Claude Sonnet" },
+        { "value": "opus", "label": "Claude Opus" },
+        { "value": "haiku", "label": "Claude Haiku (가장 빠름)" },
+        { "value": "fable", "label": "Claude Fable" },
+        { "value": "custom", "label": "직접 입력 (‘모델 이름’ 칸)" }
+      ]
+    },
+    {
+      "key": "aiMenuHidden",
+      "category": "ai",
+      "label": "메뉴에 보일 모델 (AI 브리지)",
+      "type": "checklist",
+      "default": "",
+      "when": [{ "aiServer": ["bridge"] }, { "aiServer": ["custom"], "aiEndpoint": [""] }],
+      "moreOptionsAfter": "fable",
+      "morePattern": "^(?:gpt-[a-z0-9._-]{1,60}|o\\d[a-z0-9._-]{0,40}|codex-[a-z0-9._-]{1,60})$",
+      "description": "논문 도우미 질문 칸의 모델 메뉴에 보일 모델입니다. 체크를 끈 모델은 메뉴에서 빠지고, 지금 고른 모델과 ‘자동’은 늘 보입니다. ChatGPT 모델은 AI 브리지 1.4.0부터 이 컴퓨터의 Codex가 이 계정에 보여 주는 목록이며, 새로 생긴 모델은 체크된 채로 나옵니다.",
+      "options": [
+        { "value": "sonnet", "label": "Claude Sonnet" },
+        { "value": "opus", "label": "Claude Opus" },
+        { "value": "haiku", "label": "Claude Haiku (가장 빠름)" },
+        { "value": "fable", "label": "Claude Fable" }
+      ]
+    },
+    {
+      "key": "aiEffort",
+      "category": "ai",
+      "label": "추론 수준 (AI 브리지)",
+      "type": "select",
+      "default": "auto",
+      "when": [{ "aiServer": ["bridge"] }, { "aiServer": ["custom"], "aiEndpoint": [""] }],
+      "description": "모델이 답하기 전에 얼마나 깊이 생각할지입니다. 높을수록 어려운 질문에 강하지만 답이 늦고 계정 사용량이 늘어납니다. Claude에는 --effort로, ChatGPT(Codex)에는 model_reasoning_effort로 넘깁니다. AI 브리지 1.4.0부터 ‘ChatGPT · 모델 이름’으로 고른 모델이 받는 수준이면 그대로, 받지 않는 수준이면 그 아래에서 가장 가까운 수준으로 넘깁니다. ‘ChatGPT (Codex 기본 모델)’과 AI 브리지 1.3.0은 ‘최대’를 ‘매우 높음’으로 넘깁니다. 1.4.0부터는 Codex가 수준을 거절하면 한 단계 낮춰 다시 묻습니다(‘최대’→‘매우 높음’→‘높음’). ‘자동’이면 모델마다 정한 기본 수준을 씁니다. Claude에는 아무것도 넘기지 않아 Claude Code가 모델마다 정한 기본값을 쓰고, ChatGPT에도 AI 브리지 1.5.0부터 아무것도 넘기지 않아 Codex 모델 목록이 모델마다 정한 기본값을 씁니다. 그 수준은 논문 도우미의 모델 메뉴에 나옵니다. AI 브리지 1.3.0·1.4.0은 ChatGPT에 ‘낮음’을 넘깁니다. AI 브리지 1.3.0 이상에서 적용되고, 다른 AI 서버를 고르면 보내지 않습니다.",
+      "options": [
+        { "value": "auto", "label": "자동 (모델 기본값)" },
+        { "value": "low", "label": "낮음 (가장 빠름)" },
+        { "value": "medium", "label": "보통" },
+        { "value": "high", "label": "높음" },
+        { "value": "xhigh", "label": "매우 높음" },
+        { "value": "max", "label": "최대 (가장 느림)" }
+      ]
+    },
+    {
       "key": "aiModel",
       "keepOnReset": true,
-      "description": "서버가 받는 모델 이름 그대로. 예: gpt-4o-mini, llama3. AI 브리지를 쓸 때는 비워 두면 Claude, chatgpt를 넣으면 ChatGPT 계정에 먼저 묻습니다.",
+      "when": [{ "aiServer": ["openai", "ollama", "custom"] }, { "aiServer": ["bridge"], "aiLocalModel": ["auto", "custom"] }],
+      "description": "서버가 받는 모델 이름 그대로. 예: gpt-4o-mini, llama3. AI 브리지를 쓸 때는 위 ‘로컬 AI 모델’에서 고르세요. 이 칸의 이름은 거기서 ‘직접 입력’을 골랐을 때 쓰입니다 (‘자동’에서는 전에 적어 둔 sonnet·opus·chatgpt 같은 별칭도 그대로 통합니다).",
       "category": "ai",
       "label": "모델 이름",
       "type": "text",
@@ -1228,7 +1439,8 @@
       "type": "password",
       "default": "",
       "secret": true,
-      "description": "위에 입력한 AI 서버 주소에만 인증 헤더로 보냅니다. 다른 곳으로는 보내지 않습니다."
+      "when": { "aiServer": ["openai", "ollama", "custom"] },
+      "description": "‘AI 서버’에서 고른 서버(OpenAI API, 로컬 Ollama, 직접 입력한 주소)에만 인증 헤더로 보냅니다. AI 브리지와 다른 곳으로는 보내지 않습니다. 키는 서버마다 따로 기억합니다. ‘AI 서버’를 바꾸면 이 칸은 그 서버의 키로 바뀌고(처음 고른 서버는 비어 있습니다), 앞 서버의 키는 그 서버로 돌아가면 다시 쓰입니다. ‘직접 입력’에서 주소를 고쳐 적으면 같은 키가 새 주소로 갑니다."
     },
     {
       "key": "aiLanguage",
@@ -1249,7 +1461,7 @@
       "label": "논문을 열면 AI 요약을 자동으로 만들기",
       "type": "boolean",
       "default": false,
-      "description": "켜면 논문을 열 때(논문마다 한 번) 제목·초록·본문 일부를 AI로 보내 요약을 만듭니다. 주소를 비워 두면 이 Mac의 AI 브리지(Claude·ChatGPT 계정의 사용 한도를 씀)로, 주소를 넣으면 그 서버로 보냅니다. 서버가 요금을 받는 서비스라면 열 때마다 비용이 듭니다. 그래서 기본은 꺼짐이고, 꺼져 있으면 리더 패널의 ‘요약 만들기’ 버튼을 눌러야만 보냅니다. 이 Mac에서 실행하는 로컬 모델(Ollama 등, http://localhost:11434/v1/chat/completions)을 연결하면 요청이 이 Mac 밖으로 나가지 않습니다. 한 번 만든 요약은 저장해 두고 다시 보내지 않습니다."
+      "description": "켜면 논문을 열 때(논문마다 한 번) 제목·초록·본문 일부를 AI로 보내 요약을 만듭니다. 주소를 비워 두면 이 컴퓨터의 AI 브리지(Claude·ChatGPT 계정의 사용 한도를 씀)로, 주소를 넣으면 그 서버로 보냅니다. 서버가 요금을 받는 서비스라면 열 때마다 비용이 듭니다. 그래서 기본은 꺼짐이고, 꺼져 있으면 리더 패널의 ‘요약 만들기’ 버튼을 눌러야만 보냅니다. 이 컴퓨터에서 실행하는 로컬 모델(Ollama 등, http://localhost:11434/v1/chat/completions)을 연결하면 요청이 이 컴퓨터 밖으로 나가지 않습니다. 한 번 만든 요약은 저장해 두고 다시 보내지 않습니다."
     },
     {
       "key": "deeplApiKey",
@@ -1333,6 +1545,53 @@
       "description": "쉼표나 줄바꿈으로 나눠 적습니다 (예: Notch, sonic hedgehog). 문단 번역에서 이 용어는 그대로 둡니다. TP53·IL-6 같은 유전자·단백질 이름, Escherichia coli·E. coli 같은 종 이름, 5 µM·10 mg/mL 같은 단위는 적지 않아도 그대로 둡니다. DeepL과 Translate for Zotero에 적용되며, AI 번역은 지시문으로 같은 규칙을 따릅니다."
     },
     {
+      "key": "aiSystemPrompt",
+      "category": "ai",
+      "label": "AI 공통 지시문 (선택)",
+      "type": "textarea",
+      "default": "",
+      "description": "리더 패널의 요약·대화와, PDF에서 고른 부분·영역의 설명·질문에 항상 덧붙일 지시입니다 (예: 존댓말로 답하기, 수식은 LaTeX로 쓰기, 비전공자도 알 수 있게 풀기). 쪽 번호 인용과 ‘지어내지 말 것’ 같은 기본 규칙 뒤에 붙으며, 2,000자까지 보냅니다."
+    },
+    {
+      "key": "aiExplainPrompt",
+      "category": "ai",
+      "label": "고른 부분 설명 지시문 (선택)",
+      "type": "textarea",
+      "default": "",
+      "description": "PDF에서 글을 고르고 ‘설명’을 누를 때 보낼 질문입니다. 비워 두면 기본 질문(고른 부분을 쉽게 풀어 설명하고 논문의 주장에서 맡은 역할을 알려 달라는 것)을 씁니다."
+    },
+    {
+      "key": "dictionaryKey",
+      "category": "ai",
+      "label": "사전 단축키",
+      "type": "text",
+      "default": "D",
+      "shortcut": true,
+      "description": "PDF에서 글을 고르고 이 키를 누르면 사전이 열립니다. 단어는 뜻·발음기호·예문, 구절은 숙어 뜻, 문장은 번역을 보여 줍니다. 예: D, Alt+D. 비우면 끕니다."
+    },
+    {
+      "key": "layoutFont",
+      "category": "ai",
+      "label": "레이아웃 번역 글꼴",
+      "type": "select",
+      "default": "match",
+      "options": [
+        {
+          "value": "match",
+          "label": "원문에 맞춤"
+        },
+        {
+          "value": "sans",
+          "label": "고딕"
+        },
+        {
+          "value": "serif",
+          "label": "명조"
+        }
+      ],
+      "description": "레이아웃 번역의 글꼴입니다. ‘원문에 맞춤’은 원문이 명조 계열이면 명조, 고딕 계열이면 고딕으로 씁니다. 글자 크기와 줄 간격은 언제나 원문을 따릅니다."
+    },
+    {
       "key": "aiTagsPrompt",
       "category": "ai",
       "label": "태그 제안 지시문",
@@ -1365,10 +1624,19 @@
     {
       "key": "show-columns",
       "category": "columns",
-      "label": "기본 Custom 열 표시",
+      "label": "Zotelier 기본 열 표시",
       "type": "action",
       "default": null,
       "action": "columns"
+    },
+    {
+      "key": "fit-columns",
+      "category": "columns",
+      "label": "모든 열을 내용 너비에 맞추기",
+      "type": "action",
+      "default": null,
+      "action": "fitColumns",
+      "description": "지금 보이는 열을 각각 핵심 내용 너비로 줄이고(날짜는 연월일, 상태는 동그라미, 긴 글은 열 맞춤 최대 너비까지), 남는 자리는 제목 열에 줍니다. 열 경계를 Shift를 누른 채 두 번 눌러도 같습니다. 열이 그래도 창보다 넓으면 목록이 옆으로 스크롤됩니다."
     },
     {
       "key": "update-citations",
@@ -1450,10 +1718,20 @@
  function validate(key,value){const setting=schema.settings.find(row=>row.key===key);if(!setting||setting.type==='action'||setting.type==='note')throw new Error('Unknown setting: '+key);
   if(setting.type==='boolean'){if(typeof value!=='boolean')throw new Error('참/거짓 값을 선택하세요.');}
   else if(setting.type==='number'){if(typeof value!=='number'||!Number.isFinite(value)||value<setting.min||value>setting.max||setting.step&&!Number.isInteger((value-setting.min)/setting.step))throw new Error(`${setting.min}–${setting.max} 범위의 값을 입력하세요.`);}
-  else if(setting.type==='select'){if(!setting.options.some(option=>option.value===value))throw new Error('목록의 값을 선택하세요.');}
+  // A select whose list grows at run time (morePattern: the ChatGPT models the AI bridge names) also takes a name of that form.
+  else if(setting.type==='select'){if(!setting.options.some(option=>option.value===value)&&!(setting.morePattern&&typeof value==='string'&&new RegExp(setting.morePattern).test(value)))throw new Error('목록의 값을 선택하세요.');}
+  /* A checklist is what is left unchecked, joined with commas (so a choice the runtime adds later starts
+     checked): each one of the list or, like a select's, of the form its list grows by; '' is all checked. */
+  else if(setting.type==='checklist'){
+   if(typeof value!=='string'||value.length>4000)throw new Error('목록의 값을 선택하세요.');
+   const parts=value.split(',').map(part=>part.trim()).filter(Boolean);
+   if(parts.length>80||parts.some(part=>!setting.options.some(option=>option.value===part)&&!(setting.morePattern&&new RegExp(setting.morePattern).test(part))))throw new Error('목록의 값을 선택하세요.');
+  }
   else {if(typeof value!=='string'||value.length>50000)throw new Error('입력한 값이 너무 깁니다. 짧게 줄여서 다시 저장하세요.');if(setting.type==='color'&&!/^#[a-f0-9]{6}$/i.test(value))throw new Error('#RRGGBB 색상을 입력하세요.');
    // An address that cannot work was saved with "적용했습니다" and failed later, far from here. Empty still means "not set".
    const v=value.trim();
+   // A shortcut is one letter or digit, after any of Ctrl, Alt, Shift and Cmd joined with "+" (dictionary.js parseKey).
+   if(v&&setting.shortcut&&!/^(?:끔|off|none|없음)$/i.test(v)&&!/^(?:(?:ctrl|control|alt|option|opt|shift|cmd|command|meta|win)\s*\+\s*)*[a-z0-9]$/i.test(v))throw new Error('글자 하나(예: D)나 Ctrl·Alt·Shift·Cmd와 +로 이은 조합(예: Alt+D)을 적으세요. 비우면 끕니다.');
    if(v&&setting.type==='email'&&!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v))throw new Error('이메일 형식이 아니니 name@example.org처럼 입력하세요.');
    if(v&&setting.type==='url'&&!/^https:\/\/[a-z0-9.-]+(?::\d+)?(\/[^\s]*)?$/i.test(v)&&!/^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?(\/[^\s]*)?$/i.test(v))throw new Error('https:// 또는 http://localhost로 시작하는 주소를 입력하세요.');}
   return value;

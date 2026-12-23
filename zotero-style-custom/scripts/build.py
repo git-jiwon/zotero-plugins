@@ -8,8 +8,10 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-FILES = ["src/jcr-categories.js", "src/jcr-browser.js", "content/jcr-browser.css", "data/journal-catalog.json", "manifest.json", "bootstrap.js", "prefs.js", "src/data.js", "src/reading.js", "src/marquee.js", "src/item-cells.js",
-         "src/workspace.js", "src/paper-chat.js", "src/paper-translate.js", "src/read-aloud.js", "src/reader-figures.js", "src/paper-text.js", "src/reader-assist.js", "content/reader-assist.css", "src/assist.js", "src/library.js", "src/reader-tools.js", "src/workbench.js", "content/workbench.css", "content/citation.css", "src/updater.js", "src/runtime.js", "src/citations.js", "src/citation-formats.js", "src/supplementary.js", "src/discover.js", "src/paper-signals.js", "src/attention.js", "src/legacy-reading.js", "src/journal-metrics.js", "src/selfcheck.js", "src/selfcheck-reader.js", "src/failures.js", "src/brand-icons.js", "src/i18n.js", "src/strings.js", "src/author-portrait.js", "src/attachment-kinds.js", "src/library-facts.js", "src/item-kinds.js", "src/patents.js", "src/journal-identity.js", "src/affiliations.js", "src/paper-graph.js", "src/reading-path.js", "LICENSES.md", "LICENSE", "src/journals.js", "data/if-catalog.json", "data/journal-registry.json", "data/features.json", "content/preferences.xhtml", "content/preferences.css", "src/settings-schema.js", "src/settings.js", "content/icons/style-custom.svg", "content/icons/style-custom-toolbar.svg", *[f"content/icons/style-custom-{size}.png" for size in [16,24,32,48,96,128,256]]]
+# The id Zotero knows the plugin by. Style Custom, which Zotelier is made from, keeps its own.
+PLUGIN_ID = "zotelier@git-jiwon.github.io"
+FILES = ["src/predecessor.js", "src/jcr-categories.js", "src/jcr-browser.js", "content/jcr-browser.css", "data/journal-catalog.json", "manifest.json", "bootstrap.js", "prefs.js", "src/data.js", "src/reading.js", "src/marquee.js", "src/item-cells.js",
+         "src/workspace.js", "src/paper-chat.js", "src/paper-study.js", "src/paper-translate.js", "src/read-aloud.js", "src/reader-figures.js", "src/paper-structure.js", "src/figure-hover.js", "src/layout-translate.js", "src/dictionary.js", "src/infographic.js", "src/cite-card.js", "content/cite-card.css", "src/paper-text.js", "src/reader-study.js", "src/reader-assist.js", "content/reader-assist.css", "src/assist.js", "src/library.js", "src/reader-tools.js", "src/workbench.js", "content/workbench.css", "content/workbench-window.xhtml", "content/citation.css", "src/updater.js", "src/bridge-setup.js", "bridge/install.ps1", "bridge/install.sh", "bridge/ai-bridge.mjs", "bridge/tts/speech.mjs", "bridge/tts/book.mjs", "bridge/tts/supertonic.mjs", "bridge/tts/kokoro.mjs", "bridge/tts/supertonic-helper.mjs", "bridge/tts/LICENSE-supertonic", "src/runtime.js", "src/citations.js", "src/citation-formats.js", "src/supplementary.js", "src/discover.js", "src/paper-signals.js", "src/attention.js", "src/legacy-reading.js", "src/journal-metrics.js", "src/selfcheck.js", "src/selfcheck-reader.js", "src/failures.js", "src/brand-icons.js", "src/i18n.js", "src/strings.js", "src/author-portrait.js", "src/attachment-kinds.js", "src/library-facts.js", "src/item-kinds.js", "src/patents.js", "src/journal-identity.js", "src/affiliations.js", "src/paper-graph.js", "src/reading-path.js", "LICENSES.md", "LICENSE", "src/journals.js", "data/if-catalog.json", "data/journal-registry.json", "data/features.json", "content/preferences.xhtml", "content/preferences.css", "src/settings-schema.js", "src/settings.js", "src/select-menu.js", "content/icons/style-custom.svg", "content/icons/style-custom-toolbar.svg", *[f"content/icons/style-custom-{size}.png" for size in [16,24,32,48,96,128,256]]]
 
 # Every module bootstrap.js loads has to be in the archive: 0.51.12 shipped
 # without src/updater.js and the plugin died at startup with nothing on screen.
@@ -33,6 +35,26 @@ SOURCE_OF = {"data/if-catalog.json": "data/if-catalog.open.json",
 def source_of(name):
     return SOURCE_OF.get(name, name)
 
+# The journal tables are read while Zotero starts, on the thread its window is drawn on. They are packed with
+# each row on a line of its own, so the plugin can take them a piece at a time (src/journals.js, parsing).
+TABLES = ["data/if-catalog.json", "data/journal-registry.json", "data/journal-catalog.json"]
+def by_row(table):
+    def dump(value):
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    def rows(values):
+        return "[\n" + ",\n".join(dump(value) for value in values) + "\n]"
+    if isinstance(table, list):
+        return rows(table) + "\n"
+    return "{" + ",".join(dump(key) + ":" + (rows(value) if key == "journals" else dump(value)) for key, value in table.items()) + "}\n"
+def packed(name):
+    blob = (ROOT / source_of(name)).read_bytes()
+    if name not in TABLES:
+        return blob
+    table = json.loads(blob)
+    text = by_row(table)
+    assert json.loads(text) == table, "a table changed while it was laid out by rows: " + name
+    return text.encode("utf-8")
+
 LICENSED = ["data/jcr-categories.json", "data/if-catalog.json", "data/journal-registry.json", "data/if-jcr-2025.json"]
 _licensed = [name for name in FILES if source_of(name) in LICENSED]
 assert not _licensed, "the build would package licensed journal figures: %s" % ", ".join(_licensed)
@@ -40,7 +62,7 @@ assert not _licensed, "the build would package licensed journal figures: %s" % "
 
 def validate_manifest(manifest):
     app = manifest["applications"]["zotero"]
-    assert app.get("id") == "style-custom@sungjaeyoon.dev", "Wrong plugin identity"
+    assert app.get("id") == PLUGIN_ID, "Wrong plugin identity"
     assert app.get("update_url", "").startswith("https:"), "Zotero 9 requires a secure update_url"
     assert app.get("strict_max_version"), "Zotero requires strict_max_version"
     for size, name in manifest.get("icons", {}).items():
@@ -57,9 +79,9 @@ def validate(path, expected):
         manifest = json.loads(archive.read("manifest.json"))
         validate_manifest(manifest)
         assert manifest == expected, "Manifest mismatch"
-        assert manifest["applications"]["zotero"]["id"] == "style-custom@sungjaeyoon.dev"
+        assert manifest["applications"]["zotero"]["id"] == PLUGIN_ID
         for name in FILES:
-            assert archive.read(name) == (ROOT / source_of(name)).read_bytes(), "Stale file: " + name
+            assert archive.read(name) == packed(name), "Stale file: " + name
 
 
 def main():
@@ -73,9 +95,9 @@ def main():
     inputs = [p for p in catalogs if p.name not in withheld]
     assert inputs, "no openly licensed impact-factor source to build from"
     subprocess.run(["node", str(ROOT / "scripts/verify-if-catalog.mjs"), *map(str, inputs)], check=True)
-    records = [row for path in inputs for row in json.loads(path.read_text())]
-    (ROOT / "data/if-catalog.open.json").write_text(json.dumps(records, ensure_ascii=False, indent=2) + "\n")
-    manifest = json.loads((ROOT / "manifest.json").read_text())
+    records = [row for path in inputs for row in json.loads(path.read_text(encoding="utf-8"))]
+    (ROOT / "data/if-catalog.open.json").write_text(by_row(records), encoding="utf-8", newline="\n")
+    manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
     validate_manifest(manifest)
     incomplete_manifest = json.loads(json.dumps(manifest))
     del incomplete_manifest["applications"]["zotero"]["update_url"]
@@ -85,7 +107,7 @@ def main():
         pass
     else:
         raise AssertionError("Manifest checker accepted a missing update URL")
-    package = json.loads((ROOT / "package.json").read_text())
+    package = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
     assert manifest["version"] == package["version"], "Version mismatch"
     assert all((ROOT / source_of(name)).is_file() for name in FILES), "Missing source file"
     # Prove the archive checker rejects a real incomplete package.
@@ -99,14 +121,14 @@ def main():
             pass
         else:
             raise AssertionError("Archive checker accepted an incomplete package")
-    output = ROOT / "build" / ("style-custom-" + manifest["version"] + ".xpi")
+    output = ROOT / "build" / ("zotelier-" + manifest["version"] + ".xpi")
     output.parent.mkdir(exist_ok=True)
     with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
         for name in FILES:
             entry = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
             entry.compress_type = zipfile.ZIP_DEFLATED
             entry.external_attr = 0o100644 << 16
-            archive.writestr(entry, (ROOT / source_of(name)).read_bytes())
+            archive.writestr(entry, packed(name))
     validate(output, manifest)
     print("XPI verification passed:", output)
 

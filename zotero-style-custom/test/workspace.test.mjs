@@ -160,3 +160,20 @@ test('the note and annotation search reads the same syntax as the library box: O
  assert.equal(W.matchesQuery(text,'journal:nature',paper),true);
  assert.equal(W.matchesQuery(text,''),true);
 });
+test('a paper\'s search text is made once and follows what it is made from',()=>{
+ let read=0;
+ const paper={id:'1',title:'Alpha',authors:'Kim',tags:['x'],get abstract(){read++;return 'quartz lattice';},remark:''};
+ const found=query=>W.filter([paper],{query}).length;
+ assert.equal(found('quartz'),1);assert.equal(found('memo'),0);
+ // A memo saved under the card, a tag added and a title changed in place are found at once.
+ paper.remark='memo of mine';assert.equal(found('memo'),1);
+ paper.tags.push('ribosome');assert.equal(found('ribosome'),1);
+ paper.title='Beta';assert.equal(found('alpha'),0);assert.equal(found('beta'),1);
+ // With nothing typed the text is not made at all.
+ read=0;assert.equal(found(''),1);assert.equal(read,0);
+});
+test('plain letters take the short way to the form that is searched, and come out as the long way gives them',()=>{
+ const long=value=>value.normalize('NFKD').replace(/\p{M}+/gu,'').normalize('NFC').toLowerCase().replace(/[‐-―−]/g,'-');
+ for(const said of ['Protein-Protein Interactions (2nd ed.)','JAK2/STAT3 & "x"','A\tB\nC','a\u007fb','Müller–Lyer','Ｃａｓ９','단백질 KINASE','İstanbul','ﬁbre','x²','K−1'])assert.equal(W.norm(said),long(said),said);
+ assert.equal(W.norm(''),'');assert.equal(W.norm(null),'');
+});

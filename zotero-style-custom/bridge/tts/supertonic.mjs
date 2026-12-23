@@ -1,4 +1,4 @@
-/* Supertonic 3 (Supertone) for the Style Custom bridge, run locally with
+/* Supertonic 3 (Supertone) for the Zotelier bridge, run locally with
    ONNX Runtime. 31 languages, ten voices, 44.1 kHz; about six times faster than real time on an Apple
    Silicon CPU, so the next sentence is ready before the current one ends.
 
@@ -7,7 +7,7 @@
    model (assets/onnx, assets/voice_styles). Nothing here touches the network: text in, WAV out. */
 import fs from 'node:fs';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const ID = 'supertonic';
@@ -39,7 +39,7 @@ export function create(dir = HERE) {
   async function load() {
     if (engine) return engine;
     if (!loading) loading = (async () => {
-      const helper = await import(path.join(dir, 'supertonic-helper.mjs'));
+      const helper = await import(pathToFileURL(path.join(dir, 'supertonic-helper.mjs')).href);
       const tts = await helper.loadTextToSpeech(path.join(dir, 'assets', 'onnx'), false);
       engine = {helper, tts};
       return engine;

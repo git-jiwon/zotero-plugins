@@ -271,7 +271,7 @@ test('Altmetric is asked only when a key is set', async () => {
 test('no email, mailto or From header in any request; plain User-Agent', async () => {
   const issuesNet = make(wakefieldRoutes, {altmetricKey: () => 'K', openAlexKey: () => 'oakey'});
   await issuesNet.tools.issues(WAKEFIELD, {openAlex: undefined});
-  const react = make([['doi.org/', json(null, 200, landing)], ...reactionRoutes], {altmetricKey: () => 'K', userAgent: 'StyleCustomZoteroPlugin/1.0 (Zotero plugin; paper attention)'});
+  const react = make([['doi.org/', json(null, 200, landing)], ...reactionRoutes], {altmetricKey: () => 'K', userAgent: 'ZotelierPlugin/1.0 (Zotero plugin; paper attention)'});
   await react.tools.reactions(alpha, []);
   const all = [...issuesNet.log, ...react.log];
   assert.ok(all.length > 8);

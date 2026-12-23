@@ -11,6 +11,13 @@ Zotero.ZotPoP = {
 	_tabID: null,
 	_loginWindow: null,
 	_prefPaneID: null,
+	// The last lines an import logged (which addresses were tried for a PDF, and what came back),
+	// kept in memory for the report the library sign-in window can copy. Never written to disk.
+	_trail: [],
+	note(line) {
+		this._trail.push({ at: Date.now(), line: String(line) });
+		if (this._trail.length > 60) this._trail.splice(0, this._trail.length - 60);
+	},
 
 	t(key, ...args) {
 		try {
@@ -233,7 +240,396 @@ Zotero.ZotPoP = {
 	addToWindow(window) {
 		let menu = this._addMenuItem(window);
 		let toolbar = this._addToolbarButton(window);
-		Zotero.debug(`ZotPoP: window UI added (menu=${menu}, toolbar=${toolbar})`);
+		let pdf = this._addPdfButton(window);
+		let items = this._addItemMenu(window);
+		Zotero.debug(`ZotPoP: window UI added (menu=${menu}, toolbar=${toolbar}, pdf button=${pdf}, item menu=${items})`);
+	},
+
+	// A menu entry's small drawn sign, as a data URI: a menuitem takes an image URL and nothing else.
+	_glyph(kind) {
+		let shapes = kind === "pdf"
+			? '<path d="M8 2.5v7.2"/><path d="M5 7l3 3 3-3"/><path d="M3 12.6h10"/>'
+			: '<circle cx="7" cy="7" r="4.2"/><line x1="10.1" y1="10.1" x2="13.4" y2="13.4"/>';
+		return "data:image/svg+xml;utf8," + encodeURIComponent(
+			'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">'
+			+ shapes + '</svg>');
+	},
+
+	/* ---- From the item list, without searching ----
+	   The paper a row stands for. An attachment or a note stands for its parent, so a PDF row or a note row
+	   picks its paper; a standalone attachment or note is no paper. */
+	paperOf(item) {
+		try {
+			if (!item || item.deleted) return null;
+			if (typeof item.isRegularItem === "function" && !item.isRegularItem()) {
+				let parentID = item.parentItemID ?? item.parentID;
+				item = parentID ? Zotero.Items.get(parentID) : null;
+			}
+			return item && !item.deleted && typeof item.isRegularItem === "function" && item.isRegularItem() ? item : null;
+		}
+		catch (e) { return null; }
+	},
+	// The papers selected in the item list, each once (a paper and its own PDF row are one paper).
+	selectedPapers(window) {
+		let items = [];
+		try { items = window?.ZoteroPane?.getSelectedItems?.() || []; } catch (e) { items = []; }
+		let papers = new Map();
+		for (let item of items) {
+			let paper = this.paperOf(item);
+			if (paper && !papers.has(paper.id)) papers.set(paper.id, paper);
+		}
+		return [...papers.values()];
+	},
+	/* What a Zotero item says about itself, in the shape of a search result: the DOI from its field or from a
+	   "DOI:" line in Extra, PMID and PMCID lines from Extra, an arXiv number from its address, Extra or arXiv's
+	   own DOI, and the year from the date however it is written. */
+	recordOf(item) {
+		let field = name => { try { return String(item.getField(name) || "").trim(); } catch (e) { return ""; } };
+		let normalize = value => {
+			let text = String(value || "").trim().replace(/^https?:\/\/(dx\.)?doi\.org\//i, "").replace(/^doi:\s*/i, "").toLowerCase();
+			return /^10\.\d{4,9}\/\S+$/.test(text) ? text : "";
+		};
+		let extra = field("extra"), url = field("url");
+		let doi = normalize(field("DOI")) || normalize(/^\s*doi:\s*(\S+)/im.exec(extra)?.[1]);
+		let arxiv = /arxiv\.org\/(?:abs|pdf)\/([^\s?#]+?)(?:v\d+)?(?:\.pdf)?(?:[?#].*)?$/i.exec(url)?.[1]
+			|| /^\s*arXiv:\s*(\S+?)(?:v\d+)?\s*$/im.exec(extra)?.[1]
+			|| /^10\.48550\/arxiv\.(.+)$/i.exec(doi)?.[1] || "";
+		let creators = [];
+		try { creators = item.getCreators?.() || []; } catch (e) { creators = []; }
+		return {
+			title: field("title"),
+			authors: creators.slice(0, 2).map(c => c.lastName || c.name || "").filter(Boolean).join(" "),
+			year: (/\b(1[5-9]\d\d|20\d\d)\b/.exec(field("date")) || [])[1] || "",
+			doi,
+			pmid: /^\s*PMID:\s*(\d+)\s*$/im.exec(extra)?.[1] || "",
+			pmcid: (/^\s*PMCID:\s*(PMC\d+)\s*$/im.exec(extra)?.[1] || "").toUpperCase(),
+			arxiv, url
+		};
+	},
+	// The search tab's query for one paper: the tab looks the DOI up, or searches the title.
+	prefillOf(item) {
+		let paper = this.paperOf(item);
+		if (!paper) return null;
+		let r = this.recordOf(paper);
+		return r.title || r.doi ? { title: r.title, authors: r.authors, year: r.year, doi: r.doi } : null;
+	},
+	/* The toolbar button and the item menu's "Show in ZotPoP": with one paper selected the tab opens on that
+	   paper, instead of on the last search with the paper's title still to be typed in. Nothing selected, or
+	   several papers, opens the tab as it was. */
+	openFromSelection(window) {
+		let papers = this.selectedPapers(window);
+		return this.openSearch(window, papers.length === 1 ? this.prefillOf(papers[0]) : null);
+	},
+
+	/* The PDFs of the selected papers, found the way the search tab finds them (Zotero's own lookup, then the
+	   open copies, then the library proxy) without opening the tab. The importer, the sources and the proxy
+	   helpers are loaded once into a scope of their own, with the window's URL and timers, which the plugin's
+	   own scope does not promise. */
+	_fetchModules(window) {
+		if (this._fetchScope) return this._fetchScope;
+		let host = () => { try { return Zotero.getMainWindow() || window; } catch (e) { return window; } };
+		let pick = name => window?.[name] ?? host()?.[name];
+		let scope = {
+			Zotero,
+			IOUtils: typeof IOUtils !== "undefined" ? IOUtils : pick("IOUtils"),
+			URL: typeof URL !== "undefined" ? URL : pick("URL"),
+			setTimeout: (fn, ms) => host().setTimeout(fn, ms),
+			clearTimeout: id => host().clearTimeout(id)
+		};
+		// In the search window's order: the sources take the proxy helpers they find already loaded.
+		for (let name of ["proxy.js", "sources.js", "importer.js"]) Services.scriptloader.loadSubScript(this.rootURI + "content/" + name, scope);
+		this._fetchScope = scope;
+		return scope;
+	},
+	// The search tab's HTTP adapter, as far as the PDF lookup uses it (Unpaywall answers JSON).
+	_http() {
+		let get = (url, headers, type) => Zotero.HTTP.request("GET", url, { headers, responseType: type, timeout: 30000, errorDelayMax: 0 });
+		return {
+			async getJSON(url, headers = {}) { return (await get(url, Object.assign({ Accept: "application/json" }, headers), "json")).response; },
+			async getText(url, headers = {}) { return (await get(url, headers, "text")).responseText; }
+		};
+	},
+	/* ---- The PDF notice ----
+	   One card at the lower right of the main window says what a press of the PDF button or menu is doing: looking,
+	   what came of it, and a library sign-in it waits for. Each step is said in the same card, which goes by itself
+	   eight seconds after the work is done; a card that waits for the sign-in stays until the sign-in is seen or its
+	   window is closed, and the retry then speaks in it. Zotero's own corner notice had no edge, so it went unseen
+	   over the white item pane, and the one that asked for the sign-in stayed after it. The card has an edge, a soft
+	   shadow, a close button and Zotero's light or dark scheme. Where a window cannot take it, Zotero's corner
+	   notice says the same, one line per sentence.
+	   Returns a handle: say(text, options) says the next step in its place, close() takes it away while it is still
+	   the step shown, note(text) adds a line under it (the card only). */
+	_noticeStyle: [
+		'#zotpop-notice{position:fixed;right:16px;bottom:16px;z-index:2147483600;box-sizing:border-box;width:356px;max-width:calc(100vw - 32px);display:flex;align-items:flex-start;gap:10px;margin:0;padding:12px 8px 12px 12px;border-radius:14px;background:#ffffff;color:#1c1c1e;border:1px solid rgba(15,23,42,.13);box-shadow:0 18px 44px -16px rgba(15,23,42,.32),0 4px 14px rgba(15,23,42,.08);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;font-size:13px;line-height:1.45;text-align:start;animation:zotpop-notice-in .18s ease-out}',
+		'#zotpop-notice *{box-sizing:border-box}',
+		'#zotpop-notice .zotpop-notice-sign{flex:none;display:flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:50%;background:#f1f2f4;color:#4b5260}',
+		'#zotpop-notice[data-state="working"] .zotpop-notice-sign svg{animation:zotpop-notice-spin .9s linear infinite}',
+		'#zotpop-notice[data-state="done"] .zotpop-notice-sign{background:#e6f4ea;color:#176b2f}',
+		'#zotpop-notice[data-state="login"] .zotpop-notice-sign{background:#fdf0d8;color:#8a5300}',
+		'#zotpop-notice .zotpop-notice-body{flex:1 1 auto;min-width:0;padding-top:1px}',
+		'#zotpop-notice .zotpop-notice-head{margin:0;font-size:11.5px;font-weight:600;line-height:1.35;letter-spacing:.01em;color:#5b616e}',
+		'#zotpop-notice .zotpop-notice-line{margin:2px 0 0;font-size:13px;font-weight:500;color:#1c1c1e;word-break:keep-all;overflow-wrap:anywhere}',
+		'#zotpop-notice .zotpop-notice-line + .zotpop-notice-line{margin-top:4px;font-size:12px;font-weight:400;color:#474d59}',
+		'#zotpop-notice .zotpop-notice-actions{display:flex;gap:6px;margin-top:9px}',
+		'#zotpop-notice .zotpop-notice-actions[hidden]{display:none}',
+		'#zotpop-notice .zotpop-notice-action{appearance:none;margin:0;padding:4px 12px;border:0;border-radius:999px;background:#ffffff;color:#1c1c1e;font:inherit;font-size:12px;font-weight:600;line-height:18px;box-shadow:0 0 0 1px rgba(15,23,42,.14),0 1px 2px rgba(15,23,42,.1);cursor:pointer}',
+		'#zotpop-notice .zotpop-notice-action:hover{background:#f5f6f8}',
+		'#zotpop-notice .zotpop-notice-close{appearance:none;flex:none;display:flex;align-items:center;justify-content:center;width:24px;height:24px;margin:0;padding:0;border:0;border-radius:8px;background:transparent;color:#5b616e;cursor:pointer}',
+		'#zotpop-notice .zotpop-notice-close:hover{background:rgba(15,23,42,.06);color:#1c1c1e}',
+		'#zotpop-notice .zotpop-notice-action:focus-visible,#zotpop-notice .zotpop-notice-close:focus-visible{outline:2px solid #2563eb;outline-offset:2px}',
+		'@keyframes zotpop-notice-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}',
+		'@keyframes zotpop-notice-spin{to{transform:rotate(360deg)}}',
+		'@media (prefers-reduced-motion:reduce){#zotpop-notice,#zotpop-notice *{animation:none !important}}',
+		'@media (prefers-color-scheme:dark){'
+			+ '#zotpop-notice{background:#2b2b2f;color:#f2f2f4;border-color:rgba(255,255,255,.13);box-shadow:0 18px 44px -16px rgba(0,0,0,.7),0 4px 14px rgba(0,0,0,.35)}'
+			+ '#zotpop-notice .zotpop-notice-sign{background:rgba(255,255,255,.08);color:#c8ccd2}'
+			+ '#zotpop-notice[data-state="done"] .zotpop-notice-sign{background:rgba(52,168,83,.18);color:#6fd08c}'
+			+ '#zotpop-notice[data-state="login"] .zotpop-notice-sign{background:rgba(234,167,40,.18);color:#f0b84a}'
+			+ '#zotpop-notice .zotpop-notice-head,#zotpop-notice .zotpop-notice-close{color:#a9adb5}'
+			+ '#zotpop-notice .zotpop-notice-line{color:#f2f2f4}'
+			+ '#zotpop-notice .zotpop-notice-line + .zotpop-notice-line{color:#c5c8ce}'
+			+ '#zotpop-notice .zotpop-notice-action{background:#3a3a3f;color:#f2f2f4;box-shadow:0 0 0 1px rgba(255,255,255,.14)}'
+			+ '#zotpop-notice .zotpop-notice-action:hover{background:#45454b}'
+			+ '#zotpop-notice .zotpop-notice-close:hover{background:rgba(255,255,255,.08);color:#f2f2f4}'
+			+ '}'
+	].join("\n"),
+	_noticeTimers: new WeakMap(),
+	_notify(text, { keep = false, state = "info", window = null, action = null } = {}) {
+		let lines = [].concat(text).filter(line => line != null && line !== "").map(String);
+		let host = window && window.document ? window : null;
+		if (!host) { try { host = Zotero.getMainWindow(); } catch (e) { host = null; } }
+		let doc = host && host.document;
+		if (doc && doc.documentElement && typeof doc.createElementNS === "function") {
+			try { return this._card(host, doc, lines, { keep, state, action }); }
+			catch (e) { Zotero.logError(e); }
+		}
+		try {
+			let pw = new Zotero.ProgressWindow({ closeOnClick: true });
+			pw.changeHeadline(this.t("pdfMenuHeadline"));
+			for (let line of lines) pw.addDescription(line);
+			pw.show();
+			if (!keep) pw.startCloseTimer(8000);
+			let handle = {
+				close: () => { try { pw.close(); } catch (e) { /* already gone */ } },
+				say: (next, options = {}) => { handle.close(); return this._notify(next, Object.assign({ window }, options)); }
+			};
+			return handle;
+		}
+		catch (e) { Zotero.debug("ZotPoP: " + lines.join(" ")); return null; }
+	},
+	_card(host, doc, lines, { keep, state, action }) {
+		const HTML = "http://www.w3.org/1999/xhtml";
+		let make = (tag, cls, parent) => {
+			let node = doc.createElementNS(HTML, tag);
+			if (cls) node.setAttribute("class", cls);
+			if (parent) parent.appendChild(node);
+			return node;
+		};
+		let root = doc.documentElement;
+		if (!doc.getElementById("zotpop-notice-style")) {
+			let sheet = make("style", "", root);
+			sheet.id = "zotpop-notice-style";
+			sheet.textContent = this._noticeStyle;
+		}
+		let card = doc.getElementById("zotpop-notice");
+		if (!card) {
+			card = make("div", "", root);
+			card.id = "zotpop-notice";
+			card.setAttribute("role", "status");
+			card.setAttribute("aria-live", "polite");
+			make("span", "zotpop-notice-sign", card).setAttribute("aria-hidden", "true");
+			let body = make("div", "zotpop-notice-body", card);
+			make("p", "zotpop-notice-head", body).textContent = this.t("pdfMenuHeadline");
+			make("div", "zotpop-notice-lines", body);
+			make("div", "zotpop-notice-actions", body);
+			let close = make("button", "zotpop-notice-close", card);
+			close.setAttribute("type", "button");
+			close.setAttribute("title", this.t("noticeClose"));
+			close.setAttribute("aria-label", this.t("noticeClose"));
+			close.appendChild(this._noticeIcon(doc, "close"));
+			close.addEventListener("click", () => this._dropCard(card));
+		}
+		// Which step the card shows: a handle of an earlier step, or its timer, no longer touches it.
+		let step = String((Number(card.getAttribute("data-step")) || 0) + 1);
+		card.setAttribute("data-step", step);
+		card.setAttribute("data-state", state);
+		let sign = card.querySelector(".zotpop-notice-sign");
+		sign.replaceChildren(this._noticeIcon(doc, state));
+		let box = card.querySelector(".zotpop-notice-lines");
+		box.replaceChildren();
+		for (let line of lines) make("p", "zotpop-notice-line", box).textContent = line;
+		let actions = card.querySelector(".zotpop-notice-actions");
+		actions.replaceChildren();
+		actions.hidden = !action;
+		if (action) {
+			let press = make("button", "zotpop-notice-action", actions);
+			press.setAttribute("type", "button");
+			press.textContent = action.label;
+			press.addEventListener("click", () => { try { action.run(); } catch (e) { Zotero.logError(e); } });
+		}
+		let shown = () => card.parentNode && card.getAttribute("data-step") === step;
+		this._stopCardTimer(card);
+		if (!keep && typeof host.setTimeout === "function") {
+			let id = host.setTimeout(() => { if (shown()) this._dropCard(card); }, 8000);
+			this._noticeTimers.set(card, () => { try { host.clearTimeout(id); } catch (e) { /* gone with its window */ } });
+		}
+		return {
+			card,
+			close: () => { if (shown()) this._dropCard(card); },
+			say: (next, options = {}) => this._notify(next, Object.assign({ window: host }, options)),
+			note: line => { if (shown()) make("p", "zotpop-notice-line", box).textContent = String(line); }
+		};
+	},
+	_stopCardTimer(card) {
+		let stop = this._noticeTimers.get(card);
+		this._noticeTimers.delete(card);
+		if (stop) stop();
+	},
+	_dropCard(card) {
+		if (!card) return;
+		this._stopCardTimer(card);
+		card.remove();
+	},
+	// The card's signs, drawn here: a turning ring while it looks, a tick, a lock for the sign-in, an i, a cross.
+	_noticeIcon(doc, kind) {
+		const SVG = "http://www.w3.org/2000/svg";
+		let shapes = {
+			working: [["circle", { cx: 8, cy: 8, r: 5.5, opacity: ".25" }], ["path", { d: "M8 2.5a5.5 5.5 0 0 1 5.5 5.5" }]],
+			done: [["path", { d: "M3.6 8.4l2.9 2.9 5.9-6.4" }]],
+			login: [["rect", { x: 3.5, y: 7, width: 9, height: 6.5, rx: 1.6 }], ["path", { d: "M5.6 7V5.3a2.4 2.4 0 0 1 4.8 0V7" }]],
+			info: [["circle", { cx: 8, cy: 8, r: 5.6 }], ["path", { d: "M8 7.4v3.6" }], ["path", { d: "M8 5.1v.2" }]],
+			close: [["path", { d: "M4.5 4.5l7 7M11.5 4.5l-7 7" }]]
+		}[kind] || [];
+		let svg = doc.createElementNS(SVG, "svg");
+		let frame = { viewBox: "0 0 16 16", width: 16, height: 16, fill: "none", stroke: "currentColor", "stroke-width": 1.7, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" };
+		for (let [name, value] of Object.entries(frame)) svg.setAttribute(name, String(value));
+		for (let [tag, attrs] of shapes) {
+			let shape = doc.createElementNS(SVG, tag);
+			for (let [name, value] of Object.entries(attrs)) shape.setAttribute(name, String(value));
+			svg.appendChild(shape);
+		}
+		return svg;
+	},
+	// The notice of an earlier pass that waited for the sign-in: its card has just been taken over by `now`; a
+	// corner notice of Zotero's own is closed.
+	_dropLoginNotice(now) {
+		let old = this._loginNotice;
+		this._loginNotice = null;
+		if (old && old !== now) { try { old.close(); } catch (e) { /* already gone */ } }
+	},
+	/* One pass over the papers. A paper that has a PDF is left alone; one the library proxy withheld for want
+	   of a sign-in is counted apart, the sign-in window opens, and closing it fetches those papers once more. */
+	async fetchPDFs(window, papers = null, { retry = false } = {}) {
+		papers = papers || this.selectedPapers(window);
+		if (!papers.length) return null;
+		if (this._fetching) {
+			// Said under what the card is doing; a notice of its own where there is no card.
+			if (this._working?.note) this._working.note(this.t("pdfMenuBusy"));
+			else this._notify(this.t("pdfMenuBusy"), { window });
+			return null;
+		}
+		this._fetching = true;
+		let tally = { got: 0, had: 0, none: 0, denied: 0, login: [] };
+		let working = this._working = this._notify(this.t(retry ? "pdfMenuRetrying" : "pdfMenuWorking", papers.length), { keep: true, state: "working", window });
+		this._dropLoginNotice(working);
+		try {
+			let M = this._fetchModules(window);
+			let pref = key => Zotero.Prefs.get("extensions.zotpop." + key, true);
+			let log = line => { Zotero.debug("ZotPoP: " + line); this.note(line); };
+			let opts = { http: this._http(), email: pref("email") || "", proxyPrefix: pref("proxyPrefix") || "", log };
+			for (let item of papers) {
+				let told = {}, got;
+				try { got = await M.ZotPoPImporter.fillPDF(item, this.recordOf(item), Object.assign({}, opts, { told })); }
+				catch (e) { got = "no pdf"; log("PDF not fetched: " + e.message); }
+				if (String(got).startsWith("pdf")) tally.got++;
+				else if (got === "has pdf") tally.had++;
+				else if (got === "no permission") tally.denied++;
+				else if (told.proxyLogin) tally.login.push(item);
+				else tally.none++;
+			}
+		}
+		catch (e) {
+			try { working?.close(); } catch (_) { /* already gone */ }
+			throw e;
+		}
+		finally {
+			this._fetching = false;
+			this._working = null;
+		}
+		let login = tally.login.length && !retry;
+		let said = [this.t("pdfMenuDone", tally.got, tally.had, tally.none, tally.denied, tally.login.length)];
+		if (login) said.push(this.t("pdfMenuLogin", tally.login.length));
+		let pass = login ? this._signInThenRetry(window, tally.login) : null;
+		let state = login ? "login" : tally.got || (tally.had && !tally.none && !tally.denied && !tally.login.length) ? "done" : "info";
+		let options = { keep: Boolean(login), state, window, action: pass ? { label: this.t("pdfMenuRetryNow"), run: pass.run } : null };
+		let shown = working?.say ? working.say(said, options) : this._notify(said, options);
+		if (login) this._loginNotice = shown;
+		return tally;
+	},
+	/* The sign-in window, and the one retry of the papers it was opened for: when the window sees the reader signed in
+	   (signInSeen), when the card's 지금 다시 받기 is pressed, or when the window is closed, whichever comes first.
+	   The pass, or null when no window opened. */
+	_signInThenRetry(window, papers) {
+		let win = null;
+		try { win = this.openProxyLogin(); } catch (e) { Zotero.logError(e); }
+		if (!win) return null;
+		let host = (() => { try { return Zotero.getMainWindow() || window; } catch (e) { return window; } })();
+		let gone = () => { try { return win.closed; } catch (e) { return true; } };
+		let pass = { done: false };
+		pass.run = () => {
+			if (pass.done) return false;
+			pass.done = true;
+			if (this._signInPass === pass) this._signInPass = null;
+			this.fetchPDFs(window, papers, { retry: true }).catch(e => Zotero.logError(e));
+			return true;
+		};
+		this._signInPass = pass;
+		// Looked at once a second: a listener put on a window that is still loading can be lost with its first page.
+		let watch = () => host.setTimeout(() => {
+			if (pass.done) return;
+			if (!gone()) { watch(); return; }
+			pass.run();
+		}, 1000);
+		watch();
+		return pass;
+	},
+	/* The sign-in window saw the library let the reader in (content/proxylogin.js): the papers the PDF button is
+	   waiting on are fetched now, with the window still open. True when that started a fetch. */
+	signInSeen() {
+		let pass = this._signInPass;
+		return Boolean(pass && pass.run());
+	},
+
+	// The item list's context menu: the paper in ZotPoP, and its PDF without opening ZotPoP.
+	_addItemMenu(window) {
+		let doc = window.document;
+		if (doc.getElementById("zotpop-itemmenu-pdf")) return "already";
+		let popup = doc.getElementById("zotero-itemmenu");
+		if (!popup) return "no item menu";
+		let make = (tag, id, label, glyph) => {
+			let node = doc.createXULElement(tag);
+			node.id = id;
+			if (label) node.setAttribute("label", this.t(label));
+			if (glyph) { node.classList.add("menuitem-iconic"); node.setAttribute("image", this._glyph(glyph)); }
+			return node;
+		};
+		let sep = make("menuseparator", "zotpop-itemmenu-sep");
+		let open = make("menuitem", "zotpop-itemmenu-open", "itemMenuOpen", "search");
+		let pdf = make("menuitem", "zotpop-itemmenu-pdf", "itemMenuPdf", "pdf");
+		open.addEventListener("command", () => this.openFromSelection(window));
+		pdf.addEventListener("command", () => { this.fetchPDFs(window).catch(e => Zotero.logError(e)); });
+		popup.append(sep, open, pdf);
+		// Said for what is selected when the menu opens: a note alone, or nothing, is no paper.
+		let showing = e => {
+			if (e.target !== popup) return;
+			let n = this.selectedPapers(window).length;
+			for (let node of [sep, open, pdf]) node.hidden = !n;
+			open.disabled = n !== 1;
+			pdf.disabled = !n || Boolean(this._fetching);
+		};
+		popup.addEventListener("popupshowing", showing);
+		(this._itemMenuHooks ||= new WeakMap()).set(window, showing);
+		return "ok";
 	},
 
 	_addMenuItem(window) {
@@ -264,13 +660,13 @@ Zotero.ZotPoP = {
 		let btn = doc.createXULElement("toolbarbutton");
 		btn.id = "zotpop-toolbar-button";
 		btn.className = "zotero-tb-button";
-		btn.setAttribute("tooltiptext", this.t("toolbarTip"));
+		btn.setAttribute("tooltiptext", this.t("toolbarButtonTip"));
 		btn.setAttribute("image", "chrome://zotpop/content/icons/zotpop-toolbar.svg");
 		// A context-fill glyph, painted in the toolbar's ink exactly as
 		// Zotero paints its own buttons (#zotero-tb-lookup and the rest).
 		btn.style.setProperty("fill", "currentColor");
 		btn.style.setProperty("-moz-context-properties", "fill, fill-opacity");
-		btn.addEventListener("command", () => this.openSearch(window));
+		btn.addEventListener("command", () => this.openFromSelection(window));
 		/* At the right-hand end of the tools, after the note button.
 
 		   It used to sit second, between Zotero's lookup and its attachment
@@ -284,9 +680,46 @@ Zotero.ZotPoP = {
 		return "ok";
 	},
 
+	/* PDF 받기 as a button beside the magnifier, besides the item menu: one press fetches and attaches the selected papers' PDFs, and the search tab stays closed.
+	   It comes right after the magnifier; Style Custom's button follows it (workbench.js placeInToolbar). */
+	_addPdfButton(window) {
+		let doc = window.document;
+		if (doc.getElementById("zotpop-pdf-button")) return "already";
+		let toolbar = doc.getElementById("zotero-items-toolbar")
+			|| doc.getElementById("zotero-tb-lookup")?.parentElement;
+		if (!toolbar) return "no toolbar";
+		let btn = doc.createXULElement("toolbarbutton");
+		btn.id = "zotpop-pdf-button";
+		btn.className = "zotero-tb-button";
+		btn.setAttribute("tooltiptext", this.t("pdfButtonTip"));
+		btn.setAttribute("aria-label", this.t("itemMenuPdf"));
+		btn.setAttribute("image", "chrome://zotpop/content/icons/zotpop-pdf.svg");
+		btn.style.setProperty("fill", "currentColor");
+		btn.style.setProperty("-moz-context-properties", "fill, fill-opacity");
+		btn.addEventListener("command", () => { this.fetchSelectedPDFs(window).catch(e => Zotero.logError(e)); });
+		let magnifier = doc.getElementById("zotpop-toolbar-button");
+		let anchor = magnifier && magnifier.parentElement === toolbar ? magnifier
+			: doc.getElementById("zotero-tb-note-add") || doc.getElementById("zotero-tb-attachment-add") || doc.getElementById("zotero-tb-lookup");
+		if (anchor && anchor.parentElement === toolbar) anchor.after(btn);
+		else toolbar.appendChild(btn);
+		return "ok";
+	},
+	// The button's press: the selected papers' PDFs. With no paper selected it says so, in Zotero's corner notice.
+	async fetchSelectedPDFs(window) {
+		if (!this.selectedPapers(window).length) { this._notify(this.t("pdfButtonNothing"), { window }); return null; }
+		return this.fetchPDFs(window);
+	},
+
 	removeFromWindow(window) {
-		window.document.getElementById("zotpop-menuitem")?.remove();
-		window.document.getElementById("zotpop-toolbar-button")?.remove();
+		let doc = window.document;
+		doc.getElementById("zotpop-menuitem")?.remove();
+		doc.getElementById("zotpop-toolbar-button")?.remove();
+		doc.getElementById("zotpop-pdf-button")?.remove();
+		let showing = this._itemMenuHooks?.get(window);
+		if (showing) { doc.getElementById("zotero-itemmenu")?.removeEventListener("popupshowing", showing); this._itemMenuHooks.delete(window); }
+		for (let id of ["zotpop-itemmenu-sep", "zotpop-itemmenu-open", "zotpop-itemmenu-pdf"]) doc.getElementById(id)?.remove();
+		this._dropCard(doc.getElementById("zotpop-notice"));
+		doc.getElementById("zotpop-notice-style")?.remove();
 	},
 
 	/* prefill: {title, authors, year, doi} from a row in the item list, so the
@@ -350,6 +783,9 @@ Zotero.ZotPoP = {
 	openSearchWindow(mainWindow) {
 		if (this._window && !this._window.closed) {
 			this._window.focus();
+			// As with the tab: a window already open is told there is a new query to run.
+			try { if (this._prefill) this._window.dispatchEvent(new this._window.CustomEvent("zotpop-prefill")); }
+			catch (e) { Zotero.logError(e); }
 			return this._window;
 		}
 		let opener = mainWindow || Zotero.getMainWindow();

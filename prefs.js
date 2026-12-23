@@ -10,6 +10,7 @@ pref("extensions.zotpop.openAlexApiKey", "");
 pref("extensions.zotpop.popExecutable", "");
 pref("extensions.zotpop.popDataDir", "");
 pref("extensions.zotpop.proxyPrefix", "");
+pref("extensions.zotpop.proxyLoginURL", "");
 // Combined by default: one metered or rate-limited provider can no longer empty a search.
 pref("extensions.zotpop.defaultSource", "multi");
 // Set once, when a profile that predates the combined search is moved onto it.

@@ -359,6 +359,56 @@ test('destroy cancels the queue only while this engine owns the utterance, and d
  c.cancel();assert.equal(synth.cancels,1,'d spoke last: c leaves the queue alone');
  d.cancel();assert.equal(synth.cancels,2);
 });
+test('each window\'s speech queue keeps its own last speaker: a player another player spoke after, in another window, still clears its queue and lets it go on as it stops',()=>{
+ class Utt{constructor(t){this.text=t;}}
+ const synthA=geckoSynth(),synthB=geckoSynth();
+ synthA.resumes=0;synthA.resume=()=>{synthA.resumes++;};
+ const a=RA.speechEngine({speechSynthesis:synthA,SpeechSynthesisUtterance:Utt}),b=RA.speechEngine({speechSynthesis:synthB,SpeechSynthesisUtterance:Utt});
+ a.speak({text:'A.'});b.speak({text:'B.'});
+ assert.equal(a.owns(),true,'B spoke in its own window: A\'s queue is still A\'s');assert.equal(b.owns(),true);
+ a.cancel();assert.equal(synthA.cancels,1,'A clears its own queue');assert.equal(synthB.cancels,0,'and leaves B\'s alone');
+ // A player paused, another window's player speaking after it: stopping it frees its own window's queue.
+ const p=RA.create({engine:RA.speechEngine({speechSynthesis:synthA,SpeechSynthesisUtterance:Utt}),watchdogMs:0});p.load(body());
+ p.play();synthA.begin();p.pause();
+ RA.speechEngine({speechSynthesis:synthB,SpeechSynthesisUtterance:Utt}).speak({text:'Another reader.'});
+ p.stop();
+ assert.equal(synthA.resumes,1,'resumed: the next sentence in this window is heard');
+ // In one window the later speaker owns it, as before.
+ const c=RA.speechEngine({speechSynthesis:synthB,SpeechSynthesisUtterance:Utt});c.speak({text:'C.'});
+ assert.equal(b.owns(),false);assert.equal(c.owns(),true);
+});
+test('a paused player moved to another sentence lifts the pause from the queue it cleared, so its window is heard again once it is let go; a queue another player spoke in keeps its pause',()=>{
+ class Utt{constructor(t){this.text=t;}}
+ const pausable=()=>{const s=geckoSynth();s.paused=false;s.pause=()=>{s.paused=true;};s.resume=()=>{s.paused=false;};return s;};
+ for(const end of ['stop','destroy'])for(const move of ['next','prev','seek','nextSection','prevSection']){
+  const own=pausable(),label=move+', then '+end;
+  const x=RA.create({engine:RA.speechEngine({speechSynthesis:own,SpeechSynthesisUtterance:Utt}),watchdogMs:0});x.load(body());
+  x.play();own.begin();own.finish();own.begin();x.pause();
+  assert.equal(own.paused,true,label);
+  if(move==='seek')x.seek(3);else x[move]();
+  assert.equal(x.state().status,'paused',label+': still paused, on its new sentence');
+  assert.equal(own.paused,false,label+': the queue it cleared is not left paused');
+  x[end]();
+  // The next player in this window (the one made after Zotero reloads the file) speaks into a queue that plays.
+  const y=RA.create({engine:RA.speechEngine({speechSynthesis:own,SpeechSynthesisUtterance:Utt}),watchdogMs:0});y.load(body());y.play();
+  assert.equal(own.paused,false,label+': the next sentence in this window is heard');
+ }
+ // Played again after the move, the player starts at the sentence it was moved to.
+ const own=pausable();
+ const x=RA.create({engine:RA.speechEngine({speechSynthesis:own,SpeechSynthesisUtterance:Utt}),watchdogMs:0});x.load(body());
+ x.play();own.begin();x.pause();x.next();x.resume();
+ assert.equal(x.state().status,'playing');assert.equal(x.state().index,1);assert.equal(own.paused,false);assert.ok(own.queue.length>0,'its sentence is queued');
+ // Another player spoke in the same queue after the pause: the move clears only what is its own, and lifts no pause from the other's speech.
+ const synth=geckoSynth();let resumes=0;synth.resume=()=>{resumes++;};
+ const p=RA.create({engine:RA.speechEngine({speechSynthesis:synth,SpeechSynthesisUtterance:Utt}),watchdogMs:0});p.load(body());
+ const q=RA.create({engine:RA.speechEngine({speechSynthesis:synth,SpeechSynthesisUtterance:Utt}),watchdogMs:0});q.load(body());
+ p.play();synth.begin();p.pause();q.play();
+ const cancels=synth.cancels;
+ p.next();
+ assert.equal(resumes,0,'the queue holds the other player\'s speech: the move lifts no pause from it');
+ assert.equal(synth.cancels,cancels,'nor cancels it');
+ p.stop();assert.equal(resumes,0);
+});
 test('the plain-text headings recognise Korean section names',()=>{
  const s=RA.plainTextStructure('서론\n\n첫 문단입니다. 둘째 문장입니다.\n\n방법\n\n방법 문단입니다.\n\n결과\n\n결과 문단입니다.');
  assert.deepEqual(s.sections.map(x=>x.heading),['서론','방법','결과']);
@@ -445,6 +495,34 @@ test('pause, then next, then resume: the paused speech queue is resumed, so the 
  assert.equal(p.state().status,'playing');
  // a plain play after a seek while nothing was paused does not resume anything
  const b=player();b.p.seek(2);b.p.play();assert.ok(!b.engine.log.some(l=>l[0]==='resume'));
+});
+test('a player stopped or let go while paused leaves the speech queue playing: the next player is heard',()=>{
+ for(const end of ['stop','destroy']){
+  const {p,engine}=player();
+  p.play();engine.begin();p.pause();
+  p[end]();
+  const log=engine.log.map(l=>l[0]);
+  assert.ok(log.slice(log.lastIndexOf('pause')).includes('resume'),end+': the queue it paused is resumed: '+log.join(' '));
+  // A player that never paused resumes nothing.
+  const b=player();b.p.play();b.engine.begin();b.p[end]();assert.ok(!b.engine.log.some(l=>l[0]==='resume'),end+': nothing paused, nothing resumed');
+ }
+});
+test('a player paused (another reader started) and then stopped leaves the speech queue as it is: what it did not clear is someone else\'s, and is not let play',()=>{
+ const synth=geckoSynth();class Utt{constructor(t){this.text=t;}}
+ let resumes=0;synth.resume=()=>{resumes++;};
+ const a=RA.speechEngine({speechSynthesis:synth,SpeechSynthesisUtterance:Utt}),b=RA.speechEngine({speechSynthesis:synth,SpeechSynthesisUtterance:Utt});
+ const p=RA.create({engine:a,watchdogMs:0});p.load(body());
+ const q=RA.create({engine:b,watchdogMs:0});q.load(body());
+ p.play();synth.begin();p.pause();
+ q.play();
+ const before=resumes;
+ p.stop();
+ assert.equal(resumes,before,'the queue is the other player\'s: nothing is let play');
+ // Its own queue, paused and cleared, is let play again.
+ const own=geckoSynth();let back=0;own.resume=()=>{back++;};
+ const e=RA.speechEngine({speechSynthesis:own,SpeechSynthesisUtterance:Utt}),x=RA.create({engine:e,watchdogMs:0});x.load(body());
+ x.play();own.begin();x.pause();x.stop();
+ assert.equal(back,1,'its own queue is resumed');
 });
 test('each section is announced by its heading once, empty parent headings included; units carry their paragraph',async()=>{
  const PT=(await import('../src/paper-text.js')).default;

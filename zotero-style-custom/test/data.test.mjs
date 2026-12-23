@@ -126,6 +126,25 @@ test('a star tag already in the library is still read, just never written again'
   assert.deepEqual(cleaned, []);
 });
 
+test('one ★ by itself is another plugin\'s favourite: never read as a rating, and never taken off by one', () => {
+  // Zotero Context Search keeps a favourite as exactly this tag, beside a rating kept in Extra.
+  const star = {tag:'★',type:0}, topic = {tag:'Topic',type:1};
+  assert.equal(data.readState([star], '', 0).rating, 0, 'a favourite is not a paper with one star');
+  assert.equal(data.readState(['★'], '', 0).rating, 0);
+  assert.equal(data.readState([star], 'Rating: 4', 0).rating, 4, 'the rating the reader gave is the one that shows');
+  assert.equal(data.readState([star, {tag:'★★★'}], '', 0).rating, 3, 'an older rating tag beside it still counts');
+  for (let rating = 0; rating <= 5; rating++) {
+    assert.deepEqual(data.updateTags([star, topic], {rating}), [star, topic], `rating ${rating} leaves the favourite where it is`);
+    assert.deepEqual(data.updateTags(['★', 'Topic'], {rating}), ['★', 'Topic']);
+  }
+  assert.deepEqual(data.updateTags([star, {tag:'★★★',type:0}, topic], {rating:5}), [star, topic], 'only the rating tag goes');
+  assert.deepEqual(data.updateTags([star, topic], {status:'done'}), [star, topic, {tag:'/done',type:0}]);
+  // What says it is a rating is still one: a line of Extra, or the other star.
+  assert.equal(data.readState([], 'Rating: ★', 0).rating, 1);
+  assert.equal(data.readState([{tag:'⭐'}], '', 0).rating, 1);
+  assert.deepEqual([star, '★', {tag:'★★'}, {tag:'⭐'}, topic, null].map(tag => data.starRating(tag)), [null, null, 2, 1, null, null]);
+});
+
 test('a rating leaves no tag behind at all; only the status stays a tag', () => {
   const written = data.updateTags([{tag:'Topic',type:0}], {rating:3, status:'done'});
   assert.equal(written.find(t => /rating/i.test(t.tag)), undefined,

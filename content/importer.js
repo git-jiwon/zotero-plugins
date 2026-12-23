@@ -516,9 +516,24 @@ var ZotPoPImporter = (function () {
 			}
 			if (!Zotero.Libraries.get?.(item.libraryID)?.filesEditable && Zotero.Libraries.get?.(item.libraryID)) return "no permission";
 			let r = await attachPDF(item, rec, opts);
+			// Why there is none is the caller's to say: a sign-in the proxy asked for is not a missing PDF.
+			if (!r.ok && r.proxyLogin && opts && opts.told) opts.told.proxyLogin = true;
 			return r.ok ? "pdf:" + r.how : "no pdf";
 		}
 		finally { filling.delete(item.id); }
+	}
+
+	// The few hundred bytes of a proxy's hop page. Never a PDF: only the proxy's own entry
+	// address is asked, and that always answers with the hop.
+	async function hopText(url) {
+		let xhr = await Zotero.HTTP.request("GET", url, { responseType: "text", timeout: 30000, errorDelayMax: 0, successCodes: false });
+		return xhr.responseText || "";
+	}
+
+	// An article page read with the library session: its text and where the request ended.
+	async function pageText(url) {
+		let xhr = await Zotero.HTTP.request("GET", url, { responseType: "text", timeout: 45000, errorDelayMax: 0, successCodes: false });
+		return { text: xhr.responseText || "", url: xhr.responseURL || url };
 	}
 
 	async function attachPDF(item, rec, opts) {
@@ -527,7 +542,7 @@ var ZotPoPImporter = (function () {
 		try {
 			let fn = Zotero.Attachments.addAvailableFile || Zotero.Attachments.addAvailablePDF;
 			let att = await fn.call(Zotero.Attachments, item);
-			if (att) return { ok: true, how: "zotero" };
+			if (att) { log?.("PDF attached by Zotero's own lookup: " + (rec.doi || rec.title || "")); return { ok: true, how: "zotero" }; }
 		}
 		catch (e) {
 			log?.("Zotero PDF lookup failed: " + e.message);
@@ -536,8 +551,53 @@ var ZotPoPImporter = (function () {
 		let urls = await ZotPoPSources.pdfCandidates(rec, opts.http, { email: opts.email, proxyPrefix: opts.proxyPrefix });
 		let prefix = (opts.proxyPrefix || "").trim();
 		let proxyLogin = false;
-		for (let url of urls) {
+		log?.("PDF for " + (rec.doi || rec.title || "a paper") + ": " + urls.length + " address" + (urls.length === 1 ? "" : "es") + " to try" + (prefix ? "" : ", no library proxy set"));
+		// A proxied DOI or landing page is HTML. When it is not the PDF, the page is read for the
+		// PDF it names (citation_pdf_url) and that address is tried next, once per page.
+		let queue = [...urls], read = new Set(), found = new Set(), rewrapped = false;
+		/* The proxy sent the request out to an address of the publisher's own: it carries a
+		   publisher's pages, not necessarily every resolver on the way to them. That address is
+		   what a reader's bookmarklet hands the proxy, so it is handed to it here, once per paper.
+		   A DOI resolver's address is followed to the article first, outside the proxy. */
+		let outside = async (where) => {
+			if (rewrapped) return;
+			rewrapped = true;
+			let target = where, resolver = /^https?:\/\/(?:dx\.)?doi\.org\//i;
+			if (resolver.test(target)) {
+				try { target = (await pageText(target)).url || target; }
+				catch (e) { log?.("DOI not followed outside the proxy: " + e.message); return; }
+			}
+			let again = resolver.test(target) ? null : ZotPoPSources.proxify(target, prefix);
+			if (!again || again === target || urls.includes(again)) { log?.("The proxy does not carry " + where); return; }
+			queue.unshift(again);
+			log?.("The proxy passed the request on to " + target + ": asking the proxy for that address");
+		};
+		let behind = async (page) => {
+			if (typeof ZotPoPProxy === "undefined" || !ZotPoPProxy.pdfBehind || read.has(page) || found.has(page) || read.size >= 3) return;
+			read.add(page);
+			let got = await ZotPoPProxy.pdfBehind(page, prefix, pageText);
+			if (got.login) { proxyLogin = true; log?.("Library sign-in needed: " + page); return; }
+			if (got.error) log?.("Article page not read (" + page + "): " + (got.error.message || got.error));
+			if (got.url && !found.has(got.url) && !urls.includes(got.url)) {
+				found.add(got.url);
+				queue.unshift(got.url);
+				log?.("PDF named by the article page: " + got.url);
+			}
+			else if (got.left) await outside(got.left);
+			else if (!got.url && !got.error) log?.("The article page names no PDF: " + got.page);
+		};
+		while (queue.length) {
+			let listed = queue.shift();
 			let att = null;
+			let url = listed;
+			// A rewriting proxy (…/_Lib_Proxy_Url/) answers with a page whose script moves the browser
+			// on. A download runs no script, so the address is read out of that page first; a hop to
+			// the campus sign-in means there is no session, and nothing is downloaded.
+			if (typeof ZotPoPProxy !== "undefined" && ZotPoPProxy.isHopProxy(prefix) && ZotPoPSources.viaProxy(listed, prefix)) {
+				let hop = await ZotPoPProxy.resolveHops(listed, prefix, hopText, { deep: false });
+				if (hop.login) { proxyLogin = true; log?.("Library sign-in needed: " + listed); continue; }
+				url = hop.url;
+			}
 			try {
 				att = await Zotero.Attachments.importFromURL({
 					libraryID: item.libraryID,
@@ -551,22 +611,25 @@ var ZotPoPImporter = (function () {
 				// Zotero enforces the requested type and throws for anything that is not a
 				// PDF, so this is where a proxy handing back its sign-in page lands.
 				log?.("PDF download failed (" + url + "): " + e.message);
-				if (ZotPoPSources.viaProxy(url, prefix)) proxyLogin = true;
+				if (ZotPoPSources.viaProxy(url, prefix)) await behind(url);
 				continue;
 			}
 			if (att && await isPDFAttachment(att)) {
-				return { ok: true, how: ZotPoPSources.viaProxy(url, prefix) ? "proxy" : "oa", url };
+				let how = ZotPoPSources.viaProxy(url, prefix) ? "proxy" : "oa";
+				log?.("PDF attached (" + how + "): " + url);
+				return { ok: true, how, url };
 			}
 			if (att) {
 				log?.("Not a PDF, discarding: " + url);
-				if (ZotPoPSources.viaProxy(url, prefix)) proxyLogin = true;
 				try { await att.eraseTx(); }
 				catch (e) { log?.("Could not discard the non-PDF attachment: " + e.message); }
+				if (ZotPoPSources.viaProxy(url, prefix)) await behind(url);
 			}
 			else if (ZotPoPSources.viaProxy(url, prefix)) {
-				proxyLogin = true;
+				await behind(url);
 			}
 		}
+		log?.("No PDF: " + (proxyLogin ? "the library proxy asked for a sign-in" : "none of the addresses gave one"));
 		return { ok: false, proxyLogin };
 	}
 
@@ -604,9 +667,9 @@ var ZotPoPImporter = (function () {
 							if (addedToCollection) await existing.saveTx();
 						}
 						// Said, so the row can read "이미 있음 · 컬렉션에 추가" rather than a bare "already there".
-						let pdf = "skipped";
-						if (wantPDF && fillMissingPDF) pdf = await fillPDF(existing, rec, { http, email, proxyPrefix, log });
-						return { status: "exists", item: existing, addedToCollection, pdf };
+						let pdf = "skipped", told = {};
+						if (wantPDF && fillMissingPDF) pdf = await fillPDF(existing, rec, { http, email, proxyPrefix, log, told });
+						return { status: "exists", item: existing, addedToCollection, pdf, proxyLoginNeeded: Boolean(told.proxyLogin) };
 					}
 				}
 			}

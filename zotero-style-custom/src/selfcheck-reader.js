@@ -338,6 +338,16 @@
     if (container.scrollWidth > container.clientWidth + 1 && container.clientWidth > 0) problems.push(`${name}: scrolls sideways (${container.scrollWidth}>${container.clientWidth})`);
     return {name, found: true, count: kids.length, problems};
   }
+  // A column of controls that must fit across (the tabs down the panel's rail): each child inside it from side to side.
+  function columnFits(container, {name} = {}) {
+    if (!container) return {name, found: false, problems: [`${name}: not found`]};
+    const box = rectOf(container);
+    const kids = [...container.children].filter(n => !n.hidden && !(n.classList && n.classList.contains('sc-ra-ind'))).map(n => ({label: `"${truncate(n.getAttribute('aria-label') || n.textContent || n.getAttribute('title'), 20)}"`, rect: rectOf(n)}));
+    const problems = [];
+    for (const x of overflowing(kids, box)) problems.push(`${name}: ${x} out of the column`);
+    if (container.scrollWidth > container.clientWidth + 1 && container.clientWidth > 0) problems.push(`${name}: scrolls sideways (${container.scrollWidth}>${container.clientWidth})`);
+    return {name, found: true, count: kids.length, problems};
+  }
 
   /* ---- guards: failing spies ---------------------------------------------- */
   const isLocalURL = url => {
@@ -781,8 +791,8 @@
         data.views = views.map(v => ({name: v.name, right: Math.round(v.rect.right)}));
         if (!views.length) problems.push('no PDF view container found');
         for (const v of views) if (pr && !besideNotUnder(v.rect, pr)) problems.push(`the PDF view (${v.name}) reaches ${Math.round(v.rect.right)}px, under the panel that starts at ${Math.round(pr.left)}px (${Math.round(overlapRatio(pr, v.rect) * 100)}% of the panel covers the PDF)`);
-        // Every closed overlay root (lightbox, pin drawer, citation popover, closed figure rail) must actually compute display:none.
-        for (const sel of ['.sc-lb', '.sc-pin', '.sc-cite-pop', '.sc-fig']) {
+        // Every closed overlay root (lightbox, pin drawer, citation popover, closed figure rail, the answer card over the paper) must actually compute display:none.
+        for (const sel of ['.sc-lb', '.sc-pin', '.sc-cite-pop', '.sc-fig', '.sc-ra-inline']) {
           const el = handle.doc && handle.doc.querySelector(sel);
           if (el && el.hidden) {
             const disp = (() => { try { return String(handle.win.getComputedStyle(el).display || ''); } catch (_) { return ''; } })();
@@ -791,7 +801,7 @@
         }
         const RA = root.CustomStyleReaderAssist;
         if (RA && typeof RA.unmarkedButtons === 'function') { const u = RA.unmarkedButtons(panel); if (u.length) problems.push('buttons without data-safe/data-opens/data-writes: ' + u.map(b => truncate(b.textContent || b.getAttribute('aria-label'), 20)).join(' | ')); }
-        for (const id of ['ask', 'translate', 'listen']) {
+        for (const id of ['ask', 'listen']) {
           handle.showTab(id);
           await sleep(60);
           const m = measurePanel(handle.win, panel);
@@ -802,7 +812,7 @@
         await sleep(30);
         const q = sel => panel.querySelector(sel);
         const card = n => n && n.closest ? n.closest('.sc-ra-card') : null;
-        const rows = [rowFits(q('.sc-ra-head'), {name: 'panel header'}), rowFits(q('.sc-ra-tabs'), {name: 'tabs'}), rowFits(q('.sc-ra-seg'), {name: 'filter', card: card(q('.sc-ra-seg'))}),
+        const rows = [rowFits(q('.sc-ra-head'), {name: 'panel header'}), columnFits(q('.sc-ra-tabs'), {name: 'tabs'}), rowFits(q('.sc-ra-seg'), {name: 'filter', card: card(q('.sc-ra-seg'))}),
           rowFits(q('.sc-ra-transport'), {name: 'player', card: card(q('.sc-ra-transport'))}), rowFits(q('.sc-ra-opts'), {name: 'speed and voice', card: card(q('.sc-ra-opts'))})];
         // Our buttons in the reader's own toolbar: one row, inside the toolbar.
         const group = handle.doc.querySelector('.sc-toolbar-group');
@@ -1096,13 +1106,23 @@
         const made = [];
         handle.selectionPopup({annotation: {text: 'self-check', position: {pageIndex: 0, rects: [[72, 600, 300, 612]]}}}, (...nodes) => made.push(...nodes));
         const button = made.find(n => n && n.classList && n.classList.contains('sc-ra-selection-listen'));
-        const label = button ? clean(button.textContent) : '';
+        // A line of the popup's menu is its icon, its name and its key; the name is its label.
+        const nameOf = b => clean((b.querySelector && b.querySelector('.sc-ra-mi-label') || b).textContent);
+        const label = button ? nameOf(button) : '';
+        // 설명 · 번역 · 질문 send the selection to the AI: each must say so, which is also why none is pressed here.
+        const doers = made.flatMap(n => n && n.querySelectorAll ? [...(n.classList && n.classList.contains('sc-ra-selection-do') ? [n] : []), ...n.querySelectorAll('.sc-ra-selection-do')] : []);
+        const unsaid = doers.filter(b => b.getAttribute('data-opens') !== 'ai').map(nameOf);
+        // 주석 · 복사 · AI에게 묻기, and whatever joins them later: every button in the popup says what a press does.
+        const every = made.flatMap(n => n && n.querySelectorAll ? [...(String(n.localName || '').toLowerCase() === 'button' ? [n] : []), ...n.querySelectorAll('button')] : []);
+        const silent = every.filter(b => !doers.includes(b) && !['data-safe', 'data-opens', 'data-writes'].some(a => b.hasAttribute(a))).map(nameOf);
         for (const n of made) { try { n.remove(); } catch (ignored) {} }
         const problems = [];
+        if (unsaid.length) problems.push('selection buttons that do not say they ask the AI: ' + unsaid.join(' | '));
+        if (silent.length) problems.push('selection buttons that do not say what a press does: ' + silent.join(' | '));
         if (!hooked) problems.push('no renderTextSelectionPopup listener is registered');
         if (!button) problems.push('the popup hook made no listen button');
         else if (button.getAttribute('data-opens') !== 'audio') problems.push('the listen button does not say it plays audio');
-        return {pass: !problems.length, detail: problems.length ? problems.join('; ') : `${hooked} popup listener(s); the hook made "${label}" (data-opens=audio), not pressed`};
+        return {pass: !problems.length, detail: problems.length ? problems.join('; ') : `${hooked} popup listener(s); the hook made "${label}" (data-opens=audio) and ${doers.length} AI button(s) (data-opens=ai), none pressed; ${every.length} button(s) in the popup, each marked`};
       });
 
       await check('Zotero Read Aloud: its state is readable', async () => {
@@ -1128,7 +1148,7 @@
       let home = null;
       try { home = paths && paths.homeDir; } catch (e) {}
       if (!home) { try { home = Services.dirsvc.get('Home', Ci.nsIFile).path; } catch (e) {} }
-      const logPath = opts.bridgeLog || (paths && home ? paths.join(home, 'Library', 'Logs', 'StyleCustomBridge.log') : null);
+      const logPath = opts.bridgeLog || (paths && home ? (Zotero.isWin === true || Zotero.isLinux === true ? paths.join(home, '.style-custom-bridge', 'bridge.log') : paths.join(home, 'Library', 'Logs', 'StyleCustomBridge.log')) : null);
       const pages = (ai && ai.pages()) || (extraction && extraction.structured && extraction.structured.stats && extraction.structured.stats.pages) || 0;
       const readLog = async () => {
         if (!io || !logPath) throw new Error('no way to read the bridge log');
@@ -1316,7 +1336,7 @@
   }
 
   const api = {run, safeJSON, bridgeWatch, parseBridgeLog, headingsOf, summaryShape, citationsIn, REPORT_FILE, READER_MODULES, parseColor, contrastRatio, textContrast, backdrop, toRect, intersect, area, overlapRatio, besideNotUnder, within, oneRow, overflowing,
-    percentToPx, overlayAgreement, rankAttachment, orderCandidates, chooseAttachment, pickAttachment, doiOf, bodyUnits, extractionSummary, measurePanel, rowFits,
+    percentToPx, overlayAgreement, rankAttachment, orderCandidates, chooseAttachment, pickAttachment, doiOf, bodyUnits, extractionSummary, measurePanel, rowFits, columnFits,
     createSpies, guards, guardSpeech, isLocalURL, listenersOf, paddingBox, textSpans, truncate};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.CustomStyleSelfCheckReader = api;

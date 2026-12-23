@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import tools from '../src/reader-tools.js';
 import I18N from '../src/i18n.js';
 import Strings from '../src/strings.js';
+import {parseHTML} from 'linkedom';
 // These tests read the reader's words in English: an English Zotero, through the same dictionary the panel uses.
 I18N.load(Strings.en);I18N.use('en-US');
 class Style {
@@ -397,14 +398,24 @@ test('a name set by hand before the palette split survives a palette and the way
  f.service.stop();
 });
 
+test('Style Custom\'s own button moves with the reader panel\'s buttons: it carries its name in their order, and the group is put in the order kept once it is there',()=>{
+ const f=fixture();f.service.attach(f.win);
+ let arranged=0,seen=null;
+ f.runtime.readerAssist={mountToolbar:({container})=>({remove(){},arrange(){arranged++;seen=container.children.map(n=>n.attrs['data-sc-order']);}})};
+ f.Z.Reader._registeredListeners.find(l=>l.type==='renderToolbar').handler({reader:f.reader,doc:f.doc,append(){}});
+ assert.equal(arranged,1,'arranged once, after its own button is in');
+ assert.deepEqual(seen,['tools']);
+ f.service.stop();
+});
+
 test('the toolbar group is one row of icon buttons: no text label hangs under the toolbar',()=>{
  const f=fixture();f.service.attach(f.win);
  let container=null;f.Z.Reader._registeredListeners.find(l=>l.type==='renderToolbar').handler({reader:f.reader,doc:f.doc,append:n=>{container=n;}});
  assert.ok(container,'the group is appended');
  assert.match(container.style.cssText,/display:flex/,'buttons side by side, not stacked as blocks inside an inline span');
- const style=container.children.find(n=>n.attrs['aria-label']==='Style Custom reader tools');
+ const style=container.children.find(n=>n.attrs['aria-label']==='Zotelier reader tools');
  assert.ok(style);assert.equal(style.textContent,undefined,'no visible text');assert.equal(style.children[0].tagName,'svg');
- assert.equal(style.title,'Style Custom reader tools','the name is the tooltip');
+ assert.equal(style.title,'Zotelier reader tools','the name is the tooltip');
  assert.ok(f.Z.Reader._registeredListeners.some(l=>l.type==='renderTextSelectionPopup'),'the selection popup hook is registered');
  f.service.stop();
 });
@@ -419,4 +430,183 @@ test('an unlabelled annotation colour is named: Zotero\'s own name, else the nea
   assert.deepEqual(colorName('#999999'), {name: '회색', near: true});
   assert.equal(colorName(''), null);
   assert.equal(colorName('red'), null);
+});
+
+/* A PDF tab that has closed leaves its toolbar, margin cards and window behind as dead objects, and
+   reading any of them throws. One such leftover failed every reader setting after it ("적용하지 못했습니다:
+   can't access dead object" on 리더 사이드바 표시, 세로 탭 목록 표시 and 독립 세로 탭 목록 사용). */
+const deadError=()=>new TypeError("can't access dead object");
+const deadObject=()=>new Proxy({},{get(){throw deadError();},has(){throw deadError();}});
+function kill(node){node.remove=()=>{throw deadError();};Object.defineProperty(node,'isConnected',{get(){throw deadError();}});}
+test('a closed reader tab: its dead toolbar and cards are let go of, and reader settings still apply',async()=>{
+ const f=fixture();
+ await f.service.setMarginAnnotations(f.win,true);
+ const hook=f.Z.Reader._registeredListeners.find(l=>l.type==='renderToolbar');
+ let container=null;hook.handler({reader:f.reader,doc:f.doc,append:n=>{container=n;}});
+ assert.ok(container,'the toolbar was drawn');
+ const card=f.page.children[0];assert.ok(card,'a margin card was drawn');
+ // The tab closes: its document and everything drawn into it are dead.
+ const menu=f.doc.documentElement.children.find(n=>n.attrs['aria-label']==='Reader appearance and workspace');
+ kill(container);kill(menu);kill(card);kill(f.page);f.doc.removeEventListener=()=>{throw deadError();};
+ f.Z.Reader._readers=[];
+ await assert.doesNotReject(f.service.applyPreferences(f.win),'applying a reader setting no longer throws');
+ await assert.doesNotReject(f.service.setSidebar(f.win,false));
+ await assert.doesNotReject(f.service.setVerticalTabs(f.win,true));
+ await assert.doesNotReject(f.service.setVerticalTabs(f.win,false));
+ assert.doesNotThrow(()=>f.tick(),'nor does the once-a-second refresh');
+ assert.deepEqual(f.errors.filter(e=>/dead object/.test(String(e?.message||e))),[],'a dead object is not reported as an error');
+ assert.doesNotThrow(()=>f.service.stop());
+});
+test('a reader whose window is a dead object is passed over, not read',async()=>{
+ const f=fixture();f.service.attach(f.win);
+ f.reader._iframeWindow=deadObject();
+ await assert.doesNotReject(f.service.setSidebar(f.win,false));
+ assert.notEqual(f.core._state.sidebarOpen,false,'the dead reader was not touched');
+ f.reader._iframeWindow={};f.reader._internalReader=deadObject();
+ await assert.doesNotReject(f.service.applyPreferences(f.win));
+ f.reader._internalReader=f.core;
+ await f.service.setSidebar(f.win,false);assert.equal(f.core._state.sidebarOpen,false,'a live reader still is');
+ f.service.stop();
+});
+
+/* Zotero's tab bar, its tabs measured, and a Zotero that opens readers in tabs and windows. Nothing here is
+   a real PDF: the tabs are named Paper one and Paper two. */
+/* A window here is a plain object around a linkedom document: linkedom's own window writes what is set on it to the
+   global object, so two of them would share Zotero_Tabs (and a fake setTimeout would replace Node's). */
+const windowOf=(page,more={})=>{const {window:w,document}=page;return {document,Event:w.Event,closed:false,addEventListener(){},removeEventListener(){},setInterval:()=>0,clearInterval(){},...more};};
+function dockScene({featureOff=false}={}){
+ const page=parseHTML('<!DOCTYPE html><html><body><div id="tab-bar-container"><div class="pinned-tabs"><div class="tabs"><div class="tab" data-id="zotero-pane">Library</div></div></div>'+
+  '<div class="tabs-wrapper"><div class="tabs"><div class="tab" data-id="zotero-pane"></div><div class="tab" data-id="r1" draggable="true"><span class="tab-name">Paper one</span></div>'+
+  '<div class="tab" data-id="r2" draggable="true"><span class="tab-name">Paper two</span></div><div class="tab" data-id="n1" draggable="true">Note</div></div></div></div><main id="pane"></main></body></html>'),doc=page.document,main=windowOf(page);
+ const rect=(left,top,width,height)=>()=>({left,top,width,height,right:left+width,bottom:top+height,x:left,y:top});
+ const bar=doc.getElementById('tab-bar-container');bar.getBoundingClientRect=rect(0,0,1400,36);
+ const tabNodes=[...doc.querySelectorAll('.tabs-wrapper .tab')];
+ [[0,0],[200,200],[400,200],[600,200]].forEach(([left,width],i)=>{tabNodes[i].getBoundingClientRect=rect(left,0,width,36);});
+ Object.assign(main,{mozInnerScreenX:100,mozInnerScreenY:60,screenX:100,screenY:30,outerWidth:1400,outerHeight:900});
+ const later=[],observers=new Set(),opened=[],moved=[],focused=[],listening=[];
+ main.setTimeout=fn=>{later.push(fn);return later.length;};main.focus=()=>focused.push('main');
+ main.Services={ww:{registerNotification(o){observers.add(o);},unregisterNotification(o){observers.delete(o);}},xulStore:{getValue:(uri,id,key)=>({width:'1000',height:'700'})[key]||''}};
+ const Z={rtl:false,Notifier:{registerObserver(){return 1;},unregisterObserver(){}},Items:{get:()=>null},getMainWindow:()=>main,
+  Reader:{_readers:[],_registeredListeners:[],registerEventListener(type,handler,pluginID){this._registeredListeners.push({type,handler,pluginID});},
+   async open(itemID,location,options={}){
+    const call={itemID,...options};opened.push(call);
+    // Zotero opens a reader window with window.open: the window watcher says so before the window is drawn.
+    if(options.openInWindow){const w={moveTo(x,y){w.at=[x,y];}};call.window=w;for(const o of [...observers])o.observe(w,'domwindowopened');return {itemID};}
+    return {itemID,_initPromise:Promise.resolve()};
+   }}};
+ main.Zotero_Tabs={selectedID:'r1',
+  _tabs:[{id:'zotero-pane',type:'library',title:'Library'},{id:'r1',type:'reader',title:'Paper one',data:{itemID:11}},{id:'r2',type:'reader-unloaded',title:'Paper two',data:{itemID:12,secondViewState:{scrollYPercent:10}}},{id:'n1',type:'note',title:'Note',data:{itemID:13}}],
+  parseTabType(type){const[tabContentType,...rest]=String(type).split('-');return {tabContentType,tabContentSubType:rest.join('-')||null};},
+  _hasHook(type,name){return name==='moveToNewWindow'&&(type==='reader'||type==='note');},
+  // Zotero's own: close the tab, open the PDF in a window with its split view.
+  _getHook(type,name){const tabs=this;return async(tab,index)=>{moved.push([tab.id,index]);tabs._tabs=tabs._tabs.filter(t=>t.id!==tab.id);await Z.Reader.open(tab.data.itemID,null,{openInWindow:true,secondViewState:tab.data.secondViewState});};},
+  getTabIDByItemID(id){return this._tabs.find(t=>t.data?.itemID===id)?.id||null;},select(id){this.selectedID=id;},
+  move(id,index){const at=this._tabs.findIndex(t=>t.id===id),[tab]=this._tabs.splice(at,1);this._tabs.splice(index>at?index-1:index,0,tab);},
+  close(id){this._tabs=this._tabs.filter(t=>t.id!==id);}};
+ const add=bar.addEventListener.bind(bar);bar.addEventListener=(type,fn,capture)=>{listening.push([type,capture]);return add(type,fn,capture);};
+ const runtime={cache:{},dirty:false,async flush(){},t:I18N.t,featureEnabled:id=>!(featureOff&&id==='readerTabDock')};
+ const service=tools.create({Zotero:Z,runtime});service.attach(main);
+ const fire=(node,type,props={},win=main)=>{const e=new win.Event(type,{bubbles:true,cancelable:true});let stopped=false;const stop=e.stopPropagation.bind(e);e.stopPropagation=()=>{stopped=true;stop();};
+  for(const[k,v]of Object.entries(props))Object.defineProperty(e,k,{value:v,configurable:true});node.dispatchEvent(e);return {event:e,stopped:()=>stopped};};
+ const settle=async()=>{for(let i=0;i<6;i++){while(later.length)later.shift()();await new Promise(r=>setImmediate(r));}};
+ const tabDrag=async(node,end)=>{fire(node,'dragstart',{dataTransfer:{}});fire(node,'dragend',{dataTransfer:{dropEffect:'move',mozUserCancelled:false,...(end.dataTransfer||{})},screenX:end.x,screenY:end.y});await settle();};
+ return {main,doc,bar,tabNodes,Z,service,opened,moved,observers,focused,listening,later,fire,settle,tabDrag};
+}
+test('a reader tab let go away from Zotero\'s tab bar comes off as a window, opened where it was let go',async()=>{
+ const s=dockScene();
+ // Nothing runs until a drag: the bar listens for drags only, and no timer is set.
+ assert.deepEqual(s.listening.map(([type])=>type).sort(),['dragend','dragleave','dragover','dragstart','drop']);
+ assert.ok(s.listening.every(([,capture])=>capture===true),'ahead of Zotero\'s own handler');assert.equal(s.later.length,0);
+ // The room the tabs make is drawn by a sheet of its own in Zotero's window: the workbench's sheet styles the workbench alone.
+ const sheet=s.doc.getElementById('style-custom-tabdock');assert.ok(sheet,'the bar\'s own rules');
+ assert.match(sheet.textContent,/#tab-bar-container \.tab\[data-sc-tabdock-gap="before"\]\{margin-inline-start:32px\}/);
+ assert.match(sheet.textContent,/prefers-reduced-motion:reduce/);
+ // Let go just under the bar (within half its height): Zotero only reordered it.
+ const paper=s.tabNodes[1].querySelector('.tab-name');
+ await s.tabDrag(paper,{x:500,y:60+36+12});
+ assert.deepEqual(s.moved,[]);assert.deepEqual(s.opened,[]);
+ // Escape: the drag was given up, nothing comes off.
+ await s.tabDrag(paper,{x:500,y:400,dataTransfer:{mozUserCancelled:true}});
+ assert.deepEqual(s.moved,[]);
+ // Let go over the page, far below the bar. The PDF view takes every drag (drop effect "move"), so that is not asked.
+ await s.tabDrag(paper,{x:500,y:400});
+ assert.deepEqual(s.moved,[['r1',1]],'Zotero\'s own move to a new window');
+ assert.equal(s.opened.length,1);assert.equal(s.opened[0].itemID,11);assert.equal(s.opened[0].openInWindow,true);
+ assert.deepEqual(s.opened[0].window.at,[340,384],'placed as it opens, the pointer on its title bar');
+ assert.equal(s.observers.size,0,'the one-time watch for the new window is gone');
+ assert.deepEqual(s.main.Zotero_Tabs._tabs.map(t=>t.id),['zotero-pane','r2','n1']);
+ // Out of the window sideways, level with the bar: off too, a tab not yet loaded as well, its split view kept.
+ await s.tabDrag(s.tabNodes[2],{x:60,y:70});
+ assert.deepEqual(s.moved.at(-1),['r2',1]);assert.deepEqual(s.opened.at(-1).secondViewState,{scrollYPercent:10});
+ // A note tab and the library tab stay: only PDFs come off.
+ await s.tabDrag(s.tabNodes[3],{x:500,y:400});await s.tabDrag(s.tabNodes[0],{x:500,y:400});
+ assert.equal(s.moved.length,2);
+ // Gone with the plugin: the bar is Zotero's again.
+ s.main.Zotero_Tabs._tabs.push({id:'r3',type:'reader',title:'Paper three',data:{itemID:14}});
+ const r3=s.doc.createElement('div');r3.className='tab';r3.setAttribute('data-id','r3');s.tabNodes[0].parentNode.appendChild(r3);
+ s.service.stop();await s.tabDrag(r3,{x:500,y:400});assert.equal(s.moved.length,2);
+ assert.equal(s.doc.getElementById('style-custom-tabdock'),null,'its sheet gone with it');
+ // Turned off in Style Custom's features: nothing comes off.
+ const off=dockScene({featureOff:true});await off.tabDrag(off.tabNodes[1],{x:500,y:400});assert.deepEqual(off.moved,[]);
+});
+test('a reader window goes back into Zotero\'s tab bar: its toolbar button, pressed or dragged to a place on the bar',async()=>{
+ const s=dockScene();
+ const windowed=itemID=>{const page=parseHTML('<!DOCTYPE html><html><body><div class="toolbar"><div class="custom-sections"></div></div></body></html>'),rdoc=page.document,rwin=windowOf(page);
+  // linkedom's <select> has no value setter; the toolbar's menu sets one.
+  const make=rdoc.createElement.bind(rdoc);rdoc.createElement=tag=>{const el=make(tag);if(tag==='select')Object.defineProperty(el,'value',{value:'',writable:true});return el;};
+  const reader={itemID,_window:rwin,_iframeWindow:{},closed:0,getSecondViewState:()=>({pageIndex:3}),close(){this.closed++;}};
+  s.Z.Reader._readers.push(reader);let row=null;s.Z.Reader._registeredListeners.find(l=>l.type==='renderToolbar').handler({reader,doc:rdoc,append:n=>{row=n;}});return {rwin,rdoc,reader,row};};
+ const w=windowed(21),dock=w.row.querySelector('.sc-tabdock');
+ assert.ok(dock,'a reader window has the button');assert.equal(w.row.firstElementChild,dock,'first in the row');
+ assert.equal(dock.getAttribute('data-opens'),'tab','the self-check never presses it');assert.equal(dock.getAttribute('draggable'),'true');
+ assert.equal(dock.getAttribute('aria-label'),'Put back in a Zotero tab');assert.match(dock.title,/drag it to its place on Zotero's tab bar/);
+ assert.ok(dock.querySelector('svg path'),'an icon drawn here');
+ // A reader in a tab has none.
+ let tabRow=null;const tabDoc=parseHTML('<html><body></body></html>').document,makeTab=tabDoc.createElement.bind(tabDoc);tabDoc.createElement=tag=>{const el=makeTab(tag);if(tag==='select')Object.defineProperty(el,'value',{value:'',writable:true});return el;};
+ s.Z.Reader._registeredListeners.find(l=>l.type==='renderToolbar').handler({reader:{itemID:11,_window:s.main,_iframeWindow:{}},doc:tabDoc,append:n=>{tabRow=n;}});
+ assert.equal(tabRow.querySelector('.sc-tabdock'),null);
+ // Dragged: it carries which reader, as a move.
+ const data=new Map(),dt={types:[],setData(k,v){data.set(k,v);this.types=[...data.keys()];},getData(k){return data.get(k)||'';},effectAllowed:'',dropEffect:'none'};
+ s.fire(dock,'dragstart',{dataTransfer:dt},w.rwin);
+ assert.deepEqual(dt.types,['application/x-style-custom-reader']);assert.equal(dt.effectAllowed,'move');
+ // Over the bar, between Paper one and Paper two: taken (Zotero's own handler does not see it), and the tabs part there.
+ let zotero=0;s.doc.body.addEventListener('dragover',()=>zotero++);
+ let over=s.fire(s.tabNodes[2],'dragover',{clientX:450,dataTransfer:dt});
+ assert.equal(over.event.defaultPrevented,true);assert.equal(over.stopped(),true);assert.equal(zotero,0);
+ assert.equal(s.bar.hasAttribute('data-sc-tabdock'),true);assert.equal(s.tabNodes[2].getAttribute('data-sc-tabdock-gap'),'before');
+ // Past the last tab: the room moves to its end.
+ over=s.fire(s.tabNodes[3],'dragover',{clientX:900,dataTransfer:dt});
+ assert.equal(s.tabNodes[2].hasAttribute('data-sc-tabdock-gap'),false);assert.equal(s.tabNodes[3].getAttribute('data-sc-tabdock-gap'),'after');
+ // Off the bar: closed again.
+ s.fire(s.bar,'dragleave',{dataTransfer:dt,relatedTarget:s.doc.getElementById('pane')});
+ assert.equal(s.bar.hasAttribute('data-sc-tabdock'),false);assert.equal(s.tabNodes[3].hasAttribute('data-sc-tabdock-gap'),false);
+ // Let go before Paper one: a tab there, the window gone, Zotero in front.
+ s.fire(s.tabNodes[1],'dragover',{clientX:250,dataTransfer:dt});
+ const drop=s.fire(s.tabNodes[1],'drop',{clientX:250,dataTransfer:dt});await s.settle();
+ assert.equal(drop.event.defaultPrevented,true);
+ assert.deepEqual(s.opened.map(({itemID,tabIndex,allowDuplicate,secondViewState})=>({itemID,tabIndex,allowDuplicate,secondViewState})),[{itemID:21,tabIndex:1,allowDuplicate:true,secondViewState:{pageIndex:3}}]);
+ assert.equal(w.reader.closed,1);assert.deepEqual(s.focused,['main']);assert.equal(s.tabNodes[1].hasAttribute('data-sc-tabdock-gap'),false);
+ // Pressed: last in the bar. A PDF that already has a tab is not opened twice: that tab is chosen and the window closes.
+ const v=windowed(22);v.row.querySelector('.sc-tabdock').dispatchEvent(new v.rwin.Event('click'));await s.settle();
+ assert.deepEqual({itemID:s.opened.at(-1).itemID,tabIndex:s.opened.at(-1).tabIndex},{itemID:22,tabIndex:undefined});assert.equal(v.reader.closed,1);
+ const u=windowed(11);s.main.Zotero_Tabs.selectedID='zotero-pane';u.row.querySelector('.sc-tabdock').dispatchEvent(new u.rwin.Event('click'));await s.settle();
+ assert.equal(s.opened.length,2,'not opened again');assert.equal(s.main.Zotero_Tabs.selectedID,'r1');assert.equal(u.reader.closed,1);
+ // A drag of anything else over the bar is Zotero's.
+ zotero=0;over=s.fire(s.tabNodes[2],'dragover',{clientX:450,dataTransfer:{types:['text/plain']}});
+ assert.equal(over.event.defaultPrevented,false);assert.equal(zotero,1);assert.equal(s.bar.hasAttribute('data-sc-tabdock'),false);
+});
+test('the lists in the reader\'s style menu are drawn in the menu, and shut with it',async()=>{
+ const s=dockScene();
+ const page=parseHTML('<!DOCTYPE html><html><body></body></html>'),rdoc=page.document,rwin=windowOf(page);
+ const make=rdoc.createElement.bind(rdoc);rdoc.createElement=tag=>{const el=make(tag);if(tag==='select')Object.defineProperty(el,'value',{value:'',writable:true});return el;};
+ let row=null;s.Z.Reader._registeredListeners.find(l=>l.type==='renderToolbar').handler({reader:{itemID:11,_window:s.main,_iframeWindow:{}},doc:rdoc,append:n=>{row=n;rdoc.body.appendChild(n);}});
+ const button=row.querySelector('[data-sc-order="tools"]'),menu=rdoc.querySelector('[aria-label="Reader appearance and workspace"]')||[...rdoc.body.children].find(node=>node.querySelector('select'));
+ const press=node=>{const event=new page.window.Event('mousedown',{bubbles:true,cancelable:true});event.button=0;node.dispatchEvent(event);return event;};
+ button.dispatchEvent(new page.window.Event('click'));assert.equal(menu.hidden,false);
+ const side=[...menu.querySelectorAll('select')].at(-1);side.value='right';
+ assert.equal(press(side).defaultPrevented,true);assert.equal(menu.querySelectorAll('.sc-select-list [role="option"]').length,2);
+ const left=menu.querySelector('.sc-select-list [data-value="left"]');left.dispatchEvent(new page.window.Event('mouseup',{bubbles:true}));
+ assert.equal(side.value,'left');assert.equal(!!menu.querySelector('.sc-select-list'),false);
+ press(side);assert.equal(!!menu.querySelector('.sc-select-list'),true);
+ button.dispatchEvent(new page.window.Event('click'));assert.equal(menu.hidden,true);assert.equal(!!menu.querySelector('.sc-select-list'),false,'the menu shut takes the list with it');
 });

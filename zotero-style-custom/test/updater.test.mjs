@@ -10,7 +10,7 @@ const Updater = require("../src/updater.js");
 assert.equal(globalThis.PluginUpdater, Updater, "the browser-side global both plugins read");
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-const ID = "style-custom@sungjaeyoon.dev";
+const ID = "zotelier@git-jiwon.github.io";
 const feed = latest => ({ addons: { [ID]: { updates: [
   { version: "0.51.10", update_link: "https://example.org/style-custom-0.51.10.xpi", update_hash: "sha256:a", applications: { zotero: { strict_min_version: "7.0" } } },
   { version: latest, update_link: "https://example.org/style-custom-" + latest + ".xpi", update_hash: "sha256:b", applications: { zotero: { strict_min_version: "7.0" } } }

@@ -362,9 +362,14 @@
  /* Which of our engines last called speak(): the one whose utterance the queue holds. Zotero's own controller
     keeps the same kind of record (lastSpeaker in reader/browser/controller.ts) for the same reason: the queue is
     global, and a cancel() from anyone who does not own it stops someone else's speech. */
- let lastSpeaker=null;
+ /* Zotero's record is one per reader window, each window loading its own copy of the controller; this module serves
+    every reader, so the record is kept per queue (the window's speechSynthesis): a reader whose window another reader
+    spoke in after it still owns its own queue, and clears and frees it. */
+ const lastSpeakers=new WeakMap();
  function speechEngine(win){
   const synth=win&&win.speechSynthesis,Utterance=win&&win.SpeechSynthesisUtterance;const live=new Set();
+  const speaker=()=>{try{return synth&&typeof synth==='object'?lastSpeakers.get(synth)||null:null;}catch(_){return null;}};
+  const setSpeaker=who=>{try{if(synth&&typeof synth==='object'){if(who)lastSpeakers.set(synth,who);else lastSpeakers.delete(synth);}}catch(_){}};
   // Every cancel() this engine makes, and every queue it finds lost, starts a new epoch; events from an older epoch are not ours to act on.
   let epoch=0;
   const voices=()=>{try{return Array.from(synth.getVoices()||[]);}catch(_){return [];}};
@@ -380,7 +385,7 @@
     // Gecko drops an utterance nobody holds a reference to, and its end event with it.
     live.add(u);const done=()=>live.delete(u);
     // The queue was emptied under us: drop what is left of ours and report it once, as an interruption.
-    const lost=reason=>{epoch++;for(const x of live)detach(x);live.clear();if(lastSpeaker===engine)lastSpeaker=null;if(oninterrupt)oninterrupt(reason);};
+    const lost=reason=>{epoch++;for(const x of live)detach(x);live.clear();if(speaker()===engine)setSpeaker(null);if(oninterrupt)oninterrupt(reason);};
     u.onstart=()=>{onstart&&onstart();};
     u.onend=()=>{
      done();
@@ -395,7 +400,7 @@
      if(event&&(event.error==='canceled'||event.error==='interrupted')){if(mine===epoch)lost(event.error);return;}
      onerror&&onerror(event&&event.error||'error');
     };
-    lastSpeaker=engine;
+    setSpeaker(engine);
     synth.speak(u);
    },
    /* Drop what this engine queued. As Zotero's controller does: the handlers come off first, so the `end` the
@@ -403,11 +408,11 @@
       owns the queue (it has an utterance there and was the last of ours to speak). */
    cancel(){
     epoch++;
-    const owned=live.size>0&&lastSpeaker===engine;
+    const owned=live.size>0&&speaker()===engine;
     for(const u of live)detach(u);live.clear();
-    if(owned){lastSpeaker=null;try{synth.cancel();}catch(_){}}
+    if(owned){setSpeaker(null);try{synth.cancel();}catch(_){}}
    },
-   owns(){return live.size>0&&lastSpeaker===engine;},
+   owns(){return live.size>0&&speaker()===engine;},
    /* Whether the window's speech queue is doing anything at all: false while this player thinks it is playing means someone else cancelled it. */
    busy(){try{return !!(synth.speaking||synth.pending);}catch(_){return true;}},
    pause(){try{synth.pause();}catch(_){}},resume(){try{synth.resume();}catch(_){}}};
@@ -800,13 +805,27 @@
     status='playing';clock.since=now();enginePaused=false;engine.resume();emit('status');return snapshot();
    },
    toggle(){return status==='playing'?api.pause():status==='paused'?api.resume():api.play();},
-   stop(silent){gen++;clearWatch();clearGap();try{engine.cancel();}catch(_){}queueLive=false;entered=-1;queuedTo=-1;clock.since=null;clock.accum=0;if(status!=='idle'){status='idle';if(!silent)emit('status');}return snapshot();},
+   stop(silent){
+    // Whether the queue is this player's: only then does the cancel below clear it.
+    const mine=typeof engine.owns!=='function'||engine.owns();
+    gen++;clearWatch();clearGap();try{engine.cancel();}catch(_){}
+    /* speechSynthesis stays paused through a cancel(): a queue this player paused and cleared would keep the next one
+       silent. One it did not clear (another of our players spoke in this window's queue after it, or Zotero's own Read
+       Aloud took it) still holds someone else's speech, paused: it is left as it is. */
+    if(enginePaused){enginePaused=false;if(mine)try{engine.resume();}catch(_){}}
+    queueLive=false;entered=-1;queuedTo=-1;clock.since=null;clock.accum=0;if(status!=='idle'){status='idle';if(!silent)emit('status');}return snapshot();
+   },
    seek(i){
     if(dead||!list.length)return snapshot();
     tryingAt=-1;tries=0;
     const target=Math.max(0,Math.min(list.length-1,Math.round(Number(i)||0)));
     if(status==='playing'){startAt(target);return snapshot();}
+    const mine=typeof engine.owns!=='function'||engine.owns();
     gen++;clearWatch();clearGap();try{engine.cancel();}catch(_){}queueLive=false;entered=-1;index=target;
+    /* The queue this player paused and has just cleared holds nothing: its pause goes now. Kept, it would hold the next
+       speech in this window in silence once this player is let go before it plays again (a reload, a new panel). A queue
+       it did not clear still holds someone else's speech: that pause stays, for this player's next start to lift. */
+    if(enginePaused&&mine){enginePaused=false;try{engine.resume();}catch(_){}}
     if(status!=='paused')status='paused';
     emit('sentence');return snapshot();
    },
@@ -848,9 +867,20 @@
  }
  /* About how long the rest takes from sentence `from` on, at `rate`: words over the voices' 200 a minute at rate 1
     (SAY_WPM). A Korean word (eojeol) is longer than an English one and is spoken at about the same pace. */
+ // The words from each sentence to the end, counted once a list: the player asks at every sentence it says.
+ const WORDS_LEFT=new WeakMap();
+ function wordsLeft(list){
+  let left=WORDS_LEFT.get(list);
+  if(!left||left.length!==list.length+1){
+   left=new Array(list.length+1).fill(0);
+   for(let i=list.length-1;i>=0;i--){const m=sayable(list[i]).match(/\S+/g);left[i]=left[i+1]+(m?m.length:0);}
+   WORDS_LEFT.set(list,left);
+  }
+  return left;
+ }
  function remainingSeconds(units,from=0,rate=1){
-  const list=Array.isArray(units)?units:[];let words=0;
-  for(let i=Math.max(0,from);i<list.length;i++){const m=sayable(list[i]).match(/\S+/g);words+=m?m.length:0;}
+  const list=Array.isArray(units)?units:[];
+  const words=wordsLeft(list)[Math.min(list.length,Math.max(0,from))]||0;
   return Math.round(words/(SAY_WPM*clamp(rate,RATE_MIN,RATE_MAX,1))*60);
  }
  const api={create,speechEngine,audioEngine,multiEngine,speechText,withoutCitations,remainingSeconds,sayEngine,splitSentences,splitForEngine,detectLanguage,paperLanguage,pickVoice,composeUnits,plainTextStructure,fallbackPaperText,signature,sayable,RATE_MIN,RATE_MAX,CHUNK_MAX,SAY_WPM,GIVE_UP,SLOW};

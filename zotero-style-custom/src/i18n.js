@@ -1,5 +1,5 @@
 /* English and Korean. English is the default; the language setting (모양 tab
-   in the panel, and Zotero's Style Custom preferences) offers English, 한국어
+   in the panel, and Zotero's Zotelier preferences) offers English, 한국어
    and "Follow Zotero". Anything unset, empty or unknown resolves to English.
 
    Every string in this plugin was written in Korean, at 1,068 call sites. Going
@@ -26,7 +26,7 @@
 
   function load(table) {
     TABLE = table && typeof table === 'object' ? table : {};
-    patterns = null; misses.clear();
+    patterns = null; misses.clear(); hits.clear();
     return Object.keys(TABLE).length;
   }
 
@@ -89,10 +89,10 @@
      into the English value in order. Misses are remembered so a string that
      matches nothing costs one walk, not one per redraw. */
   let patterns = null, patternTable = null;
-  const misses = new Set();
+  const misses = new Set(), hits = new Map();
   function compilePatterns() {
     if (patterns && patternTable === TABLE) return patterns;
-    patternTable = TABLE; misses.clear();
+    patternTable = TABLE; misses.clear(); hits.clear();
     patterns = [];
     for (const key of Object.keys(TABLE)) {
       if (!/\{\d+\}/.test(key)) continue;
@@ -102,7 +102,8 @@
         if (m) { order.push(Number(m[1])); return '([\\s\\S]*?)'; }
         return part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       }).join('');
-      patterns.push({key, order, re: new RegExp('^' + source + '$'), value: TABLE[key], weight: key.replace(/\{\d+\}/g, '').length});
+      // The fixed text before the first blank and after the last one: compared before the expression is run.
+      patterns.push({key, head: key.slice(0, key.indexOf('{')), tail: key.slice(key.lastIndexOf('}') + 1), order, re: new RegExp('^' + source + '$'), value: TABLE[key], weight: key.replace(/\{\d+\}/g, '').length});
     }
     // Longest fixed text first, so "문헌 {0}개 · 읽음 {1}" beats "{0}개".
     patterns.sort((a, b) => b.weight - a.weight);
@@ -120,9 +121,10 @@
     seconds: 'second', months: 'month', weeks: 'week', matches: 'match', records: 'record', groups: 'group', tabs: 'tab', views: 'view',
     'co-authors': 'co-author', pairs: 'pair', pdfs: 'PDF', signals: 'signal', documents: 'document', ratings: 'rating', columns: 'column',
     settings: 'setting', others: 'other', details: 'detail', ifs: 'IF', patents: 'patent', versions: 'version', lists: 'list',
-    colours: 'colour', colors: 'color', figures: 'figure', points: 'point', members: 'member', steps: 'step', topics: 'topic'};
+    colours: 'colour', colors: 'color', figures: 'figure', points: 'point', members: 'member', steps: 'step', topics: 'topic',
+    sentences: 'sentence', questions: 'question', characters: 'character', highlights: 'highlight'};
   // Words that may stand between the number and the noun: "1 unread papers", "1 new papers".
-  const ADJECTIVES = 'unread|new|recent|recently|linked|matching|supplementary|distinct|different|standalone|quiet|followed|published|stored|extra|unconnected|duplicate|corresponding|read|held|selected|more|checked|citing';
+  const ADJECTIVES = 'unread|new|recent|recently|linked|matching|supplementary|distinct|different|standalone|quiet|followed|published|stored|extra|unconnected|duplicate|corresponding|read|held|selected|more|checked|citing|automatic';
   const PLURAL_ONE = new RegExp('(?<![\\d.,])1 ((?:(?:' + ADJECTIVES + ') )?)(' + Object.keys(SINGULAR).map(k => k.replace(/[-]/g, '\\-')).join('|') + ')\\b(?![.,]?\\d)', 'gi');
   // "1 paper are left" -> "1 paper is left": the verb after a singularised count follows it.
   const VERB_ONE = /((?<![\d.,])1 (?:[A-Za-z][\w-]*)(?: [A-Za-z][\w-]*)?) (are|have|were)\b/g;
@@ -154,12 +156,18 @@
   }
   function byPattern(text) {
     if (misses.has(text)) return undefined;
+    const known = hits.get(text);
+    if (known !== undefined) return known;
     for (const p of compilePatterns()) {
+      if (!text.startsWith(p.head) || !text.endsWith(p.tail)) continue;
       const m = text.match(p.re);
       if (!m) continue;
       const fills = new Map();
       p.order.forEach((n, i) => { if (!fills.has(n)) fills.set(n, m[i + 1]); });
-      return fillIn(p.value, n => fills.get(n), 'blank');
+      const out = fillIn(p.value, n => fills.get(n), 'blank');
+      if (hits.size > 4000) hits.clear();
+      hits.set(text, out);
+      return out;
     }
     if (misses.size > 4000) misses.clear();
     misses.add(text);

@@ -4,40 +4,157 @@
  const HTML='http://www.w3.org/1999/xhtml',instances=new WeakMap();
  function mount({document:doc,runtime}) {
   const host=doc.getElementById('style-custom-settings-root');
-  if(!host)throw new Error('Style Custom preferences container is unavailable');
+  if(!host)throw new Error('Zotelier preferences container is unavailable');
   const existing=instances.get(host);if(existing)return existing;
-  if(!runtime?.settingsSchema)throw new Error('Style Custom이 준비되지 않았습니다. 설정을 다시 여세요.');
+  if(!runtime?.settingsSchema)throw new Error('Zotelier가 준비되지 않았습니다. 설정을 다시 여세요.');
   const win=doc.defaultView,schema=runtime.settingsSchema,states=new Map(),sections=new Map(),categories=new Map();
   let destroyed=false,active=schema.categories[0]?.id||'',poll=null,observer=null,statusPending=false;
   // Every string the pane shows passes through the runtime's dictionary, so an
   // English-locale Zotero reads the pane in English; keys stay Korean.
   const t=text=>typeof text==='string'&&runtime.t?runtime.t(text):text;
+  // The command that installs the AI bridge on this computer: assist.js decides it (install.ps1 through PowerShell on Windows).
+  const installCommand=()=>{try{const command=runtime.assist?.installCommand?.();if(command)return command;}catch(_){}return 'bridge/install.sh';};
+  /* The system Zotero runs on, as the runtime says: 'windows', 'mac', 'linux' or ''. The pane installs the AI bridge
+     itself on Windows and macOS: the rows marked platform: [...] show there only, and a row's
+     descriptionMac is what it says on a Mac. */
+  const system=()=>{try{if(typeof runtime.platform==='function'){const name=runtime.platform();if(name)return name;}return typeof runtime.isWindows==='function'&&runtime.isWindows()===true?'windows':'';}catch(_){return '';}};
+  const setupHere=()=>system()==='windows'||system()==='mac';
+  const shown=spec=>!spec.platform||[].concat(spec.platform).includes(system());
+  const descriptionOf=spec=>system()==='mac'&&spec.descriptionMac||spec.description;
+  /* A row that means something only with another row's value shows only then: spec.when is {key: [values]}, or a
+     list of those of which any one will do (the server address with 'AI 서버: 직접 입력', the bridge's model with
+     the bridge). It follows the value on screen, so the rows change the moment the choice does. */
+  const clauses=spec=>!spec.when?[]:Array.isArray(spec.when)?spec.when:[spec.when];
+  const controls=new Set(schema.settings.flatMap(spec=>clauses(spec).flatMap(clause=>Object.keys(clause))));
+  const onScreen=key=>{const state=states.get(key);return !state?undefined:state.spec.type==='boolean'?state.input.checked:state.input.value;};
+  const applies=spec=>!spec.when||clauses(spec).some(clause=>Object.entries(clause).every(([key,values])=>(Array.isArray(values)?values:[values]).map(String).includes(String(onScreen(key)))));
   const TEXT_ATTRS=new Set(['aria-label','placeholder','title']);
+  // The lists of the pane's selects are drawn in the pane: select-menu.js says why. Without it a select opens its own.
+  const SelectMenu=root.CustomStyleSelectMenu||(typeof module!=='undefined'&&typeof require==='function'?require('./select-menu.js'):null),lists=SelectMenu?SelectMenu.attach(host):null;
   const node=(tag,text,parent,attrs={})=>{const element=doc.createElementNS(HTML,tag);if(text!==null)element.textContent=t(text);for(const [name,value]of Object.entries(attrs))element.setAttribute(name,TEXT_ATTRS.has(name)?String(t(value)):String(value));parent?.appendChild(element);return element;};
   host.replaceChildren();
-  const heading=node('div',null,host,{class:'scs-heading'});node('h2','Style Custom 설정',heading);node('p','항목별 설명을 확인하고 값을 적용하세요. 텍스트 입력은 적용을 눌러야 저장됩니다.',heading);
+  const heading=node('div',null,host,{class:'scs-heading'});const titles=node('div',null,heading,{class:'scs-titles'});node('h2','Zotelier 설정',titles);node('p','글자를 적는 칸은 ‘적용’을 눌러야 저장됩니다.',titles,{class:'scs-help'});
   const message=node('p','설정을 불러오는 중…',host,{role:'status','aria-live':'polite',class:'scs-message'});
-  const live=node('section',null,host,{class:'scs-live','aria-label':'현재 동작 상태'});node('strong','현재 동작',live);node('p','현재 선택 문헌 누적 읽기',live,{class:'scs-reading-label'});const readTime=node('output','—',live,{class:'scs-reading-value','aria-label':'현재 선택 문헌 누적 읽기','aria-live':'polite'});const liveText=node('p','현재 상태를 확인하는 중…',live);
-  const searchBar=node('div',null,host,{class:'scs-search'});const search=node('input',null,searchBar,{type:'search',placeholder:'설정 이름·설명 검색','aria-label':'Style Custom 설정 검색'});
+  const live=node('section',null,host,{class:'scs-live','aria-label':'현재 동작 상태'});node('strong','현재 동작',live);node('p','현재 선택 문헌 누적 읽기',live,{class:'scs-reading-label'});const readTime=node('output','—',live,{class:'scs-reading-value','aria-label':'현재 선택 문헌 누적 읽기','aria-live':'polite'});const liveText=node('p','현재 상태를 확인하는 중…',live,{class:'scs-live-text'});
+  const searchBar=node('div',null,host,{class:'scs-search'});const search=node('input',null,searchBar,{type:'search',placeholder:'설정 이름·설명 검색','aria-label':'Zotelier 설정 검색'});
   const clearSearch=node('button','검색 지우기',searchBar,{type:'button'});const resultCount=node('span','',searchBar,{role:'status'});
   const first=node('section',null,host,{class:'scs-first','aria-label':'먼저 할 것'});first.hidden=true;
   const layout=node('div',null,host,{class:'scs-layout'}),nav=node('nav',null,layout,{'aria-label':'설정 분류',class:'scs-nav'}),content=node('div',null,layout,{class:'scs-content'});
   const empty=node('p','검색에 맞는 설정이 없습니다. 검색어를 바꾸거나 지우세요.',content,{class:'scs-empty'});empty.hidden=true;
+  // Whose work this is, at the foot of the page whatever is searched for or chosen above.
+  const credit=node('div',null,host,{class:'scs-credit'});
+  node('p','Zotelier는 Jae Yoon Sung이 만든 Style Custom(MIT)을 바탕으로 합니다. 저널 IF 열과 기관 열, 연구 작업 패널은 Style Custom에서 왔습니다.',credit);
+  for(const [label,url]of[['Style Custom 저장소','https://github.com/JAEYOONSUNG/zotero-plugins'],['Zotelier 저장소','https://github.com/git-jiwon/zotero-plugins']])
+   node('button',label,credit,{type:'button',class:'scs-link','data-opens':'browser',title:url}).addEventListener('click',()=>win.Zotero?.launchURL?.(url));
   const notify=(text,error=false)=>{if(destroyed)return;message.textContent=t(text);message.dataset.error=String(error);};
   const secret=spec=>!!spec.secret||spec.type==='password';
+  /* The first sentence of a long description, and the rest: null when it is short or one sentence. A full stop inside
+     brackets, after one letter (E. coli) or in e.g./i.e./vs./etc. ends no sentence. */
+  const LEAD_MIN=90;
+  function splitLead(text){
+   const s=String(text||'');if(s.length<=LEAD_MIN)return null;
+   let depth=0;
+   for(let i=0;i<s.length;i++){
+    const c=s[i];
+    if('([{（'.includes(c))depth++;else if(')]}）'.includes(c))depth=Math.max(0,depth-1);
+    else if(depth===0&&'.!?。'.includes(c)&&(i+1===s.length||/\s/.test(s[i+1]))){
+     if(/(?:^|[\s(])(?:e\.g|i\.e|vs|etc|cf|al|[A-Za-z])$/i.test(s.slice(0,i)))continue;
+     const lead=s.slice(0,i+1).trim(),rest=s.slice(i+1).trim();
+     return rest.length>=20?{lead,rest}:null;
+    }
+   }
+   return null;
+  }
   // A few fields decide what the plugin can reach; a new user should see them
   // before the category list, and only while they are still blank. What the
   // runtime found by itself (the AI bridge, Translate for Zotero) is named
   // instead of asked for, and a Korean Zotero is offered the Korean panel.
-  const FIRST=['language','openalexApiKey','aiEndpoint','deeplApiKey','citationEmail'];let refreshFirst=()=>{};
+  const FIRST=['language','openalexApiKey','aiServer','deeplApiKey','citationEmail'];let refreshFirst=()=>{};
   const hints=()=>{try{return runtime.setupHints?.()||{};}catch(_){return {};}};
-  const valueOf=state=>state.spec.type==='boolean'?state.input.checked:state.input.value;
-  function display(state,value){if(state.spec.type==='boolean')state.input.checked=!!value;else if(state.spec.type==='note')state.input.textContent=String(value??'');else state.input.value=String(value??'');}
+  const valueOf=state=>state.spec.type==='boolean'?state.input.checked:state.spec.type==='checklist'?checklistValue(state):state.input.value;
+  // Whether what is on screen is another value than `value` (a checklist's unchecked values in any order are one value).
+  const differs=(state,value)=>state.spec.type==='boolean'?state.input.checked!==value:state.spec.type==='checklist'?offKey(checklistValue(state))!==offKey(value):String(state.input.value)!==String(value??'');
+  function display(state,value){
+   if(state.spec.type==='boolean')state.input.checked=!!value;else if(state.spec.type==='note')state.input.textContent=String(value??'');
+   else if(state.spec.type==='checklist')applyChecks(state,value);
+   else{
+    // A choice the runtime lists late (a ChatGPT model the bridge names) is shown as chosen before its list comes.
+    const text=String(value??'');
+    if(state.spec.moreOptionsAfter&&text&&!optionValues(state).includes(text))setExtra(state,[...(state.extra||[]),{value:text,label:text}]);
+    state.input.value=text;
+   }
+  }
+  /* The choices a select gains at run time (spec.moreOptionsAfter: the runtime's settingOptions), placed after the
+     option it names, as written: a model's name is not translated. */
+  const optionValues=state=>[...state.input.querySelectorAll('option')].map(option=>option.getAttribute('value'));
+  function setExtra(state,list){
+   for(const option of [...state.input.querySelectorAll('option[data-extra]')])option.remove();
+   const seen=new Set((state.spec.options||[]).map(option=>String(option.value))),anchor=[...state.input.querySelectorAll('option')].find(option=>option.getAttribute('value')===state.spec.moreOptionsAfter);
+   const before=anchor?anchor.nextSibling:null;state.extra=[];
+   for(const option of list){
+    const value=String(option&&option.value||'');if(!value||seen.has(value))continue;seen.add(value);
+    const entry=doc.createElementNS(HTML,'option');entry.setAttribute('value',value);entry.setAttribute('data-extra','true');entry.textContent=String(option.label||value);
+    state.input.insertBefore(entry,before);state.extra.push({value,label:entry.textContent});
+   }
+  }
+  /* A checklist (메뉴에 보일 모델). Its value is what is left unchecked, joined with commas, so a choice that
+     comes later (a model Codex adds) starts checked, and a value unchecked earlier that the list no longer shows is
+     kept as it was. Its boxes are the schema's options and, as for a select (spec.moreOptionsAfter), the runtime's
+     after the one named, written as they come. */
+  const offList=value=>String(value??'').split(',').map(part=>part.trim()).filter(Boolean);
+  const offKey=value=>[...new Set(offList(value))].sort().join(',');
+  const boxesOf=state=>[...state.input.querySelectorAll('input[type="checkbox"]')];
+  const boxValue=box=>String(box.getAttribute('value')||'');
+  function checkOf(state,option,before=null,extra=false){
+   const wrap=doc.createElementNS(HTML,'label');wrap.setAttribute('class','scs-check');if(extra)wrap.setAttribute('data-extra','true');
+   const box=doc.createElementNS(HTML,'input');box.setAttribute('type','checkbox');box.setAttribute('value',String(option.value));wrap.appendChild(box);
+   const name=doc.createElementNS(HTML,'span');name.textContent=extra?String(option.label||option.value):t(String(option.label||option.value));wrap.appendChild(name);
+   state.input.insertBefore(wrap,before);return wrap;
+  }
+  function applyChecks(state,value){const off=offList(value);for(const box of boxesOf(state))box.checked=!off.includes(boxValue(box));state.kept=off;}
+  function checklistValue(state){
+   const boxes=boxesOf(state),shown=new Set(boxes.map(boxValue));
+   return [...new Set([...(state.kept||[]).filter(value=>!shown.has(value)),...boxes.filter(box=>!box.checked).map(boxValue)])].join(',');
+  }
+  function setChecks(state,list){
+   const now=checklistValue(state);
+   for(const wrap of [...state.input.querySelectorAll('.scs-check[data-extra]')])wrap.remove();
+   const seen=new Set((state.spec.options||[]).map(option=>String(option.value)));
+   const anchor=boxesOf(state).find(box=>boxValue(box)===state.spec.moreOptionsAfter),before=anchor?anchor.parentNode.nextSibling:null;
+   state.extra=[];
+   for(const option of list){
+    const value=String(option&&option.value||'');if(!value||seen.has(value))continue;seen.add(value);
+    checkOf(state,{value,label:option.label},before,true);state.extra.push({value,label:String(option.label||value)});
+   }
+   applyChecks(state,now);
+  }
+  async function refreshOptions(state){
+   if(!state||!state.spec.moreOptionsAfter||typeof runtime.settingOptions!=='function'||destroyed)return;
+   let list=[];try{list=await runtime.settingOptions(state.spec.key)||[];}catch(_){list=[];}
+   if(destroyed||!Array.isArray(list))return;
+   if(state.spec.type==='checklist'){setChecks(state,list);return;}
+   // What is chosen now stays chosen: a list that comes late, or without it, never changes the reader's pick.
+   const chosen=String(state.input.value??'');
+   if(chosen&&!(state.spec.options||[]).some(option=>String(option.value)===chosen)&&!list.some(option=>option&&String(option.value)===chosen))list=[...list,(state.extra||[]).find(option=>option.value===chosen)||{value:chosen,label:chosen}];
+   setExtra(state,list);state.input.value=chosen;
+  }
+  /* The line the runtime adds under a row when there is something to do (spec.notice: the AI bridge here is older than
+     the plugin's). Read when the pane opens, after a bridge button and after a linked row is saved; '' hides
+     it. The answer asked for last is the one shown. */
+  async function refreshNotice(state){
+   if(!state||!state.notice||typeof runtime.settingNotice!=='function'||destroyed)return;
+   const asked=state.noticeAsked=(state.noticeAsked||0)+1;
+   let text='';try{text=String(await runtime.settingNotice(state.spec.key)||'');}catch(_){text='';}
+   if(destroyed||asked!==state.noticeAsked)return;
+   state.notice.textContent=text;state.notice.hidden=!text;
+   state.input.setAttribute('aria-describedby',text?state.describedBy+' '+state.notice.id:state.describedBy);
+  }
   function sync(state){
-   if(FIRST.includes(state.spec.key)||state.spec.key==='aiModel')refreshFirst();
+   if(FIRST.includes(state.spec.key)||state.spec.key==='aiModel'||state.spec.key==='aiEndpoint')refreshFirst();
+   if(controls.has(state.spec.key))filter();
    const busy=state.pending||categories.get(state.spec.category)?.pending;
    state.input.disabled=!!busy||state.loading;
-   if(state.apply){state.apply.disabled=!!busy||state.loading||!state.dirty;state.apply.hidden=['boolean','select'].includes(state.spec.type)&&!state.error;}
+   if(state.apply){state.apply.disabled=!!busy||state.loading||!state.dirty;state.apply.hidden=['boolean','select','checklist'].includes(state.spec.type)&&!state.error;}
    state.row.setAttribute('aria-busy',String(!!busy||state.loading));
    state.row.dataset.error=String(!!state.error);state.row.dataset.dirty=String(!!state.dirty);
    state.input.setAttribute('aria-invalid',String(!!state.error));
@@ -66,10 +183,11 @@
     if(!need.hidden)need.textContent=t("'{0}'({1})도 켜야 동작합니다.").replace('{0}',t(partner.spec.label)).replace('{1}',t(categories.get(partner.spec.category)?.label||partner.spec.category));
    }
   }
-  function changed(state){state.revision++;state.dirty=state.spec.type==='boolean'?state.input.checked!==state.original:String(state.input.value)!==String(state.original??'');state.error=false;state.feedback.textContent=state.dirty?t('아직 적용하지 않았습니다.'):'';sync(state);}
+  function changed(state){state.revision++;state.dirty=differs(state,state.original);state.error=false;state.feedback.textContent=state.dirty?t('아직 적용하지 않았습니다.'):'';sync(state);}
   function parse(state){
    const spec=state.spec;
    if(spec.type==='boolean')return !!state.input.checked;
+   if(spec.type==='checklist')return checklistValue(state);
    const raw=state.input.value;
    if(spec.type==='number'){
     if(!raw.trim())throw new Error('숫자를 입력하세요.');const value=Number(raw);
@@ -77,10 +195,13 @@
     if(spec.step&&spec.step!=='any'){const steps=(value-(spec.min??0))/Number(spec.step);if(Math.abs(steps-Math.round(steps))>1e-8)throw new Error('설정된 간격에 맞는 숫자를 입력하세요.');}
     return value;
    }
-   if(spec.type==='select'){const option=(spec.options||[]).find(option=>String(option.value)===raw);if(!option)throw new Error('목록에서 값을 선택하세요.');return option.value;}
+   if(spec.type==='select'){const option=[...(spec.options||[]),...(state.extra||[])].find(option=>String(option.value)===raw);if(!option)throw new Error('목록에서 값을 선택하세요.');return option.value;}
    if(spec.type==='color'&&!/^#[0-9a-f]{6}$/i.test(raw))throw new Error('#RRGGBB 형식의 색상을 선택하세요.');
    return raw;
   }
+  // A read-only line (the AI bridge's status, the last update check) says what an action just changed.
+  // The bridge's buttons can also change what it lists (an update to 1.4.0 brings the ChatGPT models).
+  function refreshNotes(){if(destroyed)return;for(const other of states.values()){if(other.spec.type==='note')void hydrate(other,{force:true});if(other.spec.moreOptionsAfter)void refreshOptions(other);if(other.notice)void refreshNotice(other);}}
   async function hydrate(state,{force=false,expectedRevision=state.revision}={}){
    if(state.spec.type==='action')return;
    try{
@@ -97,12 +218,15 @@
    try{
     const result=await runtime.setSetting(state.spec.key,value);if(destroyed)return;const committed=['string','number','boolean'].includes(typeof result)?result:value;state.original=committed;
     if(state.revision===revision)display(state,committed);
-    state.dirty=state.spec.type==='boolean'?state.input.checked!==committed:String(state.input.value)!==String(committed??'');state.error=false;
+    state.dirty=differs(state,committed);state.error=false;
     state.feedback.textContent=t(state.revision===revision||!state.dirty?'적용했습니다.':'이전 값을 적용했습니다. 새 입력은 아직 적용하지 않았습니다.');
     // Zotero takes a column's name when it is registered: the list keeps the old language until the next start, and says so.
     if(state.spec.key==='language'){state.chosen=true;refreshFirst();}
     if(state.spec.key==='language')state.feedback.textContent+=' '+t('문헌 목록의 열 이름은 Zotero를 다시 시작하면 바뀝니다.')+' '+t('이 설정창은 다시 열면 새 언어로 보입니다.');
-    await refreshStatus();
+    // A value that sets another (AI 서버 writes the server address) has that row read again, draft kept.
+    for(const key of state.spec.linked||[]){const other=states.get(key);if(other&&!other.pending){void hydrate(other);void refreshOptions(other);void refreshNotice(other);}}
+    // The row is free again the moment the value is saved; the lines above it follow.
+    void refreshStatus();
    }catch(error){if(!destroyed){state.error=true;state.dirty=true;state.feedback.textContent=t('적용하지 못했습니다: {0}').replace('{0}',t(String(error.message||error)));}}
    finally{state.pending=false;if(!destroyed)sync(state);}
   }
@@ -130,9 +254,10 @@
   }
   function filter(){
    const query=search.value.trim().toLocaleLowerCase();let count=0;
-   for(const [id,section]of sections){let visible=0;for(const state of states.values())if(state.spec.category===id){const hay=[state.spec.label,state.spec.description,state.spec.help,categories.get(id).label,...(state.spec.options||[]).map(option=>option.label)].map(t).join(' ').toLocaleLowerCase();const matches=!query||hay.includes(query);state.row.hidden=!matches;if(matches)visible++;}section.hidden=query?!visible:id!==active;if(!section.hidden)count+=visible;}
+   for(const [id,section]of sections){let visible=0;for(const state of states.values())if(state.spec.category===id){const hay=[state.spec.label,descriptionOf(state.spec),state.spec.help,categories.get(id).label,...(state.spec.options||[]).map(option=>option.label)].map(t).concat((state.extra||[]).map(option=>option.label)).join(' ').toLocaleLowerCase();const matches=shown(state.spec)&&applies(state.spec)&&(!query||hay.includes(query));state.row.hidden=!matches;if(matches)visible++;}section.hidden=query?!visible:id!==active;if(!section.hidden)count+=visible;}
    for(const [id,category]of categories){category.button.setAttribute('aria-current',!query&&id===active?'page':'false');category.button.classList.toggle('active',!query&&id===active);}
    empty.hidden=count>0;resultCount.textContent=query?t(`${count}개 설정 검색됨`):'';
+   for(const state of states.values())if(state.more){const open=!!query||state.more.toggle.getAttribute('aria-expanded')==='true';state.more.span.hidden=!open;state.more.toggle.hidden=!!query;}
   }
   function selectCategory(id){if(!categories.has(id)||destroyed)return;active=id;search.value='';filter();}
   for(const category of schema.categories){
@@ -157,9 +282,14 @@
     /* A button that opens something outside the panel says so, so the running
        self-check leaves it alone rather than putting a window on the screen. */
     if(spec.opens)state.input.setAttribute('data-opens',spec.opens);
-    state.input.addEventListener('click',async()=>{if(state.pending||destroyed)return;state.pending=true;state.error=false;state.feedback.textContent=t('실행하는 중…');sync(state);try{const answer=await runtime.runSettingAction(spec.action);if(!destroyed){state.feedback.textContent=typeof answer==='string'&&answer?answer:t('실행했습니다.');await refreshStatus();}}catch(error){if(!destroyed){state.error=true;state.feedback.textContent=t('실행하지 못했습니다: ')+t(String(error.message||error));}}finally{state.pending=false;if(!destroyed)sync(state);}});
+    state.input.addEventListener('click',async()=>{if(state.pending||destroyed)return;state.pending=true;state.error=false;state.feedback.textContent=t('실행하는 중…');sync(state);
+     // A long action (the AI bridge installer) rewrites this line step by step; its answer replaces it at the end.
+     const progress=text=>{if(!destroyed&&state.pending&&text)state.feedback.textContent=String(text);};
+     try{const answer=await runtime.runSettingAction(spec.action,{progress});if(!destroyed){state.feedback.textContent=typeof answer==='string'&&answer?answer:t('실행했습니다.');await refreshStatus();refreshNotes();}}catch(error){if(!destroyed){state.error=true;state.feedback.textContent=t('실행하지 못했습니다: ')+t(String(error.message||error));refreshNotes();}}finally{state.pending=false;if(!destroyed)sync(state);}});
    }else{
     if(spec.type==='select'){state.input=node('select',null,line,{id});for(const option of spec.options||[]){const entry=node('option',null,state.input,{value:option.value});/* a language is named in its own language, whatever the interface speaks */entry.textContent=spec.literal?option.label:t(option.label);}}
+    // A checklist is a group of boxes, named by the row's label: it is saved the moment a box changes, as a select is.
+    else if(spec.type==='checklist'){state.input=node('fieldset',null,line,{id,class:'scs-checklist'});label.removeAttribute('for');label.id=id+'-label';state.input.setAttribute('aria-labelledby',label.id);for(const option of spec.options||[])checkOf(state,option);}
     else if(spec.type==='textarea'){state.input=node('textarea',null,line,{id,rows:spec.rows||4});}
     else if(['boolean','number','color','text','password','email','url'].includes(spec.type)){state.input=node('input',null,line,{id,type:secret(spec)?'password':spec.type==='boolean'?'checkbox':spec.type});}
     else throw new Error('Unsupported settings type: '+spec.type);
@@ -169,59 +299,90 @@
     if(spec.unit)node('span',spec.unit,line,{class:'scs-unit'});
     for(const key of ['min','max','step'])if(spec[key]!==undefined)state.input.setAttribute(key,spec[key]);
     display(state,spec.default);state.apply=node('button','적용',line,{type:'button','aria-label':spec.label+' 적용'});state.apply.addEventListener('click',()=>save(state));
-    state.input.addEventListener('input',()=>changed(state));state.input.addEventListener('change',()=>{changed(state);if(['boolean','select'].includes(spec.type))void save(state);});
+    state.input.addEventListener('input',()=>changed(state));state.input.addEventListener('change',()=>{changed(state);if(['boolean','select','checklist'].includes(spec.type))void save(state);});
     state.input.addEventListener('keydown',event=>{if(event.key==='Enter'&&spec.type!=='textarea'){event.preventDefault();void save(state);}});
    }
-   state.input.setAttribute('aria-describedby',descriptionID+' '+feedbackID);
+   // Right under the value, before the description: what to do now, when the runtime has something to say (spec.notice).
+   if(spec.notice){state.notice=node('p','',row,{id:id+'-notice',class:'scs-notice'});state.notice.hidden=true;}
+   state.describedBy=descriptionID+' '+feedbackID;
+   state.input.setAttribute('aria-describedby',state.describedBy);
    // A number's range is said whether or not it has a description: it was the fallback only, so most number fields never showed it.
    const range=spec.type==='number'?t('기본 {0} · 허용 {1}–{2}').replace('{0}',String(spec.default)).replace('{1}',spec.min??'∞').replace('{2}',spec.max??'∞')+(spec.step&&spec.step!==1&&spec.step!=='any'?' · '+t('{0} 단위').replace('{0}',String(spec.step)):''):'';
-   const helpText=[...[spec.description,spec.help].filter(Boolean).map(t),range].filter(Boolean).join(' ')
+   const described=[descriptionOf(spec),spec.help].filter(Boolean).map(t).join(' ');
+   const helpText=[described,range].filter(Boolean).join(' ')
     ||(spec.type==='note'?t('읽기 전용입니다. 값을 바꾸지 않습니다.')
     :secret(spec)?t('비밀번호로 가려 표시합니다. 분류 기본값 복원으로 지워지지 않습니다.'):'');
-   const help=node('p',null,row,{id:descriptionID,class:'scs-help'});help.textContent=helpText;help.hidden=!helpText;
+   const help=node('p',null,row,{id:descriptionID,class:'scs-help'});help.hidden=!helpText;
+   /* A long description shows its first sentence, and the rest under 설명 더 보기 (a search shows it all).
+      The whole text stays in the row, so a search still finds any word of it. */
+   const parts=described?splitLead(described):null;
+   if(parts){
+    help.appendChild(doc.createTextNode([parts.lead,range].filter(Boolean).join(' ')));
+    const more=node('span',null,help,{class:'scs-help-more'});more.textContent=' '+parts.rest;more.hidden=true;
+    const toggle=node('button','설명 더 보기',row,{type:'button',class:'scs-more','aria-expanded':'false','aria-controls':descriptionID});
+    toggle.addEventListener('click',()=>{const open=more.hidden;more.hidden=!open;toggle.textContent=t(open?'설명 접기':'설명 더 보기');toggle.setAttribute('aria-expanded',String(open));});
+    state.more={span:more,toggle};
+   }else help.textContent=helpText;
    if(spec.requires){state.need=node('p','',row,{class:'scs-help scs-need'});state.need.hidden=true;}
    if(spec.key==='readerCustomForeground'){state.contrastNote=node('p','',row,{class:'scs-help scs-need'});state.contrastNote.hidden=true;}
-   state.feedback=node('p','',row,{id:feedbackID,class:'scs-feedback',role:'status','aria-live':'polite'});states.set(spec.key,state);sync(state);
+   state.feedback=node('p','',row,{id:feedbackID,class:'scs-feedback',role:'status','aria-live':'polite'});
+   // A button's answer goes right under the button: under the description it was often below the window's edge, and the
+   // first press of the bridge's buttons, which only says what the second will do, looked like no answer at all.
+   if(spec.type==='action')row.insertBefore(state.feedback,line.nextSibling);
+   states.set(spec.key,state);sync(state);
   }
+  // Writing the words already there would still have the page laid out again.
+  const put=(target,text)=>{if(target.textContent!==text)target.textContent=text;};
+  let liveKey=null;
   async function refreshStatus(){
    if(destroyed||statusPending)return;statusPending=true;
    try{const value=await runtime.getSettingsStatus?.();if(destroyed)return;
-    if(!value){readTime.textContent='—';liveText.textContent=t('현재 동작 정보를 제공하지 않습니다.');return;}
+    if(!value){put(readTime,'—');liveKey=null;put(liveText,t('현재 동작 정보를 제공하지 않습니다.'));return;}
     const seconds=typeof value.readSeconds==='number'&&Number.isFinite(value.readSeconds)&&value.readSeconds>=0?Math.floor(value.readSeconds):null;
-    readTime.textContent=seconds===null?'—':(typeof runtime.formatReadTime==='function'?runtime.formatReadTime(seconds):seconds+t('초'));
+    put(readTime,seconds===null?'—':(typeof runtime.formatReadTime==='function'?runtime.formatReadTime(seconds):seconds+t('초')));
     const parts=[value.version?t('버전 {0}').replace('{0}',value.version):null,t('읽기 기록 {0}').replace('{0}',t(value.recordReading?'켜짐':'꺼짐')),value.selectedTitle?t('선택: {0}').replace('{0}',value.selectedTitle):t('선택한 문헌 없음'),value.citationStatus?t('인용 조회: {0}').replace('{0}',t(value.citationStatus)):null,value.storagePath?t('저장 위치: {0}').replace('{0}',value.storagePath):null];
-    liveText.replaceChildren();for(const part of parts.filter(Boolean))node('span',null,liveText,{class:'scs-live-part'}).textContent=part;
-   }catch(error){if(!destroyed){readTime.textContent='—';liveText.textContent=t('현재 동작을 확인하지 못했습니다.');}}
+    // Asked for every second: drawn again only when a word of it changed.
+    const text=parts.filter(Boolean),key=text.join('\n');
+    if(key!==liveKey){liveKey=key;liveText.replaceChildren();for(const part of text)node('span',null,liveText,{class:'scs-live-part'}).textContent=part;}
+   }catch(error){if(!destroyed){put(readTime,'—');liveKey=null;put(liveText,t('현재 동작을 확인하지 못했습니다.'));}}
    finally{statusPending=false;if(!destroyed)refreshFirst();}
   }
   search.addEventListener('input',filter);clearSearch.addEventListener('click',()=>{search.value='';filter();search.focus();});
   {
    const heading=node('strong','먼저 할 것',first);const blankNote=node('p','비우면 아래 기능이 꺼져 있습니다.',first,{class:'scs-help'});
-   const list=node('div',null,first,{class:'scs-first-list'}),rows=new Map();
-   const WHY={language:'Zotero가 한국어입니다 · 한국어를 고르면 패널이 한국어로 바뀝니다',openalexApiKey:'없으면 인용 수 열이 비어 있습니다',aiEndpoint:'AI 요약·대화 · 이 Mac에 AI 브리지(bridge/install.sh)를 설치하면 비워 둬도 됩니다',deeplApiKey:'논문 번역 · Translate for Zotero가 설치되어 있으면 비워 둬도 됩니다',citationEmail:'(선택) 빠른 대기열 · 주소가 서버에 남습니다'};
-   for(const key of FIRST){const state=states.get(key);if(!state)continue;const row=node('button',null,list,{type:'button','data-first':key});node('span',state.spec.label,row);node('span',WHY[key],row,{class:'scs-first-why'});row.addEventListener('click',()=>{selectCategory(state.spec.category);state.input.focus();});rows.set(key,row);}
+   const list=node('div',null,first,{class:'scs-first-list'}),rows=new Map(),whys=new Map();
+   const bridgeWhy=t(setupHere()?'AI 요약·대화 · 기본값인 이 컴퓨터의 AI 브리지를 쓰려면 번역·AI의 ‘AI 브리지 설치·업데이트’를 누르세요. 직접 설치하려면: {0}':'AI 요약·대화 · 기본값인 이 컴퓨터의 AI 브리지를 쓰려면 플러그인 폴더에서 실행: {0}').replace('{0}',installCommand());
+   const WHY={language:'Zotero가 한국어입니다 · 한국어를 고르면 패널이 한국어로 바뀝니다',openalexApiKey:'없으면 인용 수 열이 비어 있습니다',aiServer:bridgeWhy,deeplApiKey:'논문 번역 · Translate for Zotero가 설치되어 있으면 비워 둬도 됩니다',citationEmail:'(선택) 빠른 대기열 · 주소가 서버에 남습니다'};
+   for(const key of FIRST){const state=states.get(key);if(!state)continue;const row=node('button',null,list,{type:'button','data-first':key});node('span',state.spec.label,row);whys.set(key,node('span',WHY[key],row,{class:'scs-first-why'}));row.addEventListener('click',()=>{selectCategory(state.spec.category);state.input.focus();});rows.set(key,row);}
    const found=node('p','',first,{class:'scs-help scs-first-found'});found.hidden=true;
-   // aiEndpoint's row stays open until aiModel is filled too: AI stays off with either blank.
+   /* The AI row stays open while no AI answers. What it asks for follows the server chosen: the bridge's installer,
+      the address for '직접 입력' (blank, the bridge would answer), the model name for a server that has its address. */
+   const aiWhy=server=>{const address=String(onScreen('aiEndpoint')??'').trim();return server==='bridge'?bridgeWhy:server==='custom'&&!address?t('AI 요약·대화 · ‘AI 서버 주소’를 적으세요'):t('AI 요약·대화 · 이 서버에 보낼 ‘모델 이름’을 적으세요');};
    refreshFirst=()=>{if(destroyed)return;const hint=hints();const ai=hint.ai||runtime?.assist?.status?.()||{};let open=0,keyOpen=0;
-    for(const [key,row]of rows){const state=states.get(key);const partner=key==='aiEndpoint'?states.get('aiModel'):null;
+    for(const [key,row]of rows){const state=states.get(key);
      let blank;
      // Offered only while the language was never chosen and Zotero itself is Korean; any choice ends it.
      if(key==='language')blank=hint.suggestLanguage==='ko-KR'&&!state.dirty&&String(state.original??'')==='en-US'&&String(valueOf(state))==='en-US'&&!state.chosen;
-     else if(key==='aiEndpoint')blank=!ai.available&&(!String(valueOf(state)??'').trim()||(partner&&!String(valueOf(partner)??'').trim()));
+     else if(key==='aiServer'){blank=!ai.available;if(blank)put(whys.get(key),aiWhy(String(valueOf(state)||'bridge')));}
      else if(key==='deeplApiKey')blank=hint.translator!=='pdftranslate'&&!String(valueOf(state)??'').trim();
      else if(key==='openalexApiKey')blank=!hint.openalexInherited&&!String(valueOf(state)??'').trim();
      else blank=!String(valueOf(state)??'').trim();
-     row.hidden=!blank;if(blank){open++;if(['openalexApiKey','aiEndpoint','deeplApiKey'].includes(key))keyOpen++;}}
+     row.hidden=!blank;if(blank){open++;if(['openalexApiKey','aiServer','deeplApiKey'].includes(key))keyOpen++;}}
     const named=[ai.available&&ai.source==='bridge'?t('AI 브리지 ({0})').replace('{0}',t(ai.label||'')):null,hint.translator==='pdftranslate'?t(hint.translatorLabel||'Translate for Zotero'):null,hint.openalexInherited&&!String(valueOf(states.get('openalexApiKey'))??'').trim()?t('ZotPoP의 OpenAlex 키'):null].filter(Boolean);
-    found.textContent=named.length?t('자동으로 찾음: {0}').replace('{0}',named.join(' · ')):'';found.hidden=!named.length;
-    first.hidden=!open&&!named.length;blankNote.hidden=!keyOpen;heading.textContent=t(open>1?'먼저 할 것':open?'아직 비어 있는 것':'준비됨');};
+    put(found,named.length?t('자동으로 찾음: {0}').replace('{0}',named.join(' · ')):'');found.hidden=!named.length;
+    first.hidden=!open&&!named.length;blankNote.hidden=!keyOpen;put(heading,t(open>1?'먼저 할 것':open?'아직 비어 있는 것':'준비됨'));};
    refreshFirst();
   }
   nav.addEventListener('keydown',event=>{if(!['ArrowUp','ArrowDown','Home','End'].includes(event.key))return;const buttons=[...nav.querySelectorAll('button')],index=buttons.indexOf(doc.activeElement);if(index<0)return;event.preventDefault();const next=event.key==='Home'?0:event.key==='End'?buttons.length-1:Math.max(0,Math.min(buttons.length-1,index+(event.key==='ArrowDown'?1:-1)));buttons[next].focus();selectCategory(buttons[next].dataset.category);});
-  function destroy(){if(destroyed)return;destroyed=true;if(poll!==null)win.clearInterval(poll);for(const section of categories.values())if(section.armed)win.clearTimeout(section.armed);observer?.disconnect();win.removeEventListener('unload',destroy);instances.delete(host);}
+  function destroy(){if(destroyed)return;destroyed=true;if(poll!==null)win.clearInterval(poll);for(const section of categories.values())if(section.armed)win.clearTimeout(section.armed);observer?.disconnect();lists?.destroy();win.removeEventListener('unload',destroy);instances.delete(host);}
   async function loadValues(){
    await Promise.all([...states.values()].filter(state=>!state.pending&&!categories.get(state.spec.category)?.pending).map(state=>{state.loading=state.spec.type!=='action';sync(state);return hydrate(state);}));
-   if(destroyed)return;filter();const errors=[...states.values()].filter(state=>state.error).length;notify(errors?errors+'개 설정을 읽지 못했습니다. 설정 다시 읽기로 재시도하세요.':'설정을 불러왔습니다.',errors>0);await refreshStatus();
+   if(destroyed)return;filter();const errors=[...states.values()].filter(state=>state.error).length;notify(errors?errors+'개 설정을 읽지 못했습니다. 설정 다시 읽기로 재시도하세요.':'설정을 불러왔습니다.',errors>0);
+   /* The lists that come from elsewhere (the bridge, up to 5 s) follow the values and are not waited for: Zotero keeps
+      the page before this one on the screen until `ready` is settled, so a press on Zotelier in the settings did
+      nothing for as long as the bridge took to answer. */
+   for(const state of states.values()){if(state.spec.moreOptionsAfter)void refreshOptions(state);if(state.notice)void refreshNotice(state);}
+   void refreshStatus();
   }
   const reload=node('button','설정 다시 읽기',heading,{type:'button'});reload.addEventListener('click',async()=>{if(reload.disabled||destroyed)return;reload.disabled=true;try{await loadValues();}finally{reload.disabled=false;}});
   const ready=loadValues();
@@ -230,8 +391,23 @@
   if(win.MutationObserver){observer=new win.MutationObserver(()=>{if(!host.isConnected)destroy();});observer.observe(doc,{childList:true,subtree:true});}
   filter();return controller;
  }
- async function init(input){const doc=input?.nodeType===9?input:input?.target?.ownerDocument||input?.ownerDocument||root.document;const runtime=doc.defaultView?.Zotero?.StyleCustom||root.Zotero?.StyleCustom;
-  try{const controller=mount({document:doc,runtime});await controller.ready;return controller;}catch(error){const host=doc?.getElementById('style-custom-settings-root');if(host){host.replaceChildren();const message=doc.createElementNS(HTML,'p');const say=text=>runtime&&runtime.t?runtime.t(text):text;message.textContent=say('설정을 열지 못했습니다: ')+say(String(error.message||error));message.setAttribute('role','alert');host.appendChild(message);}throw error;}
+ /* Zotero lists the page as soon as the plugin has registered it, a moment before the plugin is ready
+    (Zotero.StyleCustom is set at the end of its start, seconds later in a large library). A page opened in between
+    keeps its 'Loading' line and is drawn when the plugin is there; nothing of Zotero's waits for that. */
+ const START_MS=150,START_TRIES=200;
+ async function init(input){
+  const doc=input?.nodeType===9?input:input?.target?.ownerDocument||input?.ownerDocument||root.document,win=doc.defaultView;
+  const find=()=>win?.Zotero?.StyleCustom||root.Zotero?.StyleCustom,hostOf=()=>doc.getElementById('style-custom-settings-root');
+  const draw=async()=>{
+   const runtime=find();
+   try{const controller=mount({document:doc,runtime});await controller.ready;return controller;}
+   catch(error){const host=hostOf();if(host){host.replaceChildren();const message=doc.createElementNS(HTML,'p');const say=text=>runtime&&runtime.t?runtime.t(text):text;message.textContent=say('설정을 열지 못했습니다: ')+say(String(error.message||error));message.setAttribute('role','alert');host.appendChild(message);}throw error;}
+  };
+  if(find()?.settingsSchema||!win?.setTimeout||!hostOf())return draw();
+  let tries=0;
+  const again=()=>{if(!hostOf()?.isConnected)return;if(find()?.settingsSchema||++tries>=START_TRIES)void draw().catch(error=>{try{root.Zotero?.logError?.(error);}catch(_){}});else win.setTimeout(again,START_MS);};
+  win.setTimeout(again,START_MS);
+  return null;
  }
  const api={mount,init};root.CustomStyleSettings=api;if(root.document?.defaultView)root.document.defaultView.CustomStyleSettings=api;if(typeof module!=='undefined'&&module.exports)module.exports=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

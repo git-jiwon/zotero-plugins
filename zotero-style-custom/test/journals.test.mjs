@@ -101,3 +101,97 @@ test('an ISSN match under a different name with nothing in common is flagged as 
  const abbr=r.lookupDetail(dated('Nat Commun','2020','2041-1723'));
  assert.equal(abbr.record.title,'Nature Communications');assert.equal(abbr.successor,null);
 });
+
+/* The index of ninety thousand journals is built at every Zotero start. The shortcuts that
+   made it quick must give exactly the answers the plain expressions gave. */
+test('a title of plain letters and one of any script are normalised to the same key they always were', () => {
+  const reference = value => String(value || '').normalize('NFKC').toLowerCase().replace(/&/g, ' and ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().replace(/\s+/g, ' ').replace(/^the /, '');
+  const expected = {
+    'The  Journal of A & B': 'journal of a and b', 'A&B': 'a and b', 'x\ty\nz': 'x y z', "O'Reilly's Review": 'o reilly s review',
+    '__a__b__': 'a b', ' the the ': 'the', 'THE': 'the', '': '', '3D Printing & Additive Manufacturing': '3d printing and additive manufacturing',
+    'ｆｕｌｌ ｗｉｄｔｈ': 'full width', 'Nature\u00a0Methods': 'nature methods', 'naïve—journal': 'naïve journal', 'Straße & Weg': 'straße and weg',
+    '한국 미생물학회지': '한국 미생물학회지', 'α-β γ': 'α β γ'
+  };
+  for (const [title, key] of Object.entries(expected)) {
+    assert.equal(reference(title), key, 'the reference itself: ' + JSON.stringify(title));
+    assert.equal(J.name(title), J.name(key), JSON.stringify(title));
+  }
+  // The quick path (plain ASCII) and the full one meet on the same key.
+  assert.equal(J.name('Cell Host & Microbe'), J.name('Cell Host and Microbe'));
+  assert.equal(J.name('ＮＡＴＵＲＥ'), J.name('Nature'));
+  assert.equal(J.name('Nature\u00a0Methods'), J.name('nature   methods'));
+  for (const value of [null, undefined, 0, 42]) assert.equal(J.name(value), reference(value));
+});
+test('an ISSN is checked by its digits, upper or lower case, with or without the hyphen', () => {
+  assert.equal(J.issn('0028-0836'), '00280836');
+  assert.equal(J.issn(' 0028 0836 '), '00280836');
+  assert.equal(J.issn('2434-561x'), '2434561X');
+  assert.equal(J.issn('2434-561X'), '2434561X');
+  assert.equal(J.issn(12345679), '12345679');
+  for (const bad of ['0028-0837', '2434-5610', '1234', '', null, undefined, '0028-08361', 'abcd-efgh', '0028-083X']) assert.equal(J.issn(bad), null, String(bad));
+});
+test('a bulk build normalises each title and ISSN once, and what it keeps is dropped when it ends', () => {
+  const titles = ['The Lancet', 'PLoS ONE', 'Ångström Letters', 'Cell Host & Microbe', 'x\ty\nz', '', 'the the'];
+  const issns = ['0028-0836', '2434-561x', '0028-0837', 'nonsense'];
+  const outside = [titles.map(J.name), issns.map(J.issn)];
+  const inside = J.memoized(() => [titles.map(J.name), issns.map(J.issn), titles.map(J.name), issns.map(J.issn)]);
+  assert.deepEqual(inside.slice(0, 2), outside);
+  assert.deepEqual(inside.slice(2), outside, 'asked twice in one build: the same answers');
+  // Whatever is not a string is answered as before, inside a build as well.
+  assert.deepEqual(J.memoized(() => [J.name(null), J.name(42), J.issn(null), J.issn(12345679)]), ['', '42', null, '12345679']);
+  // A build inside a build shares the one table, a value is handed back, and an error leaves nothing behind.
+  assert.equal(J.memoized(() => J.memoized(() => 7)), 7);
+  assert.throws(() => J.memoized(() => { throw new Error('halfway'); }), /halfway/);
+  assert.equal(J.name('The Lancet'), 'lancet');
+  // The index itself is the one a record at a time would give.
+  const rows = [row('Nature', {issns: ['0028-0836']}), row('Cell Host & Microbe', {aliases: ['Cell Host Microbe'], issns: ['1931-3128']}), row('PLOS ONE')];
+  const index = J.create(rows);
+  assert.equal(index.lookup(item('nature')).title, 'Nature');
+  assert.equal(index.lookup(item('', '19313128')).title, 'Cell Host & Microbe');
+  assert.equal(index.lookup(item('Other', '', 'Cell Host Microbe')).title, 'Cell Host & Microbe');
+  assert.equal(index.lookup(item('PLoS One')).title, 'PLOS ONE');
+});
+test('the same host and date on every record are judged once, and a bad one is refused every time', () => {
+  const good = row('Nature'), evil = row('Nature', {sourceURL: 'https://nature.com.evil.test/foo'});
+  for (let round = 0; round < 3; round++) { assert.equal(J.valid(good), true); assert.equal(J.valid(evil), false); }
+  for (const checkedAt of ['2026-13-45', '2026-9-13', '20260913', 20260913, null, undefined, '', '2026-09-13T00:00:00Z']) assert.equal(J.valid(row('Nature', {checkedAt})), false, String(checkedAt));
+  assert.equal(J.valid(row('Nature', {checkedAt: '2026-09-13'})), true);
+  assert.throws(() => J.create([good, evil]), /Invalid verified IF catalog entry: Nature/);
+});
+test('a table is read from its text a piece at a time, and whatever its shape it is what JSON.parse gives', () => {
+  const steps = text => { const work = J.parsing(text); for (let n = 0; ; n++) { const step = work.next(); if (step.done) return [n, step.value]; } };
+  // The shape the build writes: a row to a line, in a list of its own or under a name (scripts/build.py, by_row).
+  const rows = Array.from({length: 4000}, (_, i) => ({title: 'Journal "' + i + '" ],[ \n of } 저널', issns: ['1234-567' + i % 10], n: i / 7, levels: [[1, 2, 3]], none: null}));
+  const list = '[\n' + rows.map(row => JSON.stringify(row)).join(',\n') + '\n]\n';
+  const table = '{"edition":"x","notes":["a","b"],"journals":' + list.trim() + ',"subjects":["Life","Physical [\\n{"]}\n';
+  for (const text of [list, table]) {
+    const [n, value] = steps(text);
+    assert.deepEqual(value, JSON.parse(text));
+    assert.ok(n > 3, 'in pieces: ' + n);
+    assert.equal(JSON.stringify(Object.keys(value)), JSON.stringify(Object.keys(JSON.parse(text))), 'its parts in their order');
+  }
+  // Any other shape, a reader's own export for one, is taken in one go.
+  const nested = {a: {rows: rows.slice(0, 3)}, journals: rows.slice(0, 2)};
+  for (const text of ['[]', '{}', '[\n]', '7', 'null', '"[\\n{"', JSON.stringify(rows), JSON.stringify(rows, null, 2), JSON.stringify({journals: rows}, null, 2),
+    '{"a":{"rows":[\n' + nested.a.rows.map(row => JSON.stringify(row)).join(',\n') + '\n]}}',
+    '{"groups":[\n{"k":1},\n{"k":2}\n],"journals":[\n{"k":3},\n{"k":4}\n]}', '[\n{"a":[\n{"b":1}\n]}\n]']) assert.deepEqual(steps(text)[1], JSON.parse(text), text.slice(0, 40));
+  assert.equal(steps(JSON.stringify(rows, null, 2))[0], 0);
+  // What is broken is refused in the words it always was.
+  for (const text of ['', '[\n{"a":1}\n{"a":2}\n]', list.slice(0, -40), list.replace('},\n{', '}\n{'), list.replace('"n":', '"n"'), '{"journals":[\n{"a":1}\n]']) {
+    let said; try { JSON.parse(text); } catch (error) { said = error.message; }
+    assert.ok(said); assert.throws(() => steps(text), error => error.message === said);
+  }
+});
+test('the index and its merge can be taken in steps, and one built so answers like one built at once', () => {
+  // Made-up ISSNs with the check digit they need.
+  const issn = n => { const seven = String(1000000 + n), rest = (11 - [...seven].reduce((sum, digit, i) => sum + digit * (8 - i), 0) % 11) % 11; return seven.slice(0, 4) + '-' + seven.slice(4) + (rest === 10 ? 'X' : rest); };
+  const rows = Array.from({length: 450}, (_, i) => row('Journal ' + i, {issns: [issn(i)], impactFactor: i}));
+  rows.push(row('Twin', {issns: [issn(900)], impactFactor: 5}), row('Twin', {issns: [issn(901)], impactFactor: 6}));
+  const work = J.memoizedSteps(J.building(rows)); let n = 0, step;
+  while (!(step = work.next()).done) n++;
+  const whole = J.create(rows);
+  assert.equal(n, 4, 'a hundred rows a step');
+  for (const asked of [item('journal 7'), item('', issn(7)), item('Twin', issn(901)), item('Twin', issn(900)), item('Twin'), item('nobody')]) assert.deepEqual(step.value.lookupDetail(asked), whole.lookupDetail(asked));
+  assert.equal(step.value.records[3], rows[3], 'a record is held as it was given: no second set of ninety thousand');
+  assert.throws(() => [...J.building([row('Nature', {sourceURL: 'https://nature.com.evil.test/foo'})])], /Invalid verified IF catalog entry: Nature/);
+});

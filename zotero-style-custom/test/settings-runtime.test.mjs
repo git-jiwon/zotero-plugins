@@ -11,11 +11,11 @@ function fixture(){
  const storage={read:async()=>({schema:1,items:{}}),write:async()=>{}};
  const runtime=new Runtime({Zotero:Z,model:Model,marquee:{attach:()=>()=>{}},reading:{attach:(_win,options)=>{clockOptions.push(options);return ()=>{};}},storage});
  const paper={id:1,key:'PAPER',libraryID:1,getField:key=>({title:'Selected paper',dateAdded:'2020-01-01',dateModified:'2020-01-02'})[key]||'',getTags:()=>[],getCreators:()=>[],isRegularItem:()=>true,isEditable:()=>true,hasChanged:()=>false};items.set(1,paper);
- return {runtime,Z,prefs,columns,items,paper,storage,clockOptions,errors,start:()=>runtime.start({id:'style-custom@sungjaeyoon.dev',version:'0.8.0',rootURI:'file:///plugin/'})};
+ return {runtime,Z,prefs,columns,items,paper,storage,clockOptions,errors,start:()=>runtime.start({id:'zotelier@git-jiwon.github.io',version:'0.8.0',rootURI:'file:///plugin/'})};
 }
 test('real feature settings unregister and restore columns and preferences registration includes script style and icon',async()=>{
  const f=fixture();await f.start();assert.equal(f.columns.has('if'),true);await f.runtime.setSetting('feature.IFColumn',false);assert.equal(f.columns.has('if'),false);await f.runtime.setSetting('feature.IFColumn',true);assert.equal(f.columns.has('if'),true);
- assert.ok(f.Z.pane.image.endsWith('style-custom.svg'));assert.ok(f.Z.pane.scripts[0].endsWith('settings.js'));assert.ok(f.Z.pane.stylesheets[0].endsWith('preferences.css'));
+ assert.ok(f.Z.pane.image.endsWith('style-custom.svg'));assert.ok(f.Z.pane.scripts[0].endsWith('settings.js'));assert.ok(f.Z.pane.scripts.some(path=>path.endsWith('src/select-menu.js')),'the lists of the pane are drawn by it');assert.ok(f.Z.pane.stylesheets[0].endsWith('preferences.css'));
  await assert.rejects(f.runtime.setSetting('recordIntervalMs',777));assert.equal(f.runtime.getSetting('recordIntervalMs'),1000);await assert.rejects(f.runtime.setSetting('made-up',true));await f.runtime.stop();
 });
 test('typed settings reset restores real defaults and preserves provider credentials',async()=>{
@@ -117,4 +117,187 @@ test('setupHints: 한국어 offered only to a Korean Zotero that never chose a l
  assert.equal(f.runtime.setupHints().translator,'deepl','a key of its own comes first, as the panel picks it');
  assert.equal(typeof f.runtime.setupHints().ai.available,'boolean');
  await f.runtime.stop();
+});
+test('the AI bridge buttons reach the installer before a library window is asked for, with the tools and voices chosen in the pane',async()=>{
+ const f=fixture();await f.start();
+ const calls=[];
+ f.runtime.bridgeSetup={install:async options=>{calls.push(['install',options.tools,options.voices,options.progress]);return 'asked';},check:async options=>{calls.push(['check',options.progress]);return 'checked';},
+  remove:async()=>{calls.push(['remove']);return 'removed';},login:async tool=>{calls.push(['login',tool]);return 'signed';},summary:()=>'AI 브리지 없음',stop(){}};
+ f.Z.getMainWindow=()=>null;
+ await assert.rejects(f.runtime.runSettingAction('workbench'),/문헌 창을 열어/,'other buttons still need the library window');
+ const progress=()=>{};
+ assert.equal(await f.runtime.runSettingAction('bridgeSetup',{progress}),'asked');
+ assert.deepEqual(calls.at(-1),['install',['claude','codex'],false,progress],'by default both tools, no voices');
+ await f.runtime.setSetting('bridgeSetupTools','codex');await f.runtime.setSetting('bridgeSetupVoices',true);
+ await f.runtime.runSettingAction('bridgeSetup');
+ assert.deepEqual(calls.at(-1).slice(0,3),['install',['codex'],true]);
+ await f.runtime.setSetting('bridgeSetupTools','none');await f.runtime.runSettingAction('bridgeSetup');
+ assert.deepEqual(calls.at(-1).slice(0,3),['install',[],true]);
+ assert.equal(await f.runtime.runSettingAction('bridgeCheck',{progress}),'checked');assert.deepEqual(calls.at(-1),['check',progress]);
+ assert.equal(await f.runtime.runSettingAction('bridgeLoginClaude'),'signed');assert.deepEqual(calls.at(-1),['login','claude']);
+ assert.equal(await f.runtime.runSettingAction('bridgeLoginCodex'),'signed');assert.deepEqual(calls.at(-1),['login','codex']);
+ assert.equal(await f.runtime.runSettingAction('bridgeRemove'),'removed');
+ assert.equal(f.runtime.getSetting('bridgeSetupStatus'),'AI 브리지 없음','the read-only line is the installer\'s summary');
+ await assert.rejects(f.runtime.setSetting('bridgeSetupTools','gemini'));
+ assert.equal(f.runtime.isWindows(),false);f.Z.isWin=true;assert.equal(f.runtime.isWindows(),true);
+ await f.runtime.stop();
+});
+
+test('AI 서버 is read from the server address and writes it: no address is the bridge, OpenAI and Ollama have theirs, and an address of one\'s own comes back with 직접 입력',async()=>{
+ const f=fixture();await f.start();
+ const endpoint=()=>f.runtime.getSetting('aiEndpoint');
+ assert.equal(f.runtime.getSetting('aiServer'),'bridge','no address: the AI bridge');
+ assert.equal(await f.runtime.setSetting('aiServer','openai'),'openai');assert.equal(endpoint(),'https://api.openai.com/v1/chat/completions');
+ assert.equal(await f.runtime.setSetting('aiServer','ollama'),'ollama');assert.equal(endpoint(),'http://localhost:11434/v1/chat/completions');
+ assert.equal(await f.runtime.setSetting('aiServer','custom'),'custom','chosen before an address is typed');
+ assert.equal(endpoint(),'http://localhost:11434/v1/chat/completions','with nothing to bring back, the address stays until one is typed');
+ await f.runtime.setSetting('aiEndpoint','https://llm.example.org/v1/chat/completions');
+ assert.equal(await f.runtime.setSetting('aiServer','bridge'),'bridge');assert.equal(endpoint(),'','the bridge is no address');
+ assert.equal(await f.runtime.setSetting('aiServer','custom'),'custom');assert.equal(endpoint(),'https://llm.example.org/v1/chat/completions','the address typed earlier comes back');
+ await f.runtime.setSetting('aiServer','openai');assert.equal(endpoint(),'https://api.openai.com/v1/chat/completions');
+ assert.equal(await f.runtime.setSetting('aiServer','custom'),'custom');assert.equal(endpoint(),'https://llm.example.org/v1/chat/completions','from a fixed address too');
+ // Choosing 직접 입력 again never replaces an address just typed with the one kept from before.
+ await f.runtime.setSetting('aiEndpoint','https://other.example.org/v1/chat/completions');
+ assert.equal(await f.runtime.setSetting('aiServer','custom'),'custom');assert.equal(endpoint(),'https://other.example.org/v1/chat/completions');
+ // What is kept is the address last used with 직접 입력, even one that is also a fixed server's.
+ await f.runtime.setSetting('aiEndpoint','https://api.openai.com/v1/chat/completions');
+ assert.equal(f.runtime.getSetting('aiServer'),'custom','typed under 직접 입력, it stays 직접 입력');
+ assert.equal(await f.runtime.setSetting('aiServer','custom'),'custom');
+ assert.equal(endpoint(),'https://api.openai.com/v1/chat/completions','직접 입력 chosen again keeps a fixed server\'s address typed there');
+ await f.runtime.setSetting('aiServer','bridge');await f.runtime.setSetting('aiServer','custom');
+ assert.equal(endpoint(),'https://api.openai.com/v1/chat/completions');
+ await f.runtime.setSetting('aiEndpoint','');await f.runtime.setSetting('aiServer','custom');
+ assert.equal(endpoint(),'','and an address cleared there stays cleared');
+ assert.equal(f.runtime.getSetting('aiServer'),'custom');
+ // An address saved by an older version, with no AI 서버 beside it, is read for what it is.
+ f.prefs.delete('extensions.style-custom.aiServer');
+ for(const [address,server] of [['','bridge'],['https://api.openai.com/v1/chat/completions','openai'],['http://localhost:11434/v1/chat/completions','ollama'],['http://localhost:1234/v1','custom']]){
+  f.prefs.set('extensions.style-custom.aiEndpoint',address);assert.equal(f.runtime.getSetting('aiServer'),server,address||'(none)');
+ }
+ await assert.rejects(f.runtime.setSetting('aiServer','elsewhere'),/목록의 값/);
+ // Resetting the section keeps the choice, as it keeps the address.
+ await f.runtime.setSetting('aiServer','openai');const result=await f.runtime.resetSettings('ai');
+ assert.equal(f.runtime.getSetting('aiServer'),'openai');assert.equal(endpoint(),'https://api.openai.com/v1/chat/completions');assert.ok(result.kept.includes('aiServer'));
+ await f.runtime.stop();
+});
+test('the API key belongs to the server it was entered for: choosing another server puts it away and brings back that server\'s own',async()=>{
+ const f=fixture();await f.start();
+ const key=()=>f.runtime.getSetting('aiKey');
+ await f.runtime.setSetting('aiServer','openai');await f.runtime.setSetting('aiKey','sk-openai');
+ await f.runtime.setSetting('aiServer','custom');
+ assert.equal(key(),'','a server chosen the first time has no key: the OpenAI key never goes to an address of one\'s own');
+ await f.runtime.setSetting('aiEndpoint','https://llm.example.org/v1/chat/completions');await f.runtime.setSetting('aiKey','proxy-key');
+ await f.runtime.setSetting('aiServer','openai');
+ assert.equal(key(),'sk-openai','back on OpenAI, its own key; the proxy key does not go to OpenAI');
+ await f.runtime.setSetting('aiServer','custom');
+ assert.deepEqual([f.runtime.getSetting('aiEndpoint'),key()],['https://llm.example.org/v1/chat/completions','proxy-key'],'the address and its key come back together');
+ await f.runtime.setSetting('aiEndpoint','https://other.example.org/v1/chat/completions');
+ assert.equal(key(),'proxy-key','an address changed under 직접 입력 keeps its key, as typing an address always did');
+ await f.runtime.setSetting('aiServer','ollama');assert.equal(key(),'');
+ await f.runtime.setSetting('aiServer','bridge');assert.equal(key(),'','the bridge is given no key');
+ await f.runtime.setSetting('aiServer','openai');assert.equal(key(),'sk-openai');
+ await f.runtime.setSetting('aiServer','openai');assert.equal(key(),'sk-openai','the same server again keeps its key');
+ await f.runtime.setSetting('aiKey','');await f.runtime.setSetting('aiServer','custom');await f.runtime.setSetting('aiServer','openai');
+ assert.equal(key(),'','a key cleared on a server stays cleared there');
+ const reset=await f.runtime.resetSettings('ai');
+ await f.runtime.setSetting('aiServer','custom');assert.equal(key(),'proxy-key','resetting the section keeps every server\'s key');assert.ok(reset.secretsPreserved);
+ await f.runtime.stop();
+ // A key saved by an older version, beside its address, stays with that address.
+ const g=fixture();await g.start();
+ g.prefs.set('extensions.style-custom.aiEndpoint','https://legacy.example.org/v1/chat/completions');g.prefs.set('extensions.style-custom.aiKey','legacy-key');
+ assert.equal(g.runtime.getSetting('aiServer'),'custom');
+ await g.runtime.setSetting('aiServer','openai');assert.equal(g.runtime.getSetting('aiKey'),'','not carried to OpenAI');
+ await g.runtime.setSetting('aiServer','custom');
+ assert.deepEqual([g.runtime.getSetting('aiEndpoint'),g.runtime.getSetting('aiKey')],['https://legacy.example.org/v1/chat/completions','legacy-key']);
+ await g.runtime.stop();
+});
+test('로컬 AI 모델 gains the ChatGPT models the bridge names, and keeps a model chosen earlier that the list no longer has',async()=>{
+ const f=fixture();await f.start();
+ let models=[{id:'gpt-a',name:'GPT-A',efforts:['low']},{id:'gpt-b',name:'GPT-B',efforts:[]}];
+ f.runtime.assist.chatgptModels=async()=>models;
+ assert.deepEqual(await f.runtime.settingOptions('aiLocalModel'),[{value:'gpt-a',label:'ChatGPT · GPT-A'},{value:'gpt-b',label:'ChatGPT · GPT-B'}]);
+ assert.deepEqual(await f.runtime.settingOptions('aiEffort'),[],'only the model lists grow');
+ // 메뉴에 보일 모델 gains the same models; the account's default ChatGPT model is offered only while none is named.
+ assert.deepEqual(await f.runtime.settingOptions('aiMenuHidden'),[{value:'gpt-a',label:'ChatGPT · GPT-A'},{value:'gpt-b',label:'ChatGPT · GPT-B'}]);
+ assert.equal(await f.runtime.setSetting('aiLocalModel','gpt-b'),'gpt-b','a listed model is a choice');
+ models=[{id:'gpt-a',name:'GPT-A',efforts:[]}];
+ assert.deepEqual((await f.runtime.settingOptions('aiLocalModel')).at(-1),{value:'gpt-b',label:'ChatGPT · gpt-b (이 컴퓨터의 Codex 목록에 없음)'});
+ models=[];
+ const codexDefault={value:'chatgpt',label:'ChatGPT (Codex 기본 모델)'};
+ assert.deepEqual(await f.runtime.settingOptions('aiLocalModel'),[codexDefault,{value:'gpt-b',label:'ChatGPT · gpt-b'}],'no list at all (an older bridge): the account\'s default model, and the one chosen kept, not called missing');
+ assert.deepEqual(await f.runtime.settingOptions('aiMenuHidden'),[]);
+ f.runtime.assist.chatgptModels=async()=>{throw new Error('down');};
+ assert.deepEqual(await f.runtime.settingOptions('aiLocalModel'),[codexDefault,{value:'gpt-b',label:'ChatGPT · gpt-b'}]);
+ await f.runtime.setSetting('aiLocalModel','opus');assert.deepEqual(await f.runtime.settingOptions('aiLocalModel'),[codexDefault]);
+ // Once chosen, the account's default stays a choice, named as it was, beside the models the bridge names.
+ f.runtime.assist.chatgptModels=async()=>[{id:'gpt-a',name:'GPT-A',efforts:[]}];
+ assert.equal(await f.runtime.setSetting('aiLocalModel','chatgpt'),'chatgpt');
+ assert.deepEqual(await f.runtime.settingOptions('aiLocalModel'),[codexDefault,{value:'gpt-a',label:'ChatGPT · GPT-A'}]);
+ await f.runtime.setSetting('aiLocalModel','opus');
+ assert.deepEqual(await f.runtime.settingOptions('aiLocalModel'),[{value:'gpt-a',label:'ChatGPT · GPT-A'}],'and is not offered once another is chosen while the bridge names its models');
+ await assert.rejects(f.runtime.setSetting('aiLocalModel','llama3'),/목록의 값/);
+ await f.runtime.stop();
+});
+
+test('the bridge\'s status and 로컬 AI 모델 say how to update while the bridge here is older than the one this plugin carries',async()=>{
+ const f=fixture();await f.start();
+ const old={version:'1.3.0',latest:'1.4.0',outdated:true,lists:false,listsFrom:'1.4.0'};let info=old;
+ f.runtime.assist.bridgeInfo=async()=>info;f.Z.isWin=true;
+ const both=async()=>[await f.runtime.settingNotice('bridgeSetupStatus'),await f.runtime.settingNotice('aiLocalModel')];
+ assert.deepEqual(await both(),[
+  'AI 브리지 새 판(1.4.0)이 있습니다. 이 컴퓨터의 브리지는 1.3.0입니다. ‘AI 브리지 설치·업데이트’를 누르세요.',
+  'ChatGPT 모델 목록은 AI 브리지 1.4.0부터 나옵니다. 이 컴퓨터의 브리지는 1.3.0입니다. 위 ‘AI 브리지 설치·업데이트’를 누르세요.'],'on Windows: the button, which 로컬 AI 모델 has above it');
+ assert.equal(await f.runtime.settingNotice('aiEffort'),'','only the rows that carry one');
+ info={...old,version:''};
+ assert.equal(await f.runtime.settingNotice('bridgeSetupStatus'),'AI 브리지 새 판(1.4.0)이 있습니다. ‘AI 브리지 설치·업데이트’를 누르세요.','a bridge that names no version: none is said');
+ // A bridge that lists the models while the plugin carries a newer one: the status says so, the model list has nothing to add.
+ info={version:'1.4.0',latest:'1.5.0',outdated:true,lists:true,listsFrom:'1.4.0'};
+ assert.deepEqual(await both(),['AI 브리지 새 판(1.5.0)이 있습니다. 이 컴퓨터의 브리지는 1.4.0입니다. ‘AI 브리지 설치·업데이트’를 누르세요.','']);
+ info={version:'1.4.0',latest:'1.4.0',outdated:false,lists:true,listsFrom:'1.4.0'};
+ assert.deepEqual(await both(),['',''],'up to date: nothing');
+ info=null;assert.deepEqual(await both(),['',''],'no bridge: the status line says so itself');
+ f.runtime.assist.bridgeInfo=async()=>{throw new Error('unreadable');};assert.deepEqual(await both(),['','']);
+ // Elsewhere the update is the installer again, named as assist names it.
+ f.Z.isWin=false;f.runtime.assist.bridgeInfo=async()=>old;
+ assert.equal(await f.runtime.settingNotice('aiLocalModel'),'ChatGPT 모델 목록은 AI 브리지 1.4.0부터 나옵니다. 이 컴퓨터의 브리지는 1.3.0입니다. 플러그인 폴더에서 다시 실행하세요: bridge/install.sh');
+ f.Z.isWin=true;await f.runtime.setSetting('language','en-US');
+ assert.deepEqual(await both(),[
+  'A newer AI bridge (1.4.0) is available. The one on this computer is 1.3.0. Press ‘Install or update the AI bridge’.',
+  'The ChatGPT models are listed by AI bridge 1.4.0 and later. The one on this computer is 1.3.0. Press ‘Install or update the AI bridge’ above.'],'and in English');
+ await f.runtime.stop();
+});
+test('the runtime names the system Zotero runs on, and on macOS the bridge\'s notices name the settings\' button too',async()=>{
+ const f=fixture();await f.start();
+ const old={version:'1.3.0',latest:'1.4.0',outdated:true,lists:false,listsFrom:'1.4.0'};
+ f.runtime.assist.bridgeInfo=async()=>old;
+ const on=system=>{Object.assign(f.Z,{isWin:false,isMac:false,isLinux:false},system);return f.runtime.platform();};
+ assert.equal(on({isWin:true}),'windows');assert.equal(f.runtime.isWindows(),true);assert.equal(f.runtime.bridgeSetupHere(),true);
+ assert.equal(on({isMac:true}),'mac');assert.equal(f.runtime.isWindows(),false);assert.equal(f.runtime.bridgeSetupHere(),true);
+ assert.equal(await f.runtime.settingNotice('bridgeSetupStatus'),'AI 브리지 새 판(1.4.0)이 있습니다. 이 컴퓨터의 브리지는 1.3.0입니다. ‘AI 브리지 설치·업데이트’를 누르세요.');
+ assert.equal(await f.runtime.settingNotice('aiLocalModel'),'ChatGPT 모델 목록은 AI 브리지 1.4.0부터 나옵니다. 이 컴퓨터의 브리지는 1.3.0입니다. 위 ‘AI 브리지 설치·업데이트’를 누르세요.');
+ assert.equal(on({isLinux:true}),'linux');assert.equal(f.runtime.bridgeSetupHere(),false);
+ assert.equal(await f.runtime.settingNotice('aiLocalModel'),'ChatGPT 모델 목록은 AI 브리지 1.4.0부터 나옵니다. 이 컴퓨터의 브리지는 1.3.0입니다. 플러그인 폴더에서 다시 실행하세요: bridge/install.sh');
+ assert.equal(on({}),'');assert.equal(f.runtime.bridgeSetupHere(),false);
+ await f.runtime.stop();
+});
+
+test('a window that has gone, or a reader tab that closed under it, no longer fails 리더 사이드바 표시 / 세로 탭 목록 표시 / 독립 세로 탭 목록 사용',async()=>{
+ const f=fixture();await f.start();
+ const deadError=()=>new TypeError("can't access dead object");
+ const gone=new Proxy({},{get(){throw deadError();},has(){throw deadError();}});
+ f.runtime.windows.set(gone,{nodes:[],listeners:[]});
+ await assert.doesNotReject(f.runtime.setSetting('readerSidebar',false),'a dead window is passed over');
+ // A live window whose reader tools trip over a closed tab's leftovers: the setting still applies, the window is let go of.
+ const {window}=parseHTML('<html><body></body></html>');f.runtime.windows.set(window,{nodes:[],listeners:[]});
+ const tools=f.runtime.readerTools;
+ f.runtime.readerTools={...tools,applyPreferences:async()=>{throw deadError();}};
+ await assert.doesNotReject(f.runtime.setSetting('verticalTabs',true));
+ await assert.doesNotReject(f.runtime.setSetting('feature.verticalTabManager',false));
+ assert.equal(f.runtime.getSetting('verticalTabs'),true);
+ // Any other failure is still reported to the pane.
+ f.runtime.readerTools={...tools,applyPreferences:async()=>{throw new Error('something else');}};
+ f.runtime.windows.set(window,{nodes:[],listeners:[]});
+ await assert.rejects(f.runtime.setSetting('readerSidebar',true),/something else/);
+ f.runtime.readerTools=tools;
+ f.runtime.windows.delete(gone);f.runtime.windows.delete(window);await f.runtime.stop();
 });

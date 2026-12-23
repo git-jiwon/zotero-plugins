@@ -430,6 +430,14 @@ export function encodeArgs(wav, out, {bitrate = BITRATE} = {}) {
   return ['-f', 'm4af', '-d', 'aac', '-b', String(bitrate), '-q', '127', '-s', '2', wav, out];
 }
 
+/* Windows and Linux have no afconvert; ffmpeg writes the same mono AAC in an MPEG-4 file. It is not part
+   of the system there, so a bake without it fails with a message that says what to install. */
+export function ffmpegArgs(wav, out, {bitrate = BITRATE} = {}) {
+  return ['-y', '-loglevel', 'error', '-i', wav, '-vn', '-c:a', 'aac', '-b:a', String(bitrate), '-ac', '1', '-movflags', '+faststart', '-f', 'ipod', out];
+}
+export const isFfmpeg = bin => /^ffmpeg(\.exe)?$/i.test(path.basename(String(bin || '')));
+export const defaultEncoder = (platform = process.platform) => platform === 'darwin' ? '/usr/bin/afconvert' : 'ffmpeg';
+
 function run(bin, args) {
   return new Promise((resolve, reject) => {
     let child;
@@ -444,7 +452,9 @@ function run(bin, args) {
 
 /* One bake at a time (the model is one ONNX session), a short queue behind it, and a job record the
    plugin can poll. `speech` is bridge/tts/speech.mjs's engine: say() -> {audio: WAV, seconds}. */
-export function createBaker({speech, outDir, tmpDir, afconvert = '/usr/bin/afconvert', keep = 40, maxQueue = 8, now = Date.now, log = () => {}, waitFor = null}) {
+/* afconvert: the encoder, by name or path, or a function that says which when a bake gets there (the bridge looks for
+   ffmpeg then, so one installed since it started is found). */
+export function createBaker({speech, outDir, tmpDir, afconvert = defaultEncoder(), keep = 40, maxQueue = 8, now = Date.now, log = () => {}, waitFor = null}) {
   const jobs = new Map();
   let running = null;
   const order = [];
@@ -537,7 +547,12 @@ export function createBaker({speech, outDir, tmpDir, afconvert = '/usr/bin/afcon
 
       job.state = 'encoding';
       if (job.cancelled) throw Object.assign(new Error('cancelled'), {cancelled: true});
-      await run(afconvert, encodeArgs(wavPath, m4aPath, {bitrate: job.bitrate}));
+      const encoder = typeof afconvert === 'function' ? afconvert() || defaultEncoder() : afconvert;
+      if (isFfmpeg(encoder)) {
+        await run(encoder, ffmpegArgs(wavPath, m4aPath, {bitrate: job.bitrate})).catch(error => {
+          throw error && error.code === 'ENOENT' ? new Error('ffmpeg was not found. Install it (Windows: winget install Gyan.FFmpeg) and try again.') : error;
+        });
+      } else await run(encoder, encodeArgs(wavPath, m4aPath, {bitrate: job.bitrate}));
 
       const timed = timeline(job.pieces, lengths);
       job.seconds = timed.total;

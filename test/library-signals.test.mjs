@@ -283,3 +283,27 @@ test("the library's reference index is built once and rebuilt only when Style Cu
 	store["1:K7"] = { missing: true };
 	assert.equal(Signals.libraryWorks(sc).length, 1198);
 });
+
+test("in the tab, the card's Show in library brings the library tab forward and picks my paper", async () => {
+	/* Opened as a tab the search page has no window arguments, so the button that read mainWindow did nothing:
+	   it now asks Zotero for its main window, selects the library tab and then the paper. */
+	const rec = paper("openalex:W78", { source: "openalex", sourceId: "W78", title: "Cited paper", people: [] });
+	const titles = { LIB00001: "My first paper", LIB00002: "My second paper" };
+	const calls = [];
+	const win = { Zotero_Tabs: { select: id => calls.push(["tab", id]) }, ZoteroPane: { selectItem: async id => { calls.push(["item", id]); return true; } } };
+	const Z = {
+		StyleCustom: runtime(),
+		Items: { getByLibraryAndKey: (lib, key) => titles[key] ? { id: 40 + Object.keys(titles).indexOf(key), deleted: false, getField: () => titles[key] } : null },
+		getMainWindow: () => win
+	};
+	const ui = detailHarness(Z, { search: async () => [rec], sources: { fetchReferencedWorks: async () => ({ ok: true, id: "W78", ids: ["W20"] }) } });
+	await ui.runSearch(); ui.wireEvents();
+	const r = ui.state.records[0];
+	ui.state.detailKey = r.key;
+	ui.renderSignals(r);
+	await new Promise(res => setTimeout(res, 5));
+	const box = ui.get("d-signals");
+	box.querySelectorAll("button")[0].emit("click");
+	box.querySelectorAll(".sig-item")[0].querySelector("button").emit("click");
+	assert.deepEqual(calls, [["tab", "zotero-pane"], ["item", 41]], "W20 is LIB00002, my second paper");
+});

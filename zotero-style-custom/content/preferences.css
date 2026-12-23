@@ -1,45 +1,73 @@
-#style-custom-settings-root{color:CanvasText;background:Canvas;font:13px/1.5 system-ui,-apple-system,"Apple SD Gothic Neo",sans-serif;min-width:0;width:100%}
+/* No sheet of its own over Zotero's settings page: the page's background shows through, and boxes are
+   tints of it (a white box on a grey page stood out). */
+#style-custom-settings-root{color:CanvasText;background:transparent;font:13px/1.5 system-ui,-apple-system,"Apple SD Gothic Neo",sans-serif;min-width:0;width:100%}
 #style-custom-settings-root *{box-sizing:border-box}
 #style-custom-settings-root [hidden]{display:none!important}
 #style-custom-settings-root h2{font-size:18px;margin:0 0 5px}
 #style-custom-settings-root h3{font-size:15px;margin:0}
 #style-custom-settings-root p{margin:5px 0;overflow-wrap:anywhere}
-#style-custom-settings-root .scs-heading{padding-block:8px}
-#style-custom-settings-root .scs-message{min-height:24px;padding:5px 0}
+/* The title and its one hint on the left, 설정 다시 읽기 on the right; the status under it, quiet. */
+#style-custom-settings-root .scs-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding-block:6px 2px}
+#style-custom-settings-root .scs-titles{min-width:0}
+#style-custom-settings-root .scs-titles h2{margin:0 0 2px}
+#style-custom-settings-root .scs-titles p{margin:0}
+#style-custom-settings-root .scs-message{min-height:18px;margin:2px 0 6px;padding:0;font-size:12px;color:GrayText}
+#style-custom-settings-root .scs-message[data-error=true]{padding:3px 8px;border-radius:6px}
 #style-custom-settings-root .scs-message[data-error=true]{color:MarkText;background:Mark}
-#style-custom-settings-root .scs-live{padding:9px 0;border-block:1px solid color-mix(in srgb,GrayText 25%,transparent);font-size:12px}
-#style-custom-settings-root .scs-live-part{display:inline-block;margin-inline-end:12px}
+/* 현재 동작 as one small card: the reading time on the left, what it is about on the right. */
+#style-custom-settings-root .scs-live{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:18px;row-gap:0;align-items:center;margin-block:0 4px;padding:10px 14px;border:1px solid color-mix(in srgb,GrayText 25%,transparent);border-radius:12px;font-size:12px;background:color-mix(in srgb,Canvas 55%,transparent)}
+#style-custom-settings-root .scs-live>strong{grid-column:1/-1;font-size:11px;font-weight:600;color:GrayText;margin-block-end:2px}
+#style-custom-settings-root .scs-live-text{grid-column:2;grid-row:2/4;align-self:center;margin:0;display:flex;flex-wrap:wrap;gap:2px 14px;min-width:0}
+#style-custom-settings-root .scs-live-part{display:inline-block;max-width:100%;overflow-wrap:anywhere}
 #style-custom-settings-root .scs-search{display:flex;align-items:center;gap:8px;padding-block:12px;flex-wrap:wrap}
 #style-custom-settings-root .scs-search input{flex:1;min-width:160px}
 #style-custom-settings-root .scs-layout{display:grid;grid-template-columns:150px minmax(0,1fr);gap:18px;align-items:start}
-#style-custom-settings-root .scs-nav{display:flex;flex-direction:column;gap:3px;position:sticky;top:8px}
-#style-custom-settings-root button,#style-custom-settings-root input,#style-custom-settings-root select,#style-custom-settings-root textarea{font:inherit;color:FieldText;background:Field;border:1px solid color-mix(in srgb,GrayText 35%,transparent);border-radius:7px;max-width:100%}
-#style-custom-settings-root button{padding:5px 9px;background:ButtonFace;color:ButtonText;cursor:pointer}
+#style-custom-settings-root .scs-nav{display:flex;flex-direction:column;gap:2px;position:sticky;top:8px;padding:4px;border-radius:14px;background:color-mix(in srgb,CanvasText 4%,transparent)}
+#style-custom-settings-root button,#style-custom-settings-root input,#style-custom-settings-root select,#style-custom-settings-root textarea{font:inherit;color:FieldText;background:color-mix(in srgb,Field 82%,transparent);border:1px solid color-mix(in srgb,GrayText 35%,transparent);border-radius:8px;max-width:100%;margin:0}
+/* One height for a field, a list and a button, whatever Zotero gives each by default: side by side they line up. */
+#style-custom-settings-root button,#style-custom-settings-root select,#style-custom-settings-root input:not([type=checkbox]):not([type=color]){box-sizing:border-box;height:30px;min-height:30px;line-height:18px;vertical-align:middle}
+#style-custom-settings-root button{-moz-appearance:none;appearance:none;padding:0 12px;background:color-mix(in srgb,CanvasText 5%,transparent);color:CanvasText;cursor:pointer;white-space:nowrap}
+#style-custom-settings-root button:not(:disabled):hover{background:color-mix(in srgb,CanvasText 9%,transparent)}
 #style-custom-settings-root button:disabled{opacity:.55;cursor:default}
-#style-custom-settings-root input:not([type=checkbox]):not([type=color]),#style-custom-settings-root select,#style-custom-settings-root textarea{padding:5px 7px}
+#style-custom-settings-root input:not([type=checkbox]):not([type=color]),#style-custom-settings-root select{padding:0 8px}
+#style-custom-settings-root textarea{padding:6px 8px}
+#style-custom-settings-root select{min-width:220px}
 #style-custom-settings-root input[type=checkbox]{margin:0;width:16px;height:16px;accent-color:Highlight}
 #style-custom-settings-root input[type=color]{width:52px;height:30px;padding:2px}
 #style-custom-settings-root input[type=number]{width:130px}
-#style-custom-settings-root .scs-nav button{text-align:start;border-color:transparent;background:transparent;min-height:32px}
-#style-custom-settings-root .scs-nav button.active{border-color:color-mix(in srgb,GrayText 35%,transparent);border-radius:10px;font-weight:600;background:ButtonFace}
+#style-custom-settings-root .scs-nav button{text-align:start;border-color:transparent;border-radius:10px;background:transparent;height:auto;min-height:32px;padding:6px 10px;color:color-mix(in srgb,CanvasText 72%,transparent)}
+#style-custom-settings-root .scs-nav button:not(.active):hover{background:transparent;color:CanvasText}
+#style-custom-settings-root .scs-nav button.active{font-weight:600;color:CanvasText;background:Canvas;box-shadow:0 1px 2px rgba(0,0,0,.08),0 2px 8px rgba(0,0,0,.06)}
 #style-custom-settings-root .scs-category-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;border-bottom:1px solid color-mix(in srgb,GrayText 25%,transparent);padding:4px 0 10px}
-#style-custom-settings-root .scs-category-heading button{border-radius:6px;padding:5px 12px}
+#style-custom-settings-root .scs-category-heading button{border-radius:8px;padding:0 12px}
 #style-custom-settings-root .scs-section-status{flex-basis:100%;margin:0}
 #style-custom-settings-root .scs-category{padding-bottom:24px;min-width:0}
 #style-custom-settings-root .scs-setting{padding:13px 0;border-bottom:1px solid color-mix(in srgb,GrayText 25%,transparent)}
 #style-custom-settings-root .scs-label{display:block;font-weight:600;margin-bottom:6px;overflow-wrap:anywhere}
-#style-custom-settings-root .scs-value{display:flex;gap:8px;align-items:start;min-width:0}
+#style-custom-settings-root .scs-value{display:flex;gap:8px;align-items:center;min-width:0}
+#style-custom-settings-root .scs-setting[data-type=textarea] .scs-value{align-items:start}
 #style-custom-settings-root .scs-value input[type=text],#style-custom-settings-root .scs-value input[type=password],#style-custom-settings-root .scs-value input[type=url],#style-custom-settings-root .scs-value input[type=email],#style-custom-settings-root textarea{flex:1;min-width:0;width:100%}
 #style-custom-settings-root textarea{resize:vertical;min-height:75px}
 #style-custom-settings-root .scs-help{font-size:12px;color:GrayText}
 #style-custom-settings-root .scs-feedback{font-size:12px;min-height:0}
 #style-custom-settings-root .scs-feedback:empty{display:none}
+/* A checklist (메뉴에 보일 모델): its boxes in columns, each with its name beside it. */
+#style-custom-settings-root .scs-checklist{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:2px 14px;flex:1;min-width:0;margin:0;padding:0;border:0}
+#style-custom-settings-root .scs-check{display:flex;align-items:center;gap:7px;min-width:0;padding:3px 0;font-size:12.5px;cursor:pointer}
+#style-custom-settings-root .scs-check input{flex:none;margin:0}
+#style-custom-settings-root .scs-check span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#style-custom-settings-root .scs-checklist:disabled .scs-check{cursor:default;opacity:.6}
 #style-custom-settings-root :focus-visible{outline:2px solid Highlight;outline-offset:2px}
 @media(max-width:650px){#style-custom-settings-root .scs-layout{grid-template-columns:minmax(0,1fr);gap:10px}#style-custom-settings-root .scs-nav{position:static;flex-direction:row;flex-wrap:wrap;border-bottom:1px solid GrayText;padding-bottom:8px}#style-custom-settings-root .scs-nav button{flex:0 1 auto}#style-custom-settings-root .scs-category-heading button{font-size:12px}}
 @media(prefers-reduced-motion:reduce){#style-custom-settings-root *{scroll-behavior:auto!important}}
 
-#style-custom-settings-root .scs-reading-label{font-size:12px;margin-top:8px}
-#style-custom-settings-root .scs-reading-value{display:block;font-size:26px;line-height:1.2;font-weight:600;font-variant-numeric:tabular-nums;margin-block:3px 8px;color:CanvasText}
+#style-custom-settings-root .scs-reading-label{grid-column:1;grid-row:2;font-size:11px;color:GrayText;margin:0}
+#style-custom-settings-root .scs-reading-value{grid-column:1;grid-row:3;display:block;font-size:20px;line-height:1.25;font-weight:600;font-variant-numeric:tabular-nums;margin:0;color:CanvasText}
+/* A long description shows its first sentence; 설명 더 보기 is a quiet text link under it. */
+#style-custom-settings-root .scs-setting .scs-help{line-height:1.5}
+#style-custom-settings-root button.scs-more{display:inline-block;margin:-2px 0 2px;padding:0;border:0;background:transparent;font-size:12px;line-height:1.5;color:LinkText;cursor:pointer;height:auto;min-height:0;text-align:start}
+#style-custom-settings-root button.scs-more:hover{text-decoration:underline;background:transparent}
+#style-custom-settings-root .scs-setting[data-type=boolean] .scs-more{grid-column:1;justify-self:start;text-align:start}
 
 #style-custom-settings-root .scs-setting[data-error=true] .scs-feedback{color:#B04C4F;font-weight:600}
 #style-custom-settings-root .scs-setting[data-error=true] input,#style-custom-settings-root .scs-setting[data-error=true] textarea,#style-custom-settings-root .scs-setting[data-error=true] select{border-color:#B34E51}
@@ -50,17 +78,29 @@
 #style-custom-settings-root .scs-setting[data-type=boolean] .scs-help,#style-custom-settings-root .scs-setting[data-type=boolean] .scs-feedback{grid-column:1}
 #style-custom-settings-root .scs-unit{align-self:center;color:GrayText;font-size:12px}
 #style-custom-settings-root .scs-note{flex:1;min-width:0;overflow-wrap:anywhere;font-size:12px}
+/* What to do now, under a row (a newer AI bridge): a soft box like 먼저 할 것's, in the text colour. */
+#style-custom-settings-root .scs-notice{margin:8px 0 2px;padding:6px 10px;font-size:12px;color:CanvasText;border:1px solid color-mix(in srgb,GrayText 30%,transparent);border-radius:8px;background:color-mix(in srgb,SelectedItem 8%,transparent)}
 
-#style-custom-settings-root .scs-first{margin-block:4px 14px;padding:10px 12px;border:1px solid color-mix(in srgb,GrayText 30%,transparent);border-radius:8px;background:color-mix(in srgb,SelectedItem 8%,transparent)}
-#style-custom-settings-root .scs-first strong{display:block;font-size:12.5px;margin-block-end:2px}
-#style-custom-settings-root .scs-first .scs-help{margin:0 0 8px}
-#style-custom-settings-root .scs-first-list{display:flex;flex-wrap:wrap;gap:6px}
-#style-custom-settings-root .scs-first-list button{display:inline-flex;flex-direction:column;align-items:flex-start;gap:1px;min-height:38px;padding:5px 10px;text-align:start}
-#style-custom-settings-root .scs-first-why{font-size:11px;color:GrayText}
+#style-custom-settings-root .scs-first{margin-block:4px 14px;padding:12px 14px;border:1px solid color-mix(in srgb,GrayText 30%,transparent);border-radius:12px;background:color-mix(in srgb,SelectedItem 8%,transparent)}
+#style-custom-settings-root .scs-first strong{display:block;font-size:13px;margin-block-end:2px}
+#style-custom-settings-root .scs-first .scs-help{margin:0 0 10px}
+/* Each thing to do is a card that grows with its text. Zotero gives a button one line's height, which let
+   the second line run out under the border: the height is the content's here. */
+#style-custom-settings-root .scs-first-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px}
+#style-custom-settings-root .scs-first-list button{-moz-appearance:none;appearance:none;display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:3px;width:100%;height:auto;min-height:0;max-height:none;padding:9px 12px;border-radius:10px;background:color-mix(in srgb,Canvas 72%,transparent);color:CanvasText;text-align:start;white-space:normal;line-height:1.35}
+#style-custom-settings-root .scs-first-list button:hover{border-color:color-mix(in srgb,GrayText 60%,transparent);background:Canvas}
+#style-custom-settings-root .scs-first-list button>span:first-child{font-weight:600}
+#style-custom-settings-root .scs-first-why{font-size:11px;color:GrayText;overflow-wrap:anywhere}
 #style-custom-settings-root .scs-first .scs-first-found{margin:8px 0 0}
+/* Whose work this is, under everything: small and quiet, its two addresses as links in the line. */
+#style-custom-settings-root .scs-credit{display:flex;flex-wrap:wrap;align-items:center;gap:0 14px;margin-block:4px 10px;padding-block-start:10px;border-top:1px solid color-mix(in srgb,GrayText 25%,transparent);font-size:12px;color:GrayText}
+#style-custom-settings-root .scs-credit p{margin:0}
+#style-custom-settings-root .scs-credit .scs-link{height:auto;min-height:24px;padding:0;border-color:transparent;background:transparent;color:color-mix(in srgb,CanvasText 78%,transparent);text-decoration:underline;text-underline-offset:3px}
+#style-custom-settings-root .scs-credit .scs-link:hover{background:transparent;color:CanvasText}
 
 @media (prefers-color-scheme: dark){
  /* A red mixed for white paper turns to mud on a dark pane. */
  #style-custom-settings-root .scs-setting[data-error=true] .scs-feedback{color:#E0989A}
  #style-custom-settings-root .scs-first{background:color-mix(in srgb,SelectedItem 16%,transparent)}
+ #style-custom-settings-root .scs-notice{background:color-mix(in srgb,SelectedItem 16%,transparent)}
 }

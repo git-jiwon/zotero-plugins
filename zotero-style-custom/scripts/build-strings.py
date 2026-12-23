@@ -18,5 +18,5 @@ out = '''/* English for the Korean strings this plugin is written in.
   root.CustomStyleStrings = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 ''' % body
-open('src/strings.js','w',encoding='utf-8').write(out)
+open('src/strings.js','w',encoding='utf-8',newline='\n').write(out)
 print('src/strings.js:', len(T), 'entries')

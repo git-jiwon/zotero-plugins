@@ -1,4 +1,4 @@
-/* Style Custom — plain reading tools for evidence, annotation and comparison.
+/* Zotelier — plain reading tools for evidence, annotation and comparison.
    Local fonts only. Every component stays inside the workbench root. */
 #style-custom-workbench {
   /* ---- Palette: the same one ZotPoP uses, so the two windows read as one product.
@@ -169,6 +169,16 @@
   inset: 6px; width: auto !important; height: auto !important;
   max-width: none; max-height: none; border-radius: var(--sc-radius-card); resize: none;
 }
+/* In a window of its own: the same panel filling that window. The system's frame moves it,
+   sizes it and closes it, so the panel's own corner grip, shadow and window buttons are put away. */
+#style-custom-workbench[data-docked="window"],
+#style-custom-workbench[data-docked="window"][data-maximized="true"] {
+  position: fixed; inset: 0 !important; width: auto !important; height: auto !important;
+  min-width: 0; min-height: 0; max-width: none !important; max-height: none !important;
+  border-radius: 0 !important; box-shadow: none; resize: none;
+}
+#style-custom-workbench[data-docked="window"] .sc-maximize,
+#style-custom-workbench[data-docked="window"] .sc-close { display: none; }
 #style-custom-workbench .sc-header .sc-brand { cursor: default; user-select: none; }
 /* CO₂ in a 13px title set its 2 at 9.75px; the floor holds there too. */
 #style-custom-workbench sub, #style-custom-workbench sup { font-size: max(11px, .75em); line-height: 0; }
@@ -289,6 +299,9 @@
 #style-custom-workbench .sc-notice-toggle { background: var(--sc-amber); color: var(--sc-amber-ink); font-weight: var(--sc-fw-strong); }
 #style-custom-workbench .sc-notice-toggle:hover,
 #style-custom-workbench .sc-notice-toggle[aria-pressed=true] { background: var(--sc-amber); color: var(--sc-amber-ink); opacity: .86; }
+/* 빈 칸 채우기: always in the header, so it is a quiet grey button, not a second attention pill. */
+#style-custom-workbench .sc-fill-all { flex: none; white-space: nowrap; }
+#style-custom-workbench .sc-fill-all[aria-pressed=true] { background: var(--sc-fill-active); }
 /* Window chrome is symbols, not sentences: a round button carrying one glyph. */
 #style-custom-workbench .sc-icon-button {
   min-width: var(--sc-h-icon); width: var(--sc-h-icon); min-height: var(--sc-h-icon); height: var(--sc-h-icon);
@@ -1150,7 +1163,7 @@
 #style-custom-workbench .sc-settings-stack { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 #style-custom-workbench .sc-settings-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px 16px; }
 #style-custom-workbench .sc-settings-label { color: var(--sc-muted); font-size: var(--sc-fs-body); line-height: var(--sc-lh-body); }
-#style-custom-workbench .sc-settings-part textarea { min-height: 96px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--sc-fs-body); line-height: var(--sc-lh-body); }
+#style-custom-workbench .sc-settings-part textarea { min-height: 96px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: var(--sc-fs-body); line-height: var(--sc-lh-body); }
 /* The heading every page's sections share (sectionHead in workbench.js). */
 #style-custom-workbench .sc-section-head {
   display: flex; align-items: center; flex-wrap: wrap; gap: var(--sc-space-1) var(--sc-space-2); margin: var(--sc-space-4) 0 0; padding: var(--sc-space-3) var(--sc-space-4) var(--sc-space-2);
@@ -2428,7 +2441,7 @@
 /* 번역·AI / 모양: no result yet is one quiet line, not a blank box with a resize grip. */
 #style-custom-workbench .sc-ai-output:placeholder-shown { min-height: 0 !important; height: 44px; resize: none; }
 #style-custom-workbench .sc-lang { min-height: var(--sc-h-ctl); }
-#style-custom-workbench .sc-settings-part textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+#style-custom-workbench .sc-settings-part textarea { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 
 /* ==== One disclosure: no native triangle, an outline chevron that turns when open ==== */
 #style-custom-workbench summary { list-style: none; cursor: pointer; }
@@ -3006,7 +3019,7 @@
 #style-custom-workbench .sc-rule-preview { color: var(--sc-muted); font-weight: var(--sc-fw-regular); }
 #style-custom-workbench .sc-rules-hint { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sc-space-1) var(--sc-space-3); }
 #style-custom-workbench .sc-rules-hint-label { font-weight: var(--sc-fw-strong); }
-#style-custom-workbench .sc-rules-hint-code { padding: 1px var(--sc-space-2); border-radius: var(--sc-radius-sm); background: var(--sc-fill); color: var(--sc-text); font: var(--sc-fw-regular) var(--sc-fs-meta)/var(--sc-lh-meta) ui-monospace, SFMono-Regular, Menlo, monospace; }
+#style-custom-workbench .sc-rules-hint-code { padding: 1px var(--sc-space-2); border-radius: var(--sc-radius-sm); background: var(--sc-fill); color: var(--sc-text); font: var(--sc-fw-regular) var(--sc-fs-meta)/var(--sc-lh-meta) ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 #style-custom-workbench .sc-filter-chips { padding: var(--sc-space-2) var(--sc-content-padding); max-height: none; }
 #style-custom-workbench .sc-filter-chips .sc-rule-chip[data-mode=ex] { background: var(--sc-fill); box-shadow: none; color: var(--sc-text); }
 #style-custom-workbench .sc-filters { margin: 0; }

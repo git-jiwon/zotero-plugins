@@ -46,4 +46,3 @@ PoP native source retrieval differs from its output sort: diagnostic logs confir
 - The intermediate run in build/pop-parity/iteration-2 recorded four OpenAlex HTTP 503 failures; those were not counted as passes. The successful run followed recovery.
 - Scope: 12 declared queries, four source providers, cap 30. This does not establish equivalence for every query, source, language, or future service state.
 - Reference source/query provenance is verified before scoring. Empty, stale, incomplete and mismatched reference captures fail.
-- Tests and real Zotero verification are recorded in .unlazy/pop-parity/GATES.md.

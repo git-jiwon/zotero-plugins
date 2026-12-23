@@ -143,7 +143,7 @@ test('duplicate people on stored works are cleaned in memory at load, with no re
 test('startup registers typed, namespaced columns and stop removes all registrations', async () => {
   const { plugin, columns, observers } = fixture();
   await plugin.start({ id: 'test@focus', version: '0.1', rootURI: 'file:///focus/' });
-  assert.equal(columns.size, 29);
+  assert.equal(columns.size, 30);
   assert.equal(observers.size, 7);
   await plugin.stop();
   assert.equal(columns.size, 0);
@@ -384,8 +384,9 @@ test('a legacy Total(DOI) count is flagged, never sorted as current, and left ou
  const panel=plugin.panelState(ref);
  assert.equal(panel.citations,null,'aggregates do not count it');
  assert.match(panel.citationSource,/legacy · unverified/);
- // A count a lookup verified is current and counts.
+ // A count a lookup verified is current and counts. The lookup marks the store as it writes (refreshCitations).
  plugin.entry(ref).citationLookup={status:'ok',count:123,source:'OpenAlex',checkedAt:'2026-10-01T00:00:00Z',identity:plugin.citationTools.identity(plugin.citationRecord(ref))};
+ plugin.dirty=true;
  assert.equal(plugin.metrics(ref).citations,123);
  assert.equal(plugin.metrics(ref).citationLegacy,false);
  assert.equal(plugin.panelState(ref).citations,123);
@@ -542,14 +543,181 @@ test('legacy unbound progress is not assigned to a PDF or another library',()=>{
 });
 test('custom columns are validated and registration failure keeps previous fields intact',async()=>{
  const {plugin,Z,columns,item}=fixture();await plugin.start({id:'custom',version:'0.5',rootURI:'file:///custom/'});
- Z.ItemFields={getID:name=>['volume','issue','pages'].includes(name)};plugin.setCustomFields('volume, issue');assert.equal(columns.size,31);
+ Z.ItemFields={getID:name=>['volume','issue','pages'].includes(name)};plugin.setCustomFields('volume, issue');assert.equal(columns.size,32);
  const original=Z.ItemTreeManager.registerColumn;Z.ItemTreeManager.registerColumn=options=>options.dataKey==='field-pages'?false:original(options);
- assert.throws(()=>plugin.setCustomFields('volume, pages'));assert.equal(columns.size,31);assert.ok(plugin.dynamicFieldMap.has('issue'));
+ assert.throws(()=>plugin.setCustomFields('volume, pages'));assert.equal(columns.size,32);assert.ok(plugin.dynamicFieldMap.has('issue'));
  assert.throws(()=>plugin.setCustomFields('unknown'));const ref=item(1);ref.getField=key=>key==='volume'?'12':'';assert.equal(plugin.value('field-volume',ref),'12');await plugin.stop();
 });
 test('panel CSS is scoped and cannot load remote content or escape its rules',()=>{
  const {plugin}=fixture();assert.equal(plugin.setPanelCSS('.sc-card {border-radius:0} button {color:red}'),'#style-custom-workbench .sc-card{border-radius:0}\n#style-custom-workbench button{color:red}');
  for(const css of ['@import "https://bad";','.x {background:url(https://bad)}','body {color:red','</style>'])assert.throws(()=>plugin.setPanelCSS(css));
+});
+/* The items list. A scroll is not a change; a changed paper is drawn again where it stands. */
+function listWindow(plugin, items) {
+ plugin.active=true;plugin.attachMotion=()=>{};
+ plugin.Library={create:()=>({})};plugin.Workbench={attach:()=>({destroy(){}})};
+ plugin.readerTools={attach:()=>()=>{},tabs:()=>[],stop:()=>{}};
+ const calls=[],list={overscanCount:2};let tick=null;
+ const view={collectionTreeRow:{},getRow:i=>({ref:items[i]}),
+  async refreshAndMaintainSelection(){calls.push('search again and scroll to the selection');},
+  invalidateRowCache(ids){calls.push(['drop cached rows',ids]);},
+  tree:{_jsWindow:list,invalidate(){calls.push('draw the rows again');}}};
+ const shown={rows:[0,1,2]};
+ const doc={getElementById:()=>null,querySelectorAll:sel=>sel==='#zotero-items-tree .row'?shown.rows.map(i=>({id:'item-tree-main-default-row-'+i})):[]};
+ const win={ZoteroPane:{itemsView:view},document:doc,addEventListener(){},removeEventListener(){},setInterval:fn=>{tick=fn;return 1;},clearInterval(){}};
+ return {win,view,list,calls,shown,tick:async()=>{await tick();}};
+}
+test('scrolling the list is not a change: nothing is searched again and the list is not sent back to the selected paper',async()=>{
+ const {plugin,item}=fixture();
+ const items=[1,2,3,4,5,6].map(id=>item(id));
+ const w=listWindow(plugin,items);
+ plugin.addWindow(w.win);await new Promise(r=>setTimeout(r,10));
+ assert.equal(w.list.overscanCount,16,'Zotero draws sixteen rows ahead of a scroll instead of two');
+ w.calls.length=0;
+ w.shown.rows=[3,4,5];await w.tick();
+ assert.deepEqual(w.calls,[],'rows scrolled into view are drawn by Zotero with what they hold');
+ w.shown.rows=[0,1,2];await w.tick();
+ assert.deepEqual(w.calls,[],'and so are rows scrolled back to');
+ // A paper seen before changes in Zotero (a tag, which changes its dateModified): its row is drawn again, in place.
+ items[1].tags=[{tag:'/done',type:0}];items[1].fields={...items[1].fields,dateModified:'2026-12-21 10:00:00'};
+ await w.tick();
+ assert.deepEqual(w.calls,[['drop cached rows',true],'draw the rows again']);
+ w.calls.length=0;await w.tick();
+ assert.deepEqual(w.calls,[],'once drawn, the same state is no change');
+ await plugin.removeWindow(w.win);
+ assert.equal(w.list.overscanCount,2,'Zotero has its own number back when the plugin lets the window go');
+});
+test('a value of ours that changes repaints the rows where they stand, and a list without that falls back to Zotero\'s refresh',async()=>{
+ const {plugin,item}=fixture();
+ const items=[1,2,3].map(id=>item(id));
+ const w=listWindow(plugin,items);
+ plugin.addWindow(w.win);await new Promise(r=>setTimeout(r,10));
+ w.calls.length=0;
+ await plugin.refreshWindows();
+ assert.deepEqual(w.calls,[['drop cached rows',true],'draw the rows again'],'drawn again with nothing searched and nothing scrolled');
+ // An older list with no way to draw its rows again is refreshed as before.
+ delete w.view.tree.invalidate;w.calls.length=0;
+ await plugin.refreshWindows();
+ assert.deepEqual(w.calls,['search again and scroll to the selection']);
+ await plugin.removeWindow(w.win);
+});
+/* Less work for the same list. */
+test('a column hidden in every window is not worked out, unless the list is sorted by it, and is once it is shown',async()=>{
+ const {plugin,columns,item}=fixture();await plugin.start({id:'custom',version:'0.5',rootURI:'file:///custom/'});
+ const items=[1,2].map(id=>item(id)),w=listWindow(plugin,items);
+ let sorted=['title'];w.view.getSortFields=()=>sorted;
+ const list=[...plugin.featureColumns].map(([,key])=>({dataKey:key,hidden:key!=='namespaced-status'}));w.view.tree._columns={_columns:list};
+ let asked=[];const real=plugin.value.bind(plugin);plugin.value=(key,it)=>{asked.push(key);return real(key,it);};
+ const row=it=>{asked=[];for(const [key,options]of columns)options.dataProvider(it,key);return asked;};
+ // No window yet: whoever asks is answered.
+ assert.equal(row(items[0]).length,plugin.featureColumns.size);
+ plugin.addWindow(w.win);await new Promise(r=>setTimeout(r,10));
+ assert.deepEqual(row(items[0]),['status'],'Zotero asks every column of a row, and the ones nobody sees are not worked out');
+ // A list sorted by a column that was hidden afterwards still needs its keys.
+ sorted=['namespaced-citations','title'];plugin._sortedBy=null;
+ assert.deepEqual(row(items[1]).sort(),['citations','status']);
+ sorted=['title'];plugin._sortedBy=null;
+ // Shown again: its key is worked out for a sort, and its cell says the paper's own value whatever the row had kept.
+ list.find(c=>c.dataKey==='namespaced-added').hidden=false;
+ assert.deepEqual(row(items[0]).sort(),['added','status']);
+ await plugin.removeWindow(w.win);await plugin.stop();
+});
+test('a citation lookup draws its own papers again, not the list, and writes the store once',async()=>{
+ const {plugin,item,Z}=fixture();plugin.active=true;
+ const papers=[1,2,3].map(id=>{const ref=citationItem(item,id,'10.1234/p'+id);ref.fields.extra='';return ref;}),others=[item(8),item(9)];
+ const w=listWindow(plugin,[...papers,...others]);plugin.addWindow(w.win);await new Promise(r=>setTimeout(r,10));
+ const drawn=[];w.view.getRowIndexByID=id=>{const at=[1,2,3,8].indexOf(id);return at<0?false:at;};w.view.tree.invalidateRow=row=>drawn.push(row);
+ let writes=0;plugin.storage.write=async()=>{writes++;};
+ Z.HTTP={request:async(_m,url)=>({response:{results:(decodeURIComponent(url).match(/10\.1234\/p\d/g)||[]).map(doi=>({doi:'https://doi.org/'+doi,cited_by_count:7}))}})};
+ w.calls.length=0;
+ const result=await plugin.refreshCitations(papers,{force:true});
+ assert.equal(result.ok,3);assert.equal(plugin.metrics(papers[2]).citations,7);
+ assert.ok(!w.calls.includes('draw the rows again')&&!w.calls.includes('search again and scroll to the selection'),'the list as a whole is left standing');
+ assert.deepEqual([...new Set(drawn)].sort(),[0,1,2],'every paper looked up is drawn again, and no other');
+ assert.ok(w.calls.every(c=>c[0]==='drop cached rows'&&Array.isArray(c[1])&&c[1].every(id=>[1,2,3].includes(id))),'Zotero forgets what it kept of those rows alone');
+ assert.equal(writes,1,'the store is written when the lookup ends, not with every answer');
+ assert.equal(papers.some(ref=>plugin.entry(ref).citationPending),false);
+ // An older list that cannot draw one row is drawn again as a whole, as before.
+ delete w.view.tree.invalidateRow;w.calls.length=0;await plugin.refreshRows(papers);
+ assert.deepEqual(w.calls,[['drop cached rows',true],'draw the rows again']);
+ await plugin.removeWindow(w.win);
+});
+test('a press on a status or a colour is on the screen before the store is written, and a status draws its own rows',async()=>{
+ const {plugin,item}=fixture();plugin.active=true;const papers=[1,2,3].map(id=>item(id));
+ const w=listWindow(plugin,papers);plugin.addWindow(w.win);await new Promise(r=>setTimeout(r,10));
+ const order=[];w.view.getRowIndexByID=id=>id-1;w.view.tree.invalidateRow=row=>order.push('row '+row);
+ const all=w.view.tree.invalidate;w.view.tree.invalidate=()=>{order.push('every row');all();};
+ plugin.storage.write=async()=>{order.push('store');};
+ await plugin.edit([papers[1]],{status:'done'});
+ assert.equal(order.at(-1),'store');assert.ok(order.includes('row 1'));
+ assert.ok(!order.includes('every row')&&!order.includes('row 0')&&!order.includes('row 2'),order.join());
+ assert.equal(plugin.state(papers[1]).status,'done');
+ // A disk that refuses the store leaves the press on the screen, and says so.
+ order.length=0;plugin.storage.write=async()=>{throw new Error('disk full');};
+ await assert.rejects(plugin.edit([papers[2]],{status:'reading'}),/disk full/);
+ assert.ok(order.includes('row 2'));
+ // A colour bar runs down the row and is painted with the list.
+ order.length=0;plugin.storage.write=async()=>{order.push('store');};
+ await plugin.setHighlight([papers[0]],plugin.highlightColours()[0].key);
+ assert.deepEqual(order,['every row','store']);
+ // The window gets a frame to show it in before the store is made into text, which holds Zotero's thread.
+ const Z=plugin.Z,before={main:Z.getMainWindow,promise:Z.Promise};let late;
+ try{
+  Z.getMainWindow=()=>({requestAnimationFrame:fn=>{order.push('frame');if(late!=='hidden')Promise.resolve().then(fn);},setTimeout:fn=>{order.push('shown');fn();}});
+  Z.Promise={delay:ms=>new Promise(resolve=>{if(late==='hidden'){order.push('waited '+ms);resolve();}})};
+  order.length=0;await plugin.edit([papers[1]],{status:'unread'});
+  assert.deepEqual(order.filter(step=>step!=='row 1'),['frame','shown','store']);
+  order.length=0;await plugin.setHighlight([papers[0]],null);assert.deepEqual(order,['every row','frame','shown','store']);
+  // A window that is hidden draws none: the store is written all the same.
+  late='hidden';order.length=0;await plugin.setHighlight([papers[0]],plugin.highlightColours()[0].key);
+  assert.ok(order.includes('waited 100'));assert.equal(order.at(-1),'store');
+ }finally{Z.getMainWindow=before.main;Z.Promise=before.promise;}
+ await plugin.removeWindow(w.win);
+});
+test('the store is made into text once: storage that takes text is given it, any other a copy of its own',async()=>{
+ const {plugin,item}=fixture();const ref=item(1);let got;
+ plugin.shareFacts=read=>{plugin.shared=read;};
+ plugin.storage.write=async value=>{got=value;};
+ plugin.entry(ref).remark='first';plugin.dirty=true;await plugin.flush();
+ assert.equal(typeof got,'object');assert.notEqual(got,plugin.cache,'not the live store');
+ assert.equal(got.items[plugin.identity(ref)].remark,'first');
+ plugin.storage.takesText=true;plugin.entry(ref).remark='second';plugin.dirty=true;await plugin.flush();
+ assert.equal(typeof got,'string');assert.equal(JSON.parse(got).items[plugin.identity(ref)].remark,'second');
+ plugin.entry(ref).remark='third';
+ assert.equal(plugin.shared().items[plugin.identity(ref)].remark,'second','the phone\'s copy is what was saved, read back only when it is wanted');
+});
+test('a setting of the AI leaves the list standing; a setting the list shows draws it again',async()=>{
+ const {plugin,item}=fixture();plugin.settingsSchema=require('../src/settings-schema.js').schema;
+ const w=listWindow(plugin,[item(1)]);plugin.addWindow(w.win);await new Promise(r=>setTimeout(r,10));
+ const drew=()=>{const n=w.calls.filter(c=>c==='draw the rows again').length;w.calls.length=0;return n;};drew();
+ await plugin.applySettings(['aiEffort']);assert.equal(drew(),0);
+ await plugin.applySettings(['aiServer','aiEndpoint','aiKey']);assert.equal(drew(),0);
+ await plugin.applySettings(['timeFormat']);assert.equal(drew(),1);
+ await plugin.applySettings(['aiEffort','timeFormat']);assert.equal(drew(),1);
+ await plugin.applySettings(['feature.tldr']);assert.equal(drew(),1,'a feature may bring or take a column');
+ await plugin.removeWindow(w.win);
+});
+test('a row is worked out once for all its columns while a write waits; a write and an edit in Zotero are seen at once',()=>{
+ const {plugin,item}=fixture();
+ const it=item(1);let computed=0;const real=plugin.computeState.bind(plugin);
+ plugin.computeState=x=>{computed++;return real(x);};
+ plugin.dirty=true;
+ plugin.state(it);plugin.state(it);plugin.state(it);
+ assert.equal(computed,1,'the columns of one row share one answer while the store waits to be written');
+ assert.equal(plugin.dirty,true);
+ plugin.dirty=true;plugin.state(it);
+ assert.equal(computed,2,'marking the store is a write, and the next answer is worked out again');
+ it.tags=[{tag:'/done',type:0}];it.fields={...it.fields,dateModified:'2026-12-21 10:00:00'};
+ assert.equal(plugin.state(it).status,'done','a tag added in Zotero shows at once');
+ assert.equal(computed,3);
+ // metrics() keeps its own record quietly: working out a new paper does not throw the other rows' answers away.
+ const other=item(2),generation=plugin.stateGeneration;
+ plugin.state(other);
+ assert.equal(plugin.stateGeneration,generation);
+ assert.equal(Runtime.sameFlat({a:1,b:'x',c:null},{c:null,b:'x',a:1}),true);
+ assert.equal(Runtime.sameFlat({a:1},{a:1,b:undefined}),false);
+ assert.equal(Runtime.sameFlat({a:[1,2]},{a:[1,2]}),true);
+ assert.equal(Runtime.sameFlat({a:NaN},{a:NaN}),true);
 });
 test('each window receives an independent library service and all feature panels clean up',async()=>{
  const {plugin}=fixture();plugin.active=true;const services=[],destroyed=[];plugin.attachMotion=()=>{};
@@ -1165,6 +1333,25 @@ test('citation bars all start at the same x, so their lengths can be compared', 
   assert.ok(parseFloat(large.bar) > parseFloat(small.bar));
 });
 
+test('a citation count of a thousand or more is drawn in thousands (2.2k, 12k, 1.2M); the tooltip keeps the whole count and the sort the number', async () => {
+  const {parseHTML} = await import('linkedom');
+  const {document, window} = parseHTML('<html><body></body></html>');
+  const {plugin, item} = fixture();
+  const ref = item(1);
+  window.ZoteroPane = {itemsView: {getRow: () => ({ref})}};
+  const drawn = count => {
+    plugin.displayValue = key => key === 'citations' ? String(count) : '';
+    const cell = plugin.renderCell('citations', 0, '', {}, document);
+    return {text: cell.firstChild.textContent, title: cell.title};
+  };
+  assert.deepEqual([7, 999, 1000, 2153, 9949, 12480, 999499, 1234567].map(n => drawn(n).text), ['7', '999', '1k', '2.2k', '9.9k', '12k', '999k', '1.2M']);
+  assert.match(drawn(2153).title, /^2,153 · /, 'the whole count, grouped, in the tooltip');
+  assert.match(drawn(531).title, /^531 · /);
+  plugin.displayValue = key => key === 'citations' ? '2153' : '';
+  assert.equal(plugin.value('citations', ref), plugin.sortKey('2153'), 'sorted by the count itself');
+  window.ZoteroPane = undefined;
+});
+
 const TOPIC = {id: 'https://openalex.org/T1', subfield: {id: 'https://openalex.org/S1'},
   field: {id: 'https://openalex.org/F1'}, domain: {id: 'https://openalex.org/D1'}};
 
@@ -1766,6 +1953,55 @@ test('cleaning up star tags moves the rating first, so nothing is lost', async (
   assert.ok(tags.includes('Topic'), 'unrelated tags are untouched');
   assert.deepEqual(tags, ['Topic'], 'no replacement tag is written in its place');
   assert.equal(plugin.state(onlyStars).rating, 4, 'the rating still reads back the same');
+});
+
+test('a favourite ★ and the rating column are two things: a press on either leaves the other as it was', async () => {
+  const {parseHTML} = await import('linkedom');
+  const {document, window} = parseHTML('<html><body></body></html>');
+  const {plugin, item} = fixture();
+  await plugin.start({id:'custom',version:'0.4',rootURI:'file:///custom/'});
+  const paper = item(1, {tags: [{tag: '★', type: 0}, {tag: 'Topic', type: 0}]});
+  window.ZoteroPane = {itemsView: {getRow: () => ({ref: paper})}, getSelectedItems: () => [paper]};
+  const cell = () => plugin.renderCell('rating', 0, '', {}, document);
+  const drawn = () => [...cell().children].map(star => star.textContent).join('');
+  const press = async n => { cell().children[n - 1].click(); await plugin.queue; };
+  const names = ref => ref.getTags().map(tag => tag.tag);
+  assert.equal(drawn(), '☆☆☆☆☆', 'a favourite is not drawn as one star');
+  // The first star was where the two met: the favourite filled it, and a press on it took both off.
+  await press(1);
+  assert.deepEqual([drawn(), paper.getField('extra'), names(paper)], ['★☆☆☆☆', 'Rating: 1', ['★', 'Topic']]);
+  await press(4);
+  assert.deepEqual([drawn(), paper.getField('extra'), names(paper)], ['★★★★☆', 'Rating: 4', ['★', 'Topic']]);
+  await press(4);
+  assert.deepEqual([drawn(), paper.getField('extra'), names(paper)], ['☆☆☆☆☆', '', ['★', 'Topic']], 'clearing the rating keeps the favourite');
+  // The other plugin takes its star off and puts it on by this tag alone; the rating is not moved by it.
+  await plugin.edit([paper], {rating: 3});
+  paper.setTags([{tag: 'Topic', type: 0}]); await paper.save();
+  assert.equal(drawn(), '★★★☆☆');
+  paper.setTags([{tag: 'Topic', type: 0}, {tag: '★', type: 0}]); await paper.save();
+  assert.equal(drawn(), '★★★☆☆');
+  // Several papers at once, from the right-click menu.
+  const others = [item(2, {tags: [{tag: '★', type: 0}]}), item(3, {tags: []})];
+  await plugin.edit(others, {rating: 5});
+  assert.deepEqual(others.map(names), [['★'], []]);
+  assert.deepEqual(others.map(ref => plugin.value('rating', ref)), ['5', '5']);
+  // The tags column stays the reader's own words: the favourite has a column of its own.
+  assert.equal(plugin.value('tags', paper), 'Topic');
+});
+
+test('the tidy-up of star tags takes ratings and passes a favourite ★ by', async () => {
+  const {plugin, item, Z} = fixture();
+  await plugin.start({id:'custom',version:'0.4',rootURI:'file:///custom/'});
+  const favourite = item(1, {tags: [{tag: '★', type: 0}]});
+  const both = item(2, {tags: [{tag: '★', type: 0}, {tag: '★★★', type: 0}]});
+  const older = item(3, {tags: [{tag: '⭐', type: 0}]});
+  Z.Items = {...(Z.Items || {}), getAll: async () => [favourite, both, older]};
+  const found = await plugin.starTagItems(1);
+  assert.deepEqual(found.map(ref => ref.id), [2, 3]);
+  assert.deepEqual(await plugin.migrateStarTags(found), {moved: 2, skipped: 0});
+  assert.deepEqual([favourite, both, older].map(ref => [ref.getTags().map(tag => tag.tag), ref.getField('extra')]),
+    [[['★'], ''], [['★'], 'Rating: 3'], [[], 'Rating: 1']]);
+  assert.deepEqual(await plugin.starTagItems(1), [], 'nothing is left to tidy, and the favourites are not offered again');
 });
 
 test('the rating tags already in the library move to Extra in one pass per rating', async () => {
@@ -2381,7 +2617,7 @@ test('quitting Zotero leaves the columns registered, so their saved widths and o
   assert.equal(again.columns.size, 0, 'a disable or uninstall still cleans up');
 });
 
-test('a row is worked out once per repaint, and never while a change is unsaved', async () => {
+test('a row is worked out once per repaint, and once again after every write, saved or not', async () => {
   // Driven against the memo itself rather than through a fixture, because
   // metrics() marks the cache dirty the first time it meets an item and that
   // bookkeeping is not what this is about.
@@ -2399,21 +2635,23 @@ test('a row is worked out once per repaint, and never while a change is unsaved'
   for (let n = 0; n < 20; n++) host.state(paper);
   assert.equal(computed, 1, 'once per repaint, not once per column');
 
-  // `dirty` means the cache has been changed and not yet saved, which is exactly
-  // the window in which a remembered answer is the old answer: the live
-  // reading-time cell reads state during the tick that increments it.
+  // `dirty` means the cache has been changed and not yet saved: the live
+  // reading-time cell reads state during the tick that increments it. Marking
+  // the store moves the generation on, so the next answer is the new one, and it
+  // is remembered while the write waits: the columns of a row share one answer.
   host.dirty = true;
   host.state(paper);
   host.state(paper);
-  assert.equal(computed, 3, 'nothing is remembered while a write is pending');
+  assert.equal(computed, 2, 'worked out again once after the write, then remembered while it waits');
+  host.dirty = true;
+  host.state(paper);
+  assert.equal(computed, 3, 'every write is seen, even while one is already waiting');
 
-  /* Nothing was stored while the write was pending, so what is still held is
-     what was worked out before it -- and that is right: in this test nothing
-     was actually written. The bump is what retires it. */
+  // Saving changes nothing a row shows: the answer from after the last write still stands.
   host.dirty = false;
   computed = 0;
   host.state(paper);
-  assert.equal(computed, 0, 'the answer from before the pending write still stands');
+  assert.equal(computed, 0, 'the answer from after the last write still stands');
   host.bumpState();
   host.state(paper);
   assert.equal(computed, 1, 'a bump retires what was remembered');
@@ -2599,18 +2837,18 @@ test('a fit changes that column alone, whatever the columns around it hold', asy
   assert.match(state.columnFit.last, /title: 120 → 184/);
 });
 
-test('a column takes at most 60% of the list, and always may reach 320 px', async () => {
+test('a long column is fitted to the tidy width first and opened by a second double-click; it takes at most 60% of the list and may always reach 320 px', async () => {
   const {parseHTML} = await import('linkedom');
   const {document, window} = parseHTML(`<html><body><div id="tbl">
     <div class="virtualized-table-header"><div class="cell title"><span class="cell-text">Title</span></div><div class="cell year"><span>Year</span></div><div class="cell venue"><div class="resizer venue"></div><span>Venue</span></div><div class="cell fixed"><div class="resizer fixed"></div><span>F</span></div><div class="cell journal"><span>Journal</span></div></div>
     <div class="virtualized-table-body"><div class="row"><span class="cell venue">Proceedings of the National Academy of Sciences</span></div></div>
   </div></body></html>`);
-  const {plugin} = fixture();
+  const {plugin, Z} = fixture();
   const resized = [];
   const columns = [{dataKey: 'title', minWidth: 50}, {dataKey: 'year', minWidth: 20}, {dataKey: 'venue', minWidth: 20}, {dataKey: 'fixed', minWidth: 20, fixedWidth: true}, {dataKey: 'journal', minWidth: 40}];
   window.ZoteroPane = {itemsView: {tree: {props: {id: 'tbl'}, _getVisibleColumns: () => columns, _columns: {onResize: (widths, store) => resized.push([widths, store])}}}};
   window.CSS = {escape: s => s};
-  // 47 characters at 7 px: 329 of text, 345 with padding, under 60% of 800.
+  // 47 characters at 7 px: 329 of text, 345 with padding, under 60% of 800 -- and well over the 180 a fit gives first.
   for (const el of document.querySelectorAll('.cell.venue')) Object.defineProperty(el, 'scrollWidth', {value: el.textContent.length * 7});
   const size = {title: 400, year: 60, venue: 40, fixed: 100, journal: 200};
   for (const [key, width] of Object.entries(size)) document.querySelector(`.virtualized-table-header .cell.${key}`).getBoundingClientRect = () => ({width});
@@ -2620,13 +2858,29 @@ test('a column takes at most 60% of the list, and always may reach 320 px', asyn
   document.querySelector('.resizer.fixed').dispatchEvent(new window.Event('dblclick', {bubbles: true}));
   assert.equal(resized.length, 1);
   const [widths] = resized[0];
-  assert.deepEqual(widths, {title: 400, year: 60, venue: 345, journal: 200});
-  assert.match(state.columnFit.last, /venue: 40 → 345/);
-  // A 400 px table: 60% is 240, but 320 is always allowed.
-  Object.assign(size, {title: 100, journal: 60, fixed: 100});
-  for (const [key, width] of Object.entries(size)) document.querySelector(`.virtualized-table-header .cell.${key}`).getBoundingClientRect = () => ({width});
-  document.querySelector('.resizer.fixed').dispatchEvent(new window.Event('dblclick', {bubbles: true}));
-  assert.deepEqual(resized[1][0], {title: 100, year: 60, venue: 320, journal: 60});
+  // The first fit is the tidy one: a name this long does not push the other columns off the list.
+  assert.deepEqual(widths, {title: 400, year: 60, venue: 180, journal: 200});
+  assert.match(state.columnFit.last, /venue: 40 → 180 \(tidy/);
+  const show = () => { for (const [key, width] of Object.entries(size)) document.querySelector(`.virtualized-table-header .cell.${key}`).getBoundingClientRect = () => ({width}); };
+  const again = () => document.querySelector('.resizer.fixed').dispatchEvent(new window.Event('dblclick', {bubbles: true}));
+  // The same edge once more, on a column already tidy: everything it holds.
+  size.venue = 180; show(); again();
+  assert.deepEqual(resized[1][0], {title: 400, year: 60, venue: 345, journal: 200});
+  assert.match(state.columnFit.last, /venue: 180 → 345 \(open/);
+  // And once more: back to the tidy width.
+  size.venue = 345; show(); again();
+  assert.deepEqual(resized[2][0], {title: 400, year: 60, venue: 180, journal: 200});
+  // A 500 px table: 60% is 300, but 320 is always allowed when the column is opened.
+  Object.assign(size, {title: 100, journal: 60, fixed: 100, venue: 180}); show(); again();
+  assert.deepEqual(resized[3][0], {title: 100, year: 60, venue: 320, journal: 60});
+  // With no limit set, the first fit already shows everything.
+  Z.Prefs.set('extensions.style-custom.columnFitMax', 0, true);
+  Object.assign(size, {title: 400, journal: 200, fixed: 100, venue: 40}); show(); again();
+  assert.deepEqual(resized[4][0], {title: 400, year: 60, venue: 345, journal: 200});
+  // A limit of the reader's own is the tidy width.
+  Z.Prefs.set('extensions.style-custom.columnFitMax', 240, true);
+  again();
+  assert.deepEqual(resized[5][0], {title: 400, year: 60, venue: 240, journal: 200});
 });
 
 test('a column wider than its text shrinks to it, and a narrower one grows to it', async () => {
@@ -2658,7 +2912,7 @@ test('a second double-click on a fitted column changes nothing, and a cell wider
   const {parseHTML} = await import('linkedom');
   const {document, window} = parseHTML(`<html><body><div id="tbl">
     <div class="virtualized-table-header"><div class="cell title"><span class="cell-text">Title</span></div><div class="cell venue"><div class="resizer venue"></div><span>Venue</span></div><div class="cell journal"><div class="resizer journal"></div><span>Journal</span></div></div>
-    <div class="virtualized-table-body"><div class="row"><span class="cell venue">Nucleic Acids Research</span></div></div>
+    <div class="virtualized-table-body"><div class="row"><span class="cell venue">Nucleic Acids Res.</span></div></div>
   </div></body></html>`);
   const {plugin} = fixture();
   const resized = [];
@@ -2672,15 +2926,15 @@ test('a second double-click on a fitted column changes nothing, and a cell wider
   const cell = document.querySelector('.virtualized-table-body .cell.venue');
   const size = {title: 500, venue: 40, journal: 200};
   const box = (scroll, client) => { Object.defineProperty(cell, 'scrollWidth', {value: scroll, configurable: true}); Object.defineProperty(cell, 'clientWidth', {value: client, configurable: true}); };
-  box(162, 40); // 40 wide with 154 px of text: it overflows
+  box(134, 40); // 40 wide with 126 px of text: it overflows
   for (const key of Object.keys(size)) document.querySelector(`.virtualized-table-header .cell.${key}`).getBoundingClientRect = () => ({width: size[key]});
   const state = {listeners: []};
   plugin.attachColumnFit(window, state);
   document.querySelector('.resizer.journal').dispatchEvent(new window.Event('dblclick', {bubbles: true}));
-  // 154 of text, 16 of cell padding, 16 of room: 186.
-  assert.deepEqual(resized[0][0], {title: 500, venue: 186, journal: 200});
-  // Now 186 wide: nothing overflows, scrollWidth is just the box again.
-  size.venue = 186; size.title = 354; box(186, 186);
+  // 126 of text, 16 of cell padding, 16 of room: 158, under the 180 a fit stops at, so there is nothing left to open.
+  assert.deepEqual(resized[0][0], {title: 500, venue: 158, journal: 200});
+  // Now 158 wide: nothing overflows, scrollWidth is just the box again.
+  size.venue = 158; size.title = 382; box(158, 158);
   document.querySelector('.resizer.journal').dispatchEvent(new window.Event('dblclick', {bubbles: true}));
   assert.equal(resized.length, 1, 'no second resize: the column already fits');
   assert.match(state.columnFit.last, /already fits/);
@@ -2688,7 +2942,7 @@ test('a second double-click on a fitted column changes nothing, and a cell wider
   size.venue = 260; size.title = 280; box(260, 260);
   document.querySelector('.resizer.journal').dispatchEvent(new window.Event('dblclick', {bubbles: true}));
   assert.equal(resized.length, 2);
-  assert.deepEqual(resized[1][0], {title: 280, venue: 186, journal: 200});
+  assert.deepEqual(resized[1][0], {title: 280, venue: 158, journal: 200});
 });
 
 test('when the columns add up to more than the list, the list rolls sideways and the header follows', async () => {
@@ -2762,9 +3016,9 @@ test('dragging a column edge changes the column to its left only; the columns af
   assert.deepEqual(resized.at(-1), [{title: 300, venue: 140, journal: 100}, true], 'stored with every flexible column');
   assert.ok(!document.getElementById('tbl').classList.contains('resizing'));
   assert.equal(state.columnDrag.last, 'venue: 200 → 140');
-  // Below its minimum it stops.
+  // Below the narrowest width Zotero draws it stops.
   mouse('mousedown', 440, handle); mouse('mousemove', 0); mouse('mouseup', 0);
-  assert.equal(resized.at(-1)[0].venue, 36);
+  assert.equal(resized.at(-1)[0].venue, 30);
 });
 
 test('Zotero 10 column rules (calc with the padding kept in) are read as the widths on screen', () => {
@@ -2955,7 +3209,7 @@ test('audit #10: the download-verb entries, the copy-citation entry and the libr
  for (const [label, hintFragment] of [
   ['선택한 문헌 인용 수 새로고침', '선택한 문헌의 인용 수를 OpenAlex에서 다시 가져옵니다.'],
   ['라이브러리 저널 지표 채우기', '이 라이브러리의 저널마다 OpenAlex를 한 번 조회해'],
-  ['제목 앞 별 태그 정리', '이 라이브러리 전체에서 ★ 태그를 별점으로 옮기고 태그를 지웁니다.'],
+  ['제목 앞 별 태그 정리', '이 라이브러리 전체에서 ★★처럼 별점으로 쓰인 태그를 별점으로 옮기고 태그를 지웁니다. 즐겨찾기로 쓰는 ★ 하나는 그대로 둡니다.'],
   ['평점 태그를 Extra로 옮기기', '이 라이브러리 전체에서 태그로 남은 평점을'],
   ['커스텀 열로 전환', 'Zotero Style의 옛 열을 숨기고 이 플러그인의 열을 켭니다.'],
  ]) {
@@ -5570,7 +5824,7 @@ test('a journal travels to the phone in its own signature ink, and an unknown jo
 test('the file the phone reads carries the reading progress and the journal inks, and the setting still turns it off',async()=>{
  const {plugin,item,Z}=fixture();plugin.active=true;
  const written=new Map();
- plugin.io={writeUTF8:async(path,text)=>{written.set(path,text);},makeDirectory:async()=>{}};
+ plugin.io={writeUTF8:async(path,text)=>{written.set(path,text);},makeDirectory:async()=>{},exists:async path=>path==='/Users/test/Dropbox'};
  plugin.paths={join:(...parts)=>parts.join('/'),homeDir:'/Users/test'};
  const paper=item(1);paper.getAttachments=()=>[100];
  plugin.getSetting=key=>({shareLibraryFacts:true,audioFolder:''}[key]);
@@ -5612,14 +5866,939 @@ test('the reading history the old plugin left in notes is brought in once, and n
  assert.equal(await fresh.plugin.adoptLegacyReading({delay:0}),null);
 });
 
-test('the folder the phone and the car share is asked for once, and a settings store that has never heard of it does not take it down',()=>{
+test('the folder the phone and the car share is asked for once, and a settings store that has never heard of it does not take it down',async()=>{
  const {plugin}=fixture();
  plugin.paths={join:(...parts)=>parts.join('/'),homeDir:'/Users/test'};
+ plugin.io={exists:async path=>path==='/Users/test/Dropbox'};
  // The export runs on the save path. A throw here wrote no file at all and said nothing.
  plugin.getSetting=()=>{throw new Error('Unknown setting: audioFolder');};
- assert.equal(plugin.audioFolder(),'/Users/test/Dropbox/논문 음성');
+ assert.equal(await plugin.audioFolder(),'/Users/test/Dropbox/논문 음성');
  plugin.getSetting=key=>(key==='audioFolder'?'  /Volumes/Audio/papers  ':'');
- assert.equal(plugin.audioFolder(),'/Volumes/Audio/papers','what the reader asked for wins');
+ assert.equal(await plugin.audioFolder(),'/Volumes/Audio/papers','what the reader asked for wins');
  plugin.getSetting=()=>'';
- assert.equal(plugin.audioFolder(),'/Users/test/Dropbox/논문 음성');
+ assert.equal(await plugin.audioFolder(),'/Users/test/Dropbox/논문 음성');
+});
+
+test('columnMinWidth: 0 lets every column go down to the 30 px Zotero draws, a value becomes every column\'s floor as drawn', () => {
+  const {plugin, Z} = fixture();
+  // No setting: every column, a figure or a name, Zotero's own or this plugin's, may be dragged to
+  // 30 px as drawn (14 px of content and Zotero's 16 px of padding). What a narrow column leaves
+  // out is decided by what it holds, not by a floor that kept "읽는 중" from ever shrinking.
+  assert.equal(plugin.ownColumnFloor(), 0);
+  assert.equal(plugin.columnMinWidth('if'), 14);
+  assert.equal(plugin.columnMinWidth('oaCitedness'), 14);
+  assert.equal(plugin.columnMinWidth('tags'), 14);
+  assert.equal(plugin.columnFloor({dataKey: 'title', minWidth: 50}), 30);
+  assert.equal(plugin.columnFloor({dataKey: 'year'}), 30);
+  assert.equal(plugin.columnOptions('if', 'IF', '90').minWidth, 14);
+  // 40 px as drawn: 24 px of content plus Zotero's 16 px of padding, for the plugin's columns and Zotero's alike.
+  Z.Prefs.set('extensions.style-custom.columnMinWidth', 40, true);
+  assert.equal(plugin.ownColumnFloor(), 40);
+  assert.equal(plugin.columnMinWidth('if'), 24);
+  assert.equal(plugin.columnMinWidth('tags'), 24);
+  assert.equal(plugin.columnFloor({dataKey: 'title', minWidth: 50}), 40);
+  assert.equal(plugin.columnOptions('tags', '태그', '140').minWidth, 24);
+  // The one fixed column keeps its own width whatever the floor.
+  assert.equal(plugin.columnOptions('more', '', '28').minWidth, 28);
+  // Zotero draws no cell under 30 px, so a smaller number is read as 30.
+  Z.Prefs.set('extensions.style-custom.columnMinWidth', 12, true);
+  assert.equal(plugin.ownColumnFloor(), 30);
+  assert.equal(plugin.columnMinWidth('if'), 14);
+});
+
+test('fit all columns: every column goes to its content and the title takes the room that is left', async () => {
+  const {parseHTML} = await import('linkedom');
+  const {document, window} = parseHTML(`<html><body><div id="tbl" class="virtualized-table">
+    <div class="virtualized-table-header">
+      <div class="cell title"><span class="cell-text">Title</span></div>
+      <div class="cell if"><div class="resizer if"></div><span class="cell-text">IF</span></div>
+      <div class="cell year"><div class="resizer year"></div><span class="cell-text">Year</span></div>
+      <div class="cell more"><div class="resizer more"></div><span class="cell-text"></span></div>
+    </div>
+    <div class="virtualized-table-body"><div class="windowed-list"><div class="row">
+      <span class="cell title">A long title of a paper that nobody fits a column to</span>
+      <span class="cell if"><span class="fig">104.6</span></span>
+      <span class="cell year">2024</span>
+      <span class="cell more"></span>
+    </div></div></div>
+  </div></body></html>`);
+  const {plugin} = fixture();
+  const resized = [];
+  const columns = [{dataKey: 'title', minWidth: 50, primary: true}, {dataKey: 'if', minWidth: 20}, {dataKey: 'year', minWidth: 20}, {dataKey: 'more', minWidth: 28, fixedWidth: true, width: '28'}];
+  // What Zotero keeps: the widths the columns were given, here far wider than what they hold.
+  const given = {title: 300, if: 160, year: 180};
+  const tree = {props: {id: 'tbl'}, _getVisibleColumns: () => columns, _columns: {onResize: (widths, store) => { resized.push([widths, store]); Object.assign(given, widths); }}};
+  window.ZoteroPane = {itemsView: {tree}};
+  window.CSS = {escape: s => s};
+  plugin.storedWidths = () => new Map([['title', given.title], ['if', given.if], ['year', given.year], ['more', 28]]);
+  const createElementNS = document.createElementNS.bind(document);
+  document.createElementNS = (ns, tag) => tag === 'canvas' ? {getContext: () => ({font: '', measureText: text => ({width: text.length * 7})})} : createElementNS(ns, tag);
+  window.getComputedStyle = el => ({font: '13px sans-serif', overflow: 'visible', display: el.classList.contains('fig') ? 'block' : 'flex', flexGrow: '0', marginLeft: '0px', marginRight: '0px', paddingLeft: el.classList.contains('cell') ? '8px' : '0px', paddingRight: el.classList.contains('cell') ? '8px' : '0px'});
+  for (const key of ['title', 'if', 'year', 'more']) document.querySelector(`.virtualized-table-header .cell.${key}`).getBoundingClientRect = () => ({width: key === 'more' ? 28 : given[key]});
+  for (const cell of document.querySelectorAll('.virtualized-table-body .cell')) { Object.defineProperty(cell, 'clientWidth', {value: 160, configurable: true}); Object.defineProperty(cell, 'scrollWidth', {value: 160, configurable: true}); }
+  document.querySelector('.fig').getBoundingClientRect = () => ({width: 144});
+  Object.defineProperty(document.querySelector('.virtualized-table-body'), 'clientWidth', {value: 616, configurable: true});
+  const state = {listeners: []};
+  plugin.windows.set(window, state);
+  plugin.attachColumnFit(window, state);
+
+  const done = plugin.fitAllColumns(window);
+  assert.equal(done.fitted, 2, 'the two flexible columns beside the title; the fixed one is left alone');
+  // "104.6" is 35 px of text, 16 of cell padding and 16 of room: 67. "2024" needs 28 + 16 + 16 = 60,
+  // and the header word "Year" with its sort arrow (28 + 12 + 16 = 56) fits inside that.
+  assert.equal(given.if, 67);
+  assert.equal(given.year, 60);
+  // The list shows 600 px; 67 + 60 + 28 are taken, the title has the other 445 rather than its longest line.
+  assert.equal(given.title, 445);
+  assert.ok(!('more' in resized.at(-1)[0]), 'a fixed column is never given a width');
+  assert.equal(resized.at(-1)[1], true, 'and the layout is stored, so the next launch restores it');
+  assert.match(state.columnFit.last, /^all: 2 columns fitted, title 445/);
+
+  // Shift + double-click on any edge is the same fit; a plain double-click still fits one column.
+  Object.assign(given, {title: 300, if: 160, year: 180});
+  const shifted = new window.Event('dblclick', {bubbles: true}); shifted.shiftKey = true;
+  document.querySelector('.resizer.year').dispatchEvent(shifted);
+  assert.deepEqual([given.if, given.year, given.title], [67, 60, 445]);
+
+  // In a window too narrow for them, the title keeps a readable width and the list rolls instead.
+  Object.defineProperty(document.querySelector('.virtualized-table-body'), 'clientWidth', {value: 316, configurable: true});
+  plugin.fitAllColumns(window);
+  assert.equal(given.title, 220);
+
+  // No item list (a window without one): said, not swallowed.
+  assert.throws(() => plugin.fitAllColumns({}), /문헌 목록을 찾지 못했습니다/);
+});
+
+/* ── Columns held at the width they were given (2026-12) ─────────────────────────────────
+   A reader's report: sorting changed the widths, dragging one edge moved every column, a
+   status column showing "읽는 중" would not go narrower, and a date column fitted to its time
+   as well as its day. */
+
+test('a stored width survives a sort: the 16 px Zotero 10 keeps back are put in once more', () => {
+  const {plugin} = fixture();
+  // Zotero 10 draws a column at the width it is handed and keeps that width less 16 px; it
+  // builds its columns again from what it kept whenever the list is sorted.
+  const calls = [];
+  const columns = [{dataKey: 'title', width: 284}, {dataKey: 'venue', width: 184}, {dataKey: 'year', width: 60, staticWidth: true},
+    {dataKey: 'more', width: 28, fixedWidth: true}, {dataKey: 'tucked', width: 80, hidden: true}];
+  const zotero10 = {_columns: {getAsArray: () => columns,
+    onResize(widths, store) { calls.push([{...widths}, !!store]); if (store) for (const c of columns) if (c.dataKey in widths && !c.hidden) c.width = widths[c.dataKey] - 16; }}};
+  assert.equal(plugin.applyWidths(zotero10, {title: 320, venue: 180, tucked: 100}, true), true);
+  // Stored as given, stored once more with the difference added, then drawn at what was asked.
+  assert.deepEqual(calls, [[{title: 320, venue: 180, tucked: 100}, true], [{title: 336, venue: 196}, true], [{title: 320, venue: 180, tucked: 100}, false]]);
+  assert.deepEqual(columns.slice(0, 2).map(c => c.width), [320, 180], 'what Zotero keeps is what is on screen, so a rebuild changes nothing');
+  // A drag under way stores nothing: one call, as given.
+  calls.length = 0;
+  assert.equal(plugin.applyWidths(zotero10, {venue: 150}), true);
+  assert.deepEqual(calls, [[{venue: 150}, false]]);
+  // Zotero 7 to 9 keep the width they are given: stored once and nothing more.
+  const kept = [{dataKey: 'title', width: 300}], older = [];
+  plugin.applyWidths({_columns: {getAsArray: () => kept, onResize(widths, store) { older.push([{...widths}, !!store]); if (store) kept[0].width = widths.title; }}}, {title: 320}, true);
+  assert.deepEqual(older, [[{title: 320}, true]]);
+  // A difference that is not the padding (a width Zotero would not take) is not chased.
+  const refused = [{dataKey: 'title', width: 300}], third = [];
+  plugin.applyWidths({_columns: {getAsArray: () => refused, onResize(widths, store) { third.push([{...widths}, !!store]); if (store) refused[0].width = 120; }}}, {title: 320}, true);
+  assert.equal(third.length, 1);
+  // Nothing to set, or no list to set it on.
+  assert.equal(plugin.applyWidths(zotero10, {}, true), false);
+  assert.equal(plugin.applyWidths({}, {title: 1}), false);
+  assert.equal(plugin.applyWidths(null, {title: 1}), false);
+});
+
+test('a date and time is cut where the time begins, whatever language wrote it', () => {
+  const {plugin} = fixture();
+  const cut = text => plugin.splitStamp(text);
+  assert.deepEqual(cut('2026. 12. 16. 오후 7:20:11'), ['2026. 12. 16.', ' 오후 7:20:11']);
+  assert.deepEqual(cut('12/16/2026, 7:20:11 PM'), ['12/16/2026', ', 7:20:11 PM']);
+  assert.deepEqual(cut('16.12.2026, 19:20:11'), ['16.12.2026', ', 19:20:11']);
+  assert.deepEqual(cut('2026-12-16 19:20:11'), ['2026-12-16', ' 19:20:11']);
+  assert.deepEqual(cut('2026/12/16 午後7:20:11'), ['2026/12/16', ' 午後7:20:11']);
+  for (const text of ['2026. 12. 16. 오전 9:05:00', '12/16/2026, 7:20:11 PM', '16 Dec 2026, 19:20', '2026-12-16 19:20:11']) assert.equal(cut(text).join(''), text, 'the two parts are the text again');
+  // No time in it, no day before the time, or nothing at all: null, and the cell stays as it is.
+  for (const text of ['2026. 12. 16.', '2026-12-16', '오후 7:20', '7:20:11', '', null, undefined]) assert.equal(cut(text), null);
+});
+
+test('one of Zotero\'s own date cells is drawn as the day and the time, so a narrow column can leave the time out', async () => {
+  const {parseHTML} = await import('linkedom');
+  const {document} = parseHTML('<html><body><span class="cell dateAdded">2026. 12. 16. 오후 7:20:11</span><span class="cell dateModified">2026. 12. 16.</span><span class="cell accessDate"><span>2026. 12. 16. 오후 7:20:11</span></span><span class="cell lastRead"></span></body></html>');
+  const {plugin} = fixture();
+  const cell = document.querySelector('.dateAdded');
+  assert.equal(plugin.paintStamp(cell), true);
+  assert.deepEqual([...cell.children].map(node => [node.className, node.textContent]), [['sc-keep', '2026. 12. 16.'], ['sc-drop', ' 오후 7:20:11']]);
+  assert.equal(cell.textContent, '2026. 12. 16. 오후 7:20:11', 'the cell reads as before');
+  assert.equal(cell.title, '2026. 12. 16. 오후 7:20:11', 'and the whole stamp is the tooltip');
+  assert.equal(plugin.paintStamp(cell), false, 'a cell already drawn is left alone');
+  // No time in it, something other than plain text in it, or nothing in it: untouched.
+  for (const name of ['dateModified', 'accessDate', 'lastRead']) {
+    const other = document.querySelector('.' + name), before = other.innerHTML;
+    assert.equal(plugin.paintStamp(other), false);
+    assert.equal(other.innerHTML, before);
+  }
+  assert.equal(plugin.paintStamp(null), false);
+});
+
+test('the plugin\'s own status, date and citation cells mark the part a narrow column may leave out', async () => {
+  const {parseHTML} = await import('linkedom');
+  const {document, window} = parseHTML('<html><body></body></html>');
+  const {plugin} = fixture();
+  plugin.applyLocale(); // Korean, as the fixture's preference says
+  // linkedom's window is this process's own global object: the pane an earlier test put on it is still there.
+  window.ZoteroPane = {itemsView: {getRow: () => null}};
+  // "읽는 중": the circle stays, the word is the part that goes.
+  const status = plugin.renderCell('status', 0, '1', {}, document);
+  const [dot, word] = [...status.children];
+  assert.equal(dot.textContent, '◐'); assert.equal(dot.style.flex, 'none'); assert.notEqual(dot.className, 'sc-drop');
+  assert.equal(word.textContent, '읽는 중'); assert.equal(word.className, 'sc-drop');
+  // A stamp of the plugin's own: the day stays, the time goes; the whole of it is the tooltip.
+  const local = new Date(2026, 11, 16, 19, 20, 11), two = n => String(n).padStart(2, '0');
+  const stored = `${local.getUTCFullYear()}-${two(local.getUTCMonth() + 1)}-${two(local.getUTCDate())} ${two(local.getUTCHours())}:${two(local.getUTCMinutes())}:${two(local.getUTCSeconds())}`;
+  const added = plugin.renderCell('added', 0, stored, {}, document);
+  assert.deepEqual([...added.children].map(node => [node.className, node.textContent]), [['sc-keep', '2026-12-16'], ['sc-drop', ' 19:20']]);
+  assert.equal(added.title, '2026-12-16 19:20');
+  assert.equal(added.textContent, '2026-12-16 19:20');
+});
+
+test('a narrow status, date or citation column leaves out the word, the time or the bar for the whole column at once', async t => {
+  const {parseHTML} = await import('linkedom');
+  const {document, window} = parseHTML(`<html><head></head><body><div id="tbl" class="virtualized-table">
+    <div class="virtualized-table-header"></div><div class="virtualized-table-body"><div class="windowed-list"></div></div>
+  </div></body></html>`);
+  const {plugin, Z} = fixture();
+  plugin.applyLocale(); // Korean, as the fixture's preference says: the status word measured is "읽는 중"
+  plugin.featureColumns = new Map([['status', 'ext-status'], ['citations', 'ext-citations'], ['lastRead', 'ext-lastRead'], ['added', 'ext-added'], ['if', 'ext-if']]);
+  window.CSS = {escape: s => s};
+  let fontSize = '13px';
+  window.getComputedStyle = () => ({fontSize, fontFamily: 'sans-serif'});
+  // A browser measures text: 7 px a character here.
+  const createElementNS = document.createElementNS.bind(document);
+  document.createElementNS = (ns, tag) => tag === 'canvas' ? {getContext: () => ({font: '', measureText: text => ({width: String(text).length * 7})})} : createElementNS(ns, tag);
+  // The list's own clock, so the widths are the same whatever locale the test runs in. linkedom's
+  // window is this process's own global object, so the real clock is put back when the test ends.
+  const RealDate = Date;
+  t.after(() => { globalThis.Date = RealDate; });
+  window.Date = class extends RealDate { toLocaleString() { return this.getHours() < 12 ? '2028. 12. 28. 오전 10:58:58' : '2028. 12. 28. 오후 10:58:58'; } };
+  const tree = {props: {id: 'tbl'}}, state = {listeners: []};
+  const parts = key => { const found = plugin.compactWidths(window, state, tree, {dataKey: key}); return found && [found.kind, found.compact, found.full]; };
+  // The circle alone (7, the cell's 16 of padding and 1 to spare), or with "읽는 중" beside it.
+  assert.deepEqual(parts('ext-status'), ['status', 24, 57]);
+  // "8888. 88. 88." (13 characters), or with " 오후 88:88:88" as well (25).
+  assert.deepEqual(parts('dateAdded'), ['date', 108, 192]);
+  assert.deepEqual(parts('dateModified'), ['date', 108, 192]);
+  // The plugin's own stamps are written 2026-12-16 19:20.
+  assert.deepEqual(parts('ext-lastRead'), ['stamp', 87, 127]);
+  assert.deepEqual(parts('ext-added'), ['stamp', 87, 127]);
+  // The number (3.4 em), or the number and its bar.
+  assert.deepEqual(parts('ext-citations'), ['citations', 62, 81]);
+  // An IF figure to two places, "8.8" (or "13" for 12.8), and all of it, "88.8".
+  assert.deepEqual(parts('ext-if'), ['figure', 38, 45]);
+  // Any other column has nothing to leave out, and neither has "3시간 전".
+  assert.equal(parts('title'), null);
+  Z.Prefs.set('extensions.style-custom.dateDisplay', 'relative', true);
+  assert.equal(parts('ext-added'), null);
+  Z.Prefs.set('extensions.style-custom.dateDisplay', 'absolute', true);
+  // Worked out once for a font, and again when the font changes.
+  const first = plugin.compactWidths(window, state, tree, {dataKey: 'ext-status'});
+  assert.ok(plugin.compactWidths(window, state, tree, {dataKey: 'ext-status'}) === first);
+  fontSize = '15px';
+  assert.ok(plugin.compactWidths(window, state, tree, {dataKey: 'ext-status'}) !== first);
+  fontSize = '13px';
+
+  const visible = [{dataKey: 'title', primary: true}, {dataKey: 'ext-status'}, {dataKey: 'dateAdded'}, {dataKey: 'ext-citations'}, {dataKey: 'ext-if'}];
+  const tight = widths => plugin.tightColumns(window, state, tree, visible, new Map(Object.entries(widths)));
+  const css = () => document.getElementById('style-custom-columns').textContent;
+  assert.deepEqual(tight({title: 300, 'ext-status': 30, dateAdded: 110, 'ext-citations': 62, 'ext-if': 45}), ['ext-status', 'dateAdded', 'ext-citations']);
+  assert.match(css(), /#tbl \.virtualized-table-body \.cell\.ext-status \.sc-drop\{display:none!important\}/);
+  assert.match(css(), /#tbl \.virtualized-table-body \.cell\.dateAdded \.sc-drop\{display:none!important\}/);
+  assert.match(css(), /#tbl \.virtualized-table-body \.cell\.ext-citations \.sc-drop\{display:none!important\}/);
+  assert.ok(!/ext-if \.sc-drop/.test(css()), 'a column wide enough for all it holds has no rule');
+  assert.ok(!/title \.sc-drop/.test(css()), 'nor has one with nothing to leave out');
+  assert.match(css(), /flex-grow:0!important/, 'and every column is held at the width it was given, so a drag moves one column');
+  // Wide enough for all of it: the word, the time and the bar are back.
+  assert.deepEqual(tight({title: 300, 'ext-status': 57, dateAdded: 192, 'ext-citations': 81, 'ext-if': 45}), []);
+  assert.ok(!/sc-drop\{display:none/.test(css()));
+  // A pixel short of the whole is narrow.
+  assert.deepEqual(tight({title: 300, 'ext-status': 56, dateAdded: 192, 'ext-citations': 81, 'ext-if': 45}), ['ext-status']);
+  assert.deepEqual(state.columnLayout.tight, ['ext-status']);
+  assert.equal(document.querySelectorAll('#style-custom-columns').length, 1, 'one style element, written again');
+});
+
+test('a fit gives a status or date column one of its two widths: the part that matters first, all of it on the second double-click', async t => {
+  const {parseHTML} = await import('linkedom');
+  const {document, window} = parseHTML(`<html><head></head><body><div id="tbl" class="virtualized-table">
+    <div class="virtualized-table-header"><div class="cell title"><span class="cell-text">Title</span></div><div class="cell dateAdded"><div class="resizer dateAdded"></div><span class="cell-text">입력일</span></div><div class="cell venue"><div class="resizer venue"></div><span class="cell-text">Venue</span></div></div>
+    <div class="virtualized-table-body"><div class="windowed-list"><div class="row"><span class="cell dateAdded">2026. 12. 16. 오후 7:20:11</span></div></div></div>
+  </div></body></html>`);
+  const {plugin} = fixture();
+  const resized = [];
+  const columns = [{dataKey: 'title', minWidth: 50, primary: true}, {dataKey: 'dateAdded', minWidth: 20}, {dataKey: 'venue', minWidth: 20}];
+  const given = {title: 300, dateAdded: 260, venue: 120};
+  const tree = {props: {id: 'tbl'}, _getVisibleColumns: () => columns, _columns: {onResize: (widths, store) => { resized.push([{...widths}, !!store]); Object.assign(given, widths); }}};
+  window.ZoteroPane = {itemsView: {tree}};
+  window.CSS = {escape: s => s};
+  plugin.storedWidths = () => new Map(Object.entries(given));
+  const createElementNS = document.createElementNS.bind(document);
+  document.createElementNS = (ns, tag) => tag === 'canvas' ? {getContext: () => ({font: '', measureText: text => ({width: String(text).length * 7})})} : createElementNS(ns, tag);
+  window.getComputedStyle = () => ({font: '13px sans-serif', fontSize: '13px', fontFamily: 'sans-serif', overflow: 'visible', marginLeft: '0px', marginRight: '0px', paddingLeft: '0px', paddingRight: '0px'});
+  const RealDate = Date;
+  t.after(() => { globalThis.Date = RealDate; });
+  window.Date = class extends RealDate { toLocaleString() { return this.getHours() < 12 ? '2028. 12. 28. 오전 10:58:58' : '2028. 12. 28. 오후 10:58:58'; } };
+  for (const key of Object.keys(given)) document.querySelector(`.virtualized-table-header .cell.${key}`).getBoundingClientRect = () => ({width: given[key]});
+  Object.defineProperty(document.querySelector('.virtualized-table-body'), 'clientWidth', {value: 900, configurable: true});
+  const state = {listeners: []};
+  plugin.windows.set(window, state);
+  plugin.attachColumnFit(window, state);
+  // The edge at the right of the date column is the venue column's handle.
+  const fit = () => document.querySelector('.resizer.venue').dispatchEvent(new window.Event('dblclick', {bubbles: true}));
+  // 260 wide with the time showing: the first fit keeps the day (108), not the 192 the whole stamp takes.
+  fit();
+  assert.equal(given.dateAdded, 108);
+  assert.match(state.columnFit.last, /dateAdded: 260 → 108 \(tidy/);
+  assert.deepEqual(state.columnLayout.tight, ['dateAdded'], 'and the time is left out of every row');
+  // Once more on the same edge: the time as well.
+  fit();
+  assert.equal(given.dateAdded, 192);
+  assert.match(state.columnFit.last, /dateAdded: 108 → 192 \(open/);
+  assert.deepEqual(state.columnLayout.tight, []);
+  // And back.
+  fit();
+  assert.equal(given.dateAdded, 108);
+  assert.deepEqual([given.title, given.venue], [300, 120], 'no other column moved');
+  state.rollCleanup?.();
+});
+
+test('the clock the two tests above gave the list is not left on the process', () => {
+  assert.equal(Object.getPrototypeOf(Date.prototype), Object.prototype, 'Date is the real one again');
+});
+
+test('the title is the one column that gives and takes when the list itself gets narrower or wider', () => {
+  const {plugin} = fixture();
+  const applied = [], timers = [];
+  const visible = [{dataKey: 'title', primary: true, width: 400}, {dataKey: 'venue', width: 200}];
+  const tree = {props: {id: 'tbl'}, _getVisibleColumns: () => visible,
+    _columns: {onResize: (widths, store) => { applied.push([{...widths}, !!store]); for (const c of visible) if (c.dataKey in widths) c.width = widths[c.dataKey]; }}};
+  const win = {CSS: {escape: s => s}, ZoteroPane: {itemsView: {tree}}, setTimeout: (fn, ms) => { timers.push([fn, ms]); return timers.length; }, clearTimeout: id => { timers[id - 1] = null; }};
+  const state = {};
+  const widths = new Map([['title', 400], ['venue', 200]]);
+  const wanted = () => [...widths.values()].reduce((a, b) => a + b, 0);
+  const flex = (available, own = false) => plugin.flexTitle(win, state, tree, visible, widths, wanted(), available, own);
+  // The first look only notes how much room the title has.
+  assert.equal(flex(600), 0);
+  assert.equal(applied.length, 0);
+  // The list loses 80 px (a pane dragged wider): the title gives them up and the venue stays.
+  assert.equal(flex(520), -80);
+  assert.deepEqual(applied.at(-1), [{title: 320}, false]);
+  assert.deepEqual([...widths], [['title', 320], ['venue', 200]]);
+  // Far narrower: the title stops at a width that still reads and the list rolls for the rest.
+  assert.equal(flex(300), -100);
+  assert.equal(widths.get('title'), 220);
+  // Room again: a list that filled its width fills it again.
+  assert.equal(flex(700), 280);
+  assert.equal(widths.get('title'), 500);
+  // Kept a moment after the last change, once, with every column that can change.
+  assert.ok(applied.every(([, stored]) => !stored), 'nothing is stored while the list is still changing');
+  const live = timers.filter(Boolean);
+  assert.equal(live.length, 1, 'the earlier timers were cleared');
+  assert.equal(live[0][1], 300);
+  live[0][0]();
+  assert.deepEqual(applied.at(-1), [{title: 500, venue: 200}, true]);
+  // The reader's own drag is not made up for...
+  widths.set('title', 300);
+  assert.equal(flex(700, true), 0);
+  // ...and a list they left short of the edge stays short when there is more room.
+  const before = applied.length;
+  assert.equal(flex(800), 0);
+  assert.equal(widths.get('title'), 300);
+  assert.equal(applied.length, before);
+  // A title of fixed width, or no room at all, is never touched.
+  assert.equal(plugin.flexTitle(win, {}, tree, [{dataKey: 'title', primary: true, fixedWidth: true}], new Map([['title', 100]]), 100, 500, false), 0);
+  assert.equal(plugin.flexTitle(win, {}, tree, visible, widths, wanted(), 0, false), 0);
+});
+
+test('the right edge of the last column is a handle too, and an edge beside a fixed column moves the nearest column that can change', async () => {
+  const {parseHTML} = await import('linkedom');
+  const {document, window} = parseHTML(`<html><head></head><body><div id="tbl" class="virtualized-table">
+    <div class="virtualized-table-header"><div class="cell title"><span>Title</span></div><div class="cell venue"><div class="resizer venue"><div></div></div><span>Venue</span></div><div class="cell more"><div class="resizer more"><div></div></div></div><div class="cell journal"><div class="resizer journal"><div></div></div><span>Journal</span></div></div>
+    <div class="virtualized-table-body"><div class="windowed-list"></div></div>
+  </div></body></html>`);
+  const {plugin} = fixture();
+  const resized = [];
+  const columns = [{dataKey: 'title', minWidth: 50}, {dataKey: 'venue', minWidth: 20}, {dataKey: 'more', fixedWidth: true, width: '28'}, {dataKey: 'journal', minWidth: 40}];
+  const rules = {title: {flexBasis: '284px'}, venue: {flexBasis: '184px'}, more: {minWidth: '28px'}, journal: {flexBasis: '84px'}};
+  const tree = {props: {id: 'tbl'}, _getVisibleColumns: () => columns, _columns: {
+    onResize: (widths, store) => { resized.push([{...widths}, !!store]); for (const [k, w] of Object.entries(widths)) rules[k].flexBasis = (w - 16) + 'px'; },
+    _stylesheet: {sheet: {cssRules: [{style: rules.title}, {style: rules.venue}, {style: rules.more}, {style: rules.journal}]}}, _columnStyleMap: {title: 0, venue: 1, more: 2, journal: 3}}};
+  window.ZoteroPane = {itemsView: {tree}};
+  window.CSS = {escape: s => s};
+  // Where each header cell starts; the journal column, the last, ends at 628.
+  const size = {title: 300, venue: 200, more: 28, journal: 100}, left = {title: 0, venue: 300, more: 500, journal: 528};
+  for (const key of Object.keys(size)) document.querySelector(`.virtualized-table-header .cell.${key}`).getBoundingClientRect = () => ({width: size[key], left: left[key], right: left[key] + size[key]});
+  Object.defineProperty(document.querySelector('.virtualized-table-body'), 'clientWidth', {value: 900, configurable: true});
+  const state = {listeners: []};
+  plugin.attachColumnDrag(window, state);
+  const mouse = (type, clientX, target = document) => { const event = new window.Event(type, {bubbles: true, cancelable: true}); event.clientX = clientX; event.button = 0; target.dispatchEvent(event); return event; };
+  const header = document.querySelector('.virtualized-table-header'), root = document.getElementById('tbl');
+  const last = header.querySelector('.cell.journal');
+  // Over the last column's right edge the pointer says it can be dragged, and only there.
+  mouse('mousemove', 627, last);
+  assert.ok(root.classList.contains('sc-edge-end'));
+  mouse('mousemove', 560, last);
+  assert.ok(!root.classList.contains('sc-edge-end'));
+  // A press there drags the last column, which has no handle of its own on that side.
+  const down = mouse('mousedown', 629, last);
+  assert.ok(down.defaultPrevented, 'taken over, or the header would sort');
+  mouse('mousemove', 669);
+  assert.deepEqual(resized.at(-1), [{journal: 140}, false]);
+  mouse('mouseup', 669);
+  assert.deepEqual(resized.at(-1), [{title: 300, venue: 200, journal: 140}, true], 'stored with every column that can change; the fixed one is never given a width');
+  assert.equal(state.columnDrag.last, 'journal: 100 → 140');
+  size.journal = 140;
+  // A press in the middle of a header cell is no drag: Zotero sorts as before.
+  assert.ok(!mouse('mousedown', 400, header.querySelector('.cell.venue')).defaultPrevented);
+  // The handle between the fixed column and the journal belongs to the venue, the nearest column before it that can change.
+  mouse('mousedown', 528, header.querySelector('.resizer.journal div')); mouse('mousemove', 508); mouse('mouseup', 508);
+  assert.deepEqual(resized.at(-1), [{title: 300, venue: 180, journal: 140}, true]);
+  assert.equal(state.columnDrag.last, 'venue: 200 → 180');
+  // When the last column is the fixed one, its edge is no handle.
+  columns.push(columns.splice(2, 1)[0]);
+  assert.equal(plugin.trailingEdge(window, tree, {target: header.querySelector('.cell.more'), clientX: 528}), -1);
+  assert.ok(!mouse('mousedown', 528, header.querySelector('.cell.more')).defaultPrevented);
+});
+
+test('a column of static width (the year) is read from its min-width rule, so a drag of it is seen while it is under way', () => {
+  const {plugin} = fixture();
+  const rules = {title: {flexBasis: 'calc(var(--extra-width, 0px) + 276px)'}, year: {minWidth: 'calc(var(--extra-width, 0px) + 72px)'}};
+  const columns = [{dataKey: 'title', width: 284}, {dataKey: 'year', staticWidth: true, width: 60}];
+  const tree = {firstColumnExtraWidth: 24, _getVisibleColumns: () => columns,
+    _columns: {_stylesheet: {sheet: {cssRules: [{style: rules.title}, {style: rules.year}]}}, _columnStyleMap: {title: 0, year: 1}}};
+  const read = () => Object.fromEntries(plugin.storedWidths({CSS: {escape: s => s}}, tree));
+  assert.deepEqual(read(), {title: 300, year: 72}, 'the rule, not the 60 Zotero still keeps');
+  rules.year.minWidth = '60px';
+  assert.equal(read().year, 60);
+  delete rules.year.minWidth;
+  assert.equal(read().year, 60, 'without a rule, the width Zotero stores');
+});
+
+test('the column highlight under the pointer is off unless the reader turns it on', async () => {
+  const {plugin, Z} = fixture();
+  assert.equal(plugin.getSetting('hoverColumn'), false);
+  const schema = (await import('../src/settings-schema.js')).default.schema.settings;
+  assert.equal(schema.find(row => row.key === 'hoverColumn').default, false);
+  const {readFileSync} = await import('node:fs');
+  assert.match(readFileSync(new URL('../prefs.js', import.meta.url), 'utf8'), /pref\("extensions\.style-custom\.hoverColumn", false\);/, 'the shipped default says the same, or Zotero would answer true');
+  Z.Prefs.set('extensions.style-custom.hoverColumn', true, true);
+  assert.equal(plugin.getSetting('hoverColumn'), true);
+});
+
+/* ── Affiliations a reader can ask for where they look for them (2026-12) ────────────── */
+
+test('looking up affiliations asks again for the papers given and says in one line what came back', async () => {
+  const {plugin, item} = fixture();
+  plugin.applyLocale(); // Korean, as the fixture's preference says
+  const said = [], asked = [], progress = [];
+  plugin.say = (win, message, options) => { said.push([message, options]); };
+  plugin.showBackfillProgress = (win, stage, done, total) => progress.push([stage, done, total]);
+  let report = {asked: 2, found: 2, noDOI: 0, missing: 1, already: 0, references: 40, errors: 0, institutions: 3};
+  plugin.sweepPaperWorks = async (papers, options) => { asked.push([papers.map(p => p.id), options.refetch]); options.onProgress?.(0, papers.length); return report; };
+  const a = item(1), b = item(2), attachment = {...item(3), isRegularItem: () => false};
+  const win = {};
+  assert.equal(await plugin.lookupAffiliations(win, [a, b, attachment]), report);
+  assert.deepEqual(asked, [[[1, 2], true]], 'only the papers, and asked again whatever an earlier answer said');
+  assert.deepEqual(progress, [['works', 0, 2]]);
+  assert.deepEqual(said[0], ['소속 조회: 2편 확인 · 기관 3곳 · OpenAlex에 없음 1', {error: false}]);
+  // Nothing found because nothing has a DOI: the line says what to do about it.
+  report = {found: 0, institutions: 0, missing: 0, noDOI: 2, errors: 0};
+  await plugin.lookupAffiliations(win, [a, b]);
+  assert.deepEqual(said[1], ['소속 조회: 0편 확인 · 기관 0곳 · DOI 없음 2\n소속은 DOI로 찾습니다. 문헌의 DOI 칸을 채운 뒤 다시 조회하세요.', {error: false}]);
+  // A lookup that failed outright is an error; one that failed in part is a report.
+  report = {found: 0, institutions: 0, missing: 0, noDOI: 0, errors: 2};
+  await plugin.lookupAffiliations(win, [a]);
+  assert.deepEqual(said[2], ['소속 조회: 0편 확인 · 기관 0곳 · 조회 실패 2', {error: true}]);
+  report = {found: 1, institutions: 1, missing: 0, noDOI: 1, errors: 1};
+  await plugin.lookupAffiliations(win, [a]);
+  assert.deepEqual(said[3], ['소속 조회: 1편 확인 · 기관 1곳 · DOI 없음 1 · 조회 실패 1', {error: false}]);
+  // Nothing to look up: said, not swallowed.
+  await assert.rejects(plugin.lookupAffiliations(win, []), /문헌을 먼저 선택하세요/);
+  await assert.rejects(plugin.lookupAffiliations(win, [attachment]), /문헌을 먼저 선택하세요/);
+  await assert.rejects(plugin.lookupAffiliations(win, null), /문헌을 먼저 선택하세요/);
+  assert.equal(asked.length, 4);
+});
+
+test('the affiliation report reads in English part by part: the line as a whole is in no table', async () => {
+  const {plugin, item} = fixture();
+  const I18N = require('../src/i18n.js'), Strings = require('../src/strings.js');
+  const table = I18N._table(), chosen = I18N.locale();
+  I18N.load(Strings.en); I18N.use('en-US');
+  const held = plugin.i18n;
+  plugin.i18n = I18N;
+  try {
+    const said = [];
+    plugin.say = (win, message) => { said.push(message.split('\n').map(line => plugin.t(line)).join('\n')); };
+    plugin.showBackfillProgress = () => {};
+    plugin.sweepPaperWorks = async () => ({found: 12, institutions: 5, missing: 3, noDOI: 2, errors: 1});
+    await plugin.lookupAffiliations({}, [item(1)]);
+    assert.equal(said[0], 'Affiliation lookup: 12 papers checked · 5 institutions · not in OpenAlex 3 · no DOI 2 · lookup failed 1');
+    plugin.sweepPaperWorks = async () => ({found: 0, institutions: 0, missing: 0, noDOI: 1, errors: 0});
+    await plugin.lookupAffiliations({}, [item(1)]);
+    assert.ok(!/[가-힣]/.test(said[1]), said[1]);
+    assert.match(said[1], /\nAffiliations are found by DOI\./);
+  }
+  finally { plugin.i18n = held; I18N.load(table); I18N.use(chosen); }
+});
+
+test('the right-click menu offers the library fill and the affiliation lookup at its top level, each with a tooltip', () => {
+  const source = require('node:fs').readFileSync(new URL('../src/runtime.js', import.meta.url), 'utf8');
+  // A reader looked for "빈 칸 채우기" on a right-click and did not find it two levels down.
+  assert.match(source, /action\("빈 칸 채우기",fillAll,body,"fill","[^"]{10,}"\)/);
+  assert.match(source, /action\("소속·교신 기관 조회",\(\)=>this\.lookupAffiliations\(win,this\.selected\(win\)\),body,"authors","[^"]{10,}"\)/);
+  assert.match(source, /action\("라이브러리 빈 칸 채우기",fillAll,upkeep,"fill","[^"]{10,}"\)/);
+  // An empty institution cell says where the lookup is, in words that match the menu.
+  assert.ok(source.split('이 칸을 오른쪽 클릭 → 소속 조회, 또는 Zotelier → 빈 칸 채우기').length - 1 >= 3);
+  assert.ok(!source.includes('정리 › 관계 그래프 → 인용 목록 가져오기'), 'the old directions led nowhere a reader would look');
+});
+
+/* ── A start that does not index ninety thousand journals twice (2026-12) ────────────── */
+
+test('the journal index is built when it is first asked for, once; start() builds the one that counts', () => {
+  const Journals = require('../src/journals.js');
+  const {create, building} = Journals;
+  let builds = 0;
+  // Asked for in one piece, or taken a step at a time by a start: either is one build.
+  Journals.create = (...args) => { builds++; return create(...args); };
+  Journals.building = (...args) => { builds++; return building(...args); };
+  try {
+    const {plugin} = fixture();
+    assert.equal(builds, 0, 'making the runtime builds nothing');
+    plugin.catalog = [{title: 'Nature', aliases: [], issns: ['0028-0836'], impactFactor: 56.1, year: 2025, checkedAt: '2026-09-13', sourceURL: 'https://www.nature.com/nature/journal-impact', evidence: 'Verified JIF'}];
+    // What start() does: one build, with the reader's cached journals offered as well.
+    plugin.rebuildJournals();
+    assert.equal(builds, 1, 'the only build of a start');
+    const index = plugin.journals;
+    assert.ok(plugin.journals === index, 'and asking again builds nothing');
+    assert.equal(builds, 1);
+    assert.equal(index.lookup({getField: field => (field === 'publicationTitle' ? 'Nature' : '')}).impactFactor, 56.1);
+    // Asked for before any start (the tests do, a preference pane might): built then, once.
+    const {plugin: early} = fixture();
+    early.catalog = plugin.catalog;
+    assert.equal(early.journals.lookup({getField: field => (field === 'ISSN' ? '0028-0836' : '')}).title, 'Nature');
+    assert.ok(early.journals === early.journals);
+    assert.equal(builds, 2);
+    // Still an ordinary property to whoever sets it.
+    const mine = {lookup: () => null};
+    early.journals = mine;
+    assert.ok(early.journals === mine);
+    assert.ok(Object.keys(early).includes('journals'));
+  }
+  finally { Object.assign(Journals, {create, building}); }
+});
+
+test('a catalog that carries no quartile or rank is not indexed for the IF cell: the first paint of the list does not pay for an answer that is always none', async () => {
+  const {parseHTML} = await import('linkedom');
+  const {document, window} = parseHTML('<html><body></body></html>');
+  const {plugin, item} = fixture();
+  const ref = item(1);
+  const getField = ref.getField.bind(ref);
+  ref.getField = name => name === 'publicationTitle' ? 'Journal of Thermophilic Enzyme Engineering' : getField(name);
+  window.ZoteroPane = {itemsView: {getRow: () => ({ref})}};
+  plugin.displayValue = key => ({if: '56.1'})[key] || '';
+  let indexed = 0;
+  const index = plugin._jcrIndex.bind(plugin);
+  plugin._jcrIndex = catalog => { indexed++; return index(catalog); };
+  // The shipped OpenAlex table: ninety thousand journals, none with a standing.
+  const none = {journals: [{title: 'Journal of Thermophilic Enzyme Engineering', issns: ['0028-0836']}, {title: 'B', issns: [], categoryMetrics: []},
+    {title: 'C', issns: [], categoryMetrics: [{categoryKey: 'X', quartile: null, rank: null}]}]};
+  assert.equal(plugin._jcrHasStanding(none), false);
+  plugin.jcrCatalog = none;
+  let cell = plugin.renderCell('if', 0, '', {}, document);
+  assert.match(cell.title, /IF 56\.1/);
+  assert.doesNotMatch(cell.title, /Q\d/);
+  assert.equal(indexed, 0, 'nothing was indexed to say so');
+  // The journal is still found by anything that asks for it by name: only the IF cell's question is skipped.
+  assert.equal(plugin._jcrMatch(none, 'Unlisted', ['0028-0836']).title, 'Journal of Thermophilic Enzyme Engineering');
+  // A catalog with one standing anywhere is asked, as before.
+  const some = {journals: [{title: 'Journal of Thermophilic Enzyme Engineering', issns: []},
+    {title: 'B', issns: [], categoryMetrics: [{categoryKey: 'X', quartile: 2, rank: null}]}]};
+  assert.equal(plugin._jcrHasStanding(some), true);
+  indexed = 0; plugin.jcrCatalog = some;
+  cell = plugin.renderCell('if', 0, '', {}, document);
+  assert.equal(indexed, 1);
+  assert.doesNotMatch(cell.title, /Q\d/, 'this journal has no standing of its own');
+  assert.equal(plugin._jcrHasStanding(null), false);
+  assert.equal(plugin._jcrHasStanding({}), false);
+});
+
+test('the corresponding author has a column of their own: the name, muted when only assumed, and a count of the others', async () => {
+  const {parseHTML} = await import('linkedom');
+  const {document, window} = parseHTML('<html><body></body></html>');
+  const {plugin, item} = fixture();
+  await plugin.start({id:'custom',version:'0.4',rootURI:'file:///custom/'});
+  const ref = item(1);
+  window.ZoteroPane = {itemsView: {getRow: () => ({ref})}};
+  const labels = Object.fromEntries(plugin.columnDefinitions.map(([key, label]) => [key, label]));
+  assert.equal(labels.correspondingAuthor, '교신 저자');
+  assert.equal(plugin.columnOptions('correspondingAuthor', '교신 저자', '150').hidden, true, 'hidden until asked for, like the institution columns');
+
+  // Nothing looked up yet: a dash that says how to look it up, and nothing to sort by.
+  assert.equal(plugin.value('correspondingAuthor', ref), '');
+  let cell = plugin.renderCell('correspondingAuthor', 0, '', {}, document);
+  assert.equal(cell.textContent, '—');
+  assert.match(cell.title, /소속 조회/);
+
+  const people = [
+    {id: 'A1', name: 'Sheila Ingemann Jensen', institution: 'DTU', ror: 'dtu', country: 'DK', corresponding: false, position: 'first'},
+    {id: 'A2', name: 'M Middle', institution: '', ror: '', country: '', corresponding: false, position: 'middle'},
+    {id: 'A3', name: 'P I Boss', institution: 'MIT', ror: 'mit', country: 'US', corresponding: true, position: 'last'}];
+  plugin.cache.works = {[plugin.identity(ref)]: {people}};
+  plugin.cache.institutions = {dtu: {ror: 'dtu', name: 'Technical University of Denmark', hIndex: 640}, mit: {ror: 'mit', name: 'MIT', hIndex: 2281}};
+  // The flagged author by name. The sort key is the name and nothing else, so one group's papers stand together.
+  assert.equal(plugin.value('correspondingAuthor', ref), 'P I Boss');
+  cell = plugin.renderCell('correspondingAuthor', 0, '', {}, document);
+  assert.equal(cell.textContent, 'P I Boss');
+  assert.doesNotMatch(cell.firstChild.getAttribute('style'), /color|opacity/, 'a flagged author is drawn in the list\'s own ink');
+  assert.equal(cell.title, '교신저자 P I Boss · MIT (US)\n국제 공동연구');
+
+  // Nobody flagged: the last author stands in, muted, and the tooltip says which rule was used.
+  people[2].corresponding = false;
+  cell = plugin.renderCell('correspondingAuthor', 0, '', {}, document);
+  assert.equal(cell.textContent, 'P I Boss');
+  assert.match(cell.firstChild.getAttribute('style'), /opacity:\s*\.72/, 'an assumed one is the same ink, lighter');
+  assert.doesNotMatch(cell.firstChild.getAttribute('style'), /color/, 'and no fixed grey, which a selected row would hide');
+  assert.match(cell.title, /^교신저자 P I Boss · MIT \(US\)\n교신저자 표시가 없어 마지막 저자를 교신저자로 간주했습니다\./);
+
+  // Several corresponding authors: the one the institution column draws, how many more, and all of them in the tooltip.
+  for (const person of people) person.corresponding = true;
+  assert.equal(plugin.value('correspondingAuthor', ref), 'M Middle');
+  cell = plugin.renderCell('correspondingAuthor', 0, '', {}, document);
+  assert.equal(cell.textContent, 'M Middle+2');
+  assert.equal(cell.children[1].textContent, '+2');
+  assert.equal(cell.title, ['교신저자 Sheila Ingemann Jensen · Technical University of Denmark (DK)', '교신저자 M Middle · 소속 미상',
+    '교신저자 P I Boss · MIT (US)', '1저자가 교신저자를 겸합니다.', '국제 공동연구'].join('\n'));
+
+  // The first author answers alone: the same name as the first author, as the institution column names the same lab again.
+  people.splice(1);
+  assert.equal(plugin.value('correspondingAuthor', ref), 'Sheila Ingemann Jensen');
+  cell = plugin.renderCell('correspondingAuthor', 0, '', {}, document);
+  assert.equal(cell.textContent, 'Sheila Ingemann Jensen');
+  assert.equal(cell.children.length, 1);
+});
+
+test('the phone\'s folder is the one the bridge bakes into: OneDrive on a Windows PC without Dropbox, Music with no sync folder, no Dropbox is ever made, and a Mac\'s iCloud Drive is never looked into',async()=>{
+ const {plugin,Z}=fixture();plugin.active=true;
+ const there=new Set(['C:\\Users\\t\\OneDrive']),made=[],written=new Map(),asked=[];
+ plugin.io={exists:async path=>{asked.push(path);return there.has(path);},makeDirectory:async path=>{made.push(path);},writeUTF8:async(path,text)=>{written.set(path,text);}};
+ plugin.paths={join:(...parts)=>parts.join('\\'),homeDir:'C:\\Users\\t'};
+ plugin.Services={env:{get:name=>name==='OneDrive'?'C:\\Users\\t\\OneDrive':''}};
+ Z.isWin=true;Z.isMac=false;
+ plugin.getSetting=()=>'';
+ // The bridge's own order (bridge/ai-bridge.mjs audioOut): Dropbox, then OneDrive, then iCloud Drive, else Music.
+ assert.equal(await plugin.audioFolder(),'C:\\Users\\t\\OneDrive\\논문 음성');
+ there.add('C:\\Users\\t\\Dropbox');
+ assert.equal(await plugin.audioFolder(),'C:\\Users\\t\\Dropbox\\논문 음성','a Dropbox that is there comes first, as in the bridge');
+ there.clear();there.add('C:\\Users\\t\\iCloudDrive');
+ assert.equal(await plugin.audioFolder(),'C:\\Users\\t\\iCloudDrive\\논문 음성');
+ there.clear();
+ assert.equal(await plugin.audioFolder(),'C:\\Users\\t\\Music\\논문 음성','no sync folder: Music, as the bridge');
+ // The file itself lands in OneDrive, and no Dropbox folder is made on the way there.
+ there.add('C:\\Users\\t\\OneDrive');
+ plugin.getSetting=key=>({shareLibraryFacts:true,audioFolder:''}[key]);
+ plugin.readingFacts=async()=>({});
+ plugin.factTools={libraryFacts:()=>({v:2,papers:{1:{impactFactor:50}},journals:{}})};
+ plugin.factsAt=0;plugin.shareFacts({items:{}});
+ await new Promise(resolve=>setTimeout(resolve,20));
+ assert.deepEqual(made,['C:\\Users\\t\\OneDrive\\논문 음성']);
+ assert.deepEqual([...written.keys()],['C:\\Users\\t\\OneDrive\\논문 음성\\library.json']);
+ assert.ok(!made.concat([...written.keys()]).some(path=>/Dropbox/.test(path)),'no Dropbox that nothing syncs');
+ // macOS: Dropbox when it is there, else Music. Zotero never opens iCloud Drive, where macOS can ask for permission in a window.
+ Z.isWin=false;Z.isMac=true;
+ plugin.paths={join:(...parts)=>parts.join('/'),homeDir:'/Users/t'};
+ plugin.getSetting=()=>'';
+ there.clear();there.add('/Users/t/Library/Mobile Documents/com~apple~CloudDocs');there.add('/Users/t/OneDrive');
+ asked.length=0;
+ assert.equal(await plugin.audioFolder(),'/Users/t/Music/논문 음성','neither iCloud Drive nor OneDrive on macOS');
+ assert.deepEqual(asked,['/Users/t/Dropbox'],'only Dropbox is looked for');
+ there.add('/Users/t/Dropbox');
+ assert.equal(await plugin.audioFolder(),'/Users/t/Dropbox/논문 음성');
+});
+
+test('the settings say where the data lives with the folder\'s own separator, so a Windows path has no \'/\' in it',()=>{
+ const {plugin,Z}=fixture();
+ Z.DataDirectory={dir:'C:\\Users\\t\\Zotero'};
+ assert.equal(plugin.getSettingsStatus().storagePath,'C:\\Users\\t\\Zotero\\style-custom.json');
+ Z.DataDirectory={dir:'/Users/t/Zotero/'};
+ assert.equal(plugin.getSettingsStatus().storagePath,'/Users/t/Zotero/style-custom.json');
+ Z.DataDirectory=undefined;
+ assert.equal(plugin.getSettingsStatus().storagePath,'Zotero 데이터 폴더/style-custom.json');
+});
+
+/* ---- a narrow column keeps its header's name whole and its figures whole -------------------------- */
+const narrowList = async () => {
+  const {parseHTML} = await import('linkedom');
+  const {document, window} = parseHTML(`<html><head></head><body><div id="tbl" class="virtualized-table">
+    <div class="virtualized-table-header"></div><div class="virtualized-table-body"><div class="windowed-list"></div></div>
+  </div></body></html>`);
+  window.CSS = {escape: s => s};
+  window.getComputedStyle = () => ({fontSize: '13px', fontFamily: 'sans-serif'});
+  // A browser measures text: 7 px a character here.
+  const createElementNS = document.createElementNS.bind(document);
+  document.createElementNS = (ns, tag) => tag === 'canvas' ? {getContext: () => ({font: '', measureText: text => ({width: String(text).length * 7})})} : createElementNS(ns, tag);
+  return {document, window};
+};
+
+test('a column header too narrow for its name shows a shorter name, then an icon, never a cut one ("교…", "읽…", "상"); the whole name is its tooltip', async () => {
+  const {document, window} = await narrowList();
+  const {plugin, Z} = fixture();
+  await plugin.start({id: 'custom', version: '0.4', rootURI: 'file:///custom/'});
+  const R = plugin.constructor;
+  // Zotero draws a plugin's header from htmlLabel: the name, the short name and the icon, the last two hidden.
+  const time = plugin.columnOptions('time', '읽은 시간', '120');
+  assert.equal(time.label, '읽은 시간', 'the name the column picker lists');
+  assert.equal(time.htmlLabel, '<span class="sc-hl" title="읽은 시간"><span class="sc-hl-full">읽은 시간</span><span class="sc-hl-short" style="display:none">시간</span><span class="sc-hl-icon" data-icon="clock" style="display:none"></span></span>');
+  assert.match(plugin.columnOptions('status', '상태', '100').htmlLabel, /<span class="sc-hl-full">상태<\/span><span class="sc-hl-icon" data-icon="status"/, 'a two-letter name goes to its icon');
+  assert.equal(plugin.columnOptions('if', 'IF', '90').htmlLabel, undefined, 'IF needs neither');
+  assert.doesNotMatch(plugin.columnOptions('correspondingAuthor', '교신 저자', '150').htmlLabel, /sc-hl-short/, 'not a second header that reads 교신');
+  assert.match(plugin.columnHead('time', 'A & <B> "C"'), /title="A &amp; &lt;B&gt; &quot;C&quot;"><span class="sc-hl-full">A &amp; &lt;B&gt; &quot;C&quot;<\/span>/, 'well-formed markup: the main window parses it as XML');
+  // Every column of the list has a short form or an icon, and every icon is drawn.
+  for (const [key] of plugin.columnDefinitions) if (!['if', 'more'].includes(key)) assert.ok(R.COLUMN_HEADS[key], key);
+  for (const [key, spec] of Object.entries(R.COLUMN_HEADS)) assert.ok(!spec.icon || R.COLUMN_ICONS[spec.icon], key);
+  const url = plugin.columnIconURL('clock');
+  assert.ok(url.startsWith('data:image/svg+xml,'));
+  assert.match(decodeURIComponent(url.slice(19)), /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 16 16"[^>]*><circle /);
+
+  // Which one shows, at the width each column has (7 px a character, 16 of padding, 12 for the sort arrow).
+  plugin.featureColumns = new Map([['time', 'ext-time'], ['status', 'ext-status'], ['correspondingInstitution', 'ext-ci'], ['if', 'ext-if']]);
+  const tree = {props: {id: 'tbl'}}, state = {listeners: []};
+  const visible = [{dataKey: 'title', primary: true}, {dataKey: 'ext-time'}, {dataKey: 'ext-status'}, {dataKey: 'ext-ci', sortDirection: 1}, {dataKey: 'ext-if'}];
+  const css = () => document.getElementById('style-custom-columns').textContent;
+  plugin.tightColumns(window, state, tree, visible, new Map(Object.entries({title: 300, 'ext-time': 45, 'ext-status': 29, 'ext-ci': 40, 'ext-if': 45})));
+  assert.deepEqual(state.columnLayout.heads, {'ext-time': 'short', 'ext-status': 'icon', 'ext-ci': 'icon'}, '읽은 시간 is 시간; 상태 and 교신 기관 (sorted by) are their icons');
+  assert.match(css(), /#tbl \.virtualized-table-header \.cell\.ext-time \.sc-hl-full\{display:none!important\}#tbl \.virtualized-table-header \.cell\.ext-time \.sc-hl-short\{display:inline!important\}/);
+  assert.match(css(), /#tbl \.virtualized-table-header \.cell\.ext-status \.sc-hl-icon\{display:inline-block!important\}#tbl \.virtualized-table-header \.cell\.ext-status\{padding-inline:0!important\}/, 'an icon is centred in its cell');
+  assert.match(css(), /#tbl \.sc-hl-icon\{width:12px;height:12px;flex:none;background-color:currentColor;/, 'in the header\'s own ink');
+  assert.match(css(), /#tbl \.sc-hl-icon\[data-icon="status"\]\{mask-image:url\("data:image\/svg\+xml,/);
+  assert.match(css(), /\[data-icon="building"\]/);
+  assert.doesNotMatch(css(), /\[data-icon="clock"\]/, 'only the icons shown');
+  // Room again: the names.
+  plugin.tightColumns(window, state, tree, visible, new Map(Object.entries({title: 300, 'ext-time': 60, 'ext-status': 40, 'ext-ci': 70, 'ext-if': 45})));
+  assert.deepEqual(state.columnLayout.heads, {});
+  assert.doesNotMatch(css(), /sc-hl/);
+  // In English, the English short names (the dictionary's "Add" or "read" would not do).
+  Z.Prefs.set('extensions.style-custom.language', 'en-US', true);
+  plugin.applyLocale();
+  assert.match(plugin.columnOptions('time', '읽은 시간', '120').htmlLabel, /<span class="sc-hl-full">Time read<\/span><span class="sc-hl-short" style="display:none">Time<\/span>/);
+  assert.match(plugin.columnOptions('lastRead', '마지막 읽음', '130').htmlLabel, /sc-hl-short" style="display:none">Read</);
+  assert.doesNotMatch(plugin.columnOptions('added', '추가일', '130').htmlLabel, /sc-hl-short/, '"Added" is already short');
+});
+
+test('a narrow IF column shows "13" for 12.8, never "12.€"; the cell\'s text is still the whole figure, and a fit opens it to show it', async () => {
+  const {document, window} = await narrowList();
+  const {plugin, item} = fixture();
+  plugin.applyLocale();
+  const ref = item(1);
+  window.ZoteroPane = {itemsView: {getRow: () => ({ref}), selection: {isSelected: () => false}}};
+  let figure = '12.8';
+  plugin.displayValue = key => key === 'if' ? figure : '';
+  const draw = () => plugin.renderCell('if', 0, figure, {}, document);
+  let cell = draw();
+  assert.equal(cell.textContent, '12.8');
+  const number = cell.querySelector('[data-short]');
+  assert.equal(number.getAttribute('data-short'), '13');
+  assert.equal(number.querySelector('.sc-drop').textContent, '12.8', 'the part a narrow column leaves out');
+  figure = '5.1'; cell = draw();
+  assert.equal(cell.querySelector('[data-short]'), null, 'under ten, the figure is already short');
+  assert.equal(cell.textContent, '5.1');
+  figure = '9.96'; cell = draw();
+  assert.equal(cell.querySelector('[data-short]').getAttribute('data-short'), '10');
+  // The rule that puts the short figure in its place.
+  plugin.featureColumns = new Map([['if', 'ext-if']]);
+  const tree = {props: {id: 'tbl'}}, state = {listeners: []};
+  const visible = [{dataKey: 'title', primary: true}, {dataKey: 'ext-if'}];
+  assert.deepEqual(plugin.tightColumns(window, state, tree, visible, new Map(Object.entries({title: 300, 'ext-if': 38}))), ['ext-if']);
+  const css = document.getElementById('style-custom-columns').textContent;
+  assert.match(css, /#tbl \.virtualized-table-body \.cell\.ext-if \.sc-drop\{display:none!important\}#tbl \.virtualized-table-body \.cell\.ext-if \[data-short\]::after\{content:attr\(data-short\)\}/);
+  // A column fitted to "12.8" (44 here) is wide enough for it: a pixel of slack, so a fit never leaves "13".
+  assert.deepEqual(plugin.tightColumns(window, state, tree, visible, new Map(Object.entries({title: 300, 'ext-if': 44}))), []);
+  assert.equal(plugin.compactWidths(window, state, tree, {dataKey: 'ext-if'}).measure, true, 'a fit still measures the rows');
+});
+
+test('a fit measures a narrow column\'s rows by what they hold, the part it hides included', async t => {
+  const {parseHTML} = await import('linkedom');
+  const {document, window} = parseHTML(`<html><head></head><body><div id="tbl" class="virtualized-table">
+    <div class="virtualized-table-header"><div class="cell title"><span class="cell-text">Title</span></div><div class="cell ext-if"><div class="resizer ext-if"></div><span class="label ext-if">IF</span></div><div class="cell venue"><div class="resizer venue"></div><span class="label">Venue</span></div></div>
+    <div class="virtualized-table-body"><div class="windowed-list"><div class="row"><span class="cell ext-if"><span class="figure" data-short="13"><span class="sc-drop">12.8</span></span></span></div></div></div>
+  </div></body></html>`);
+  const {plugin} = fixture();
+  plugin.featureColumns = new Map([['if', 'ext-if']]);
+  const columns = [{dataKey: 'title', minWidth: 50, primary: true}, {dataKey: 'ext-if', minWidth: 14}, {dataKey: 'venue', minWidth: 20}];
+  const given = {title: 300, 'ext-if': 30, venue: 120};
+  const tree = {props: {id: 'tbl'}, _getVisibleColumns: () => columns, _columns: {onResize: widths => { Object.assign(given, widths); }}};
+  window.ZoteroPane = {itemsView: {tree}};
+  window.CSS = {escape: s => s};
+  plugin.storedWidths = () => new Map(Object.entries(given));
+  const createElementNS = document.createElementNS.bind(document);
+  document.createElementNS = (ns, tag) => tag === 'canvas' ? {getContext: () => ({font: '', measureText: text => ({width: String(text).length * 7})})} : createElementNS(ns, tag);
+  const base = {font: '13px sans-serif', fontSize: '13px', fontFamily: 'sans-serif', overflow: 'visible', marginLeft: '0px', marginRight: '0px', paddingLeft: '0px', paddingRight: '0px'};
+  // The narrow column hides "12.8" (the browser's own display:none) and shows "13" in its place.
+  window.getComputedStyle = el => el.classList?.contains('sc-drop') ? {...base, display: 'none'} : base;
+  for (const key of Object.keys(given)) document.querySelector(`.virtualized-table-header .cell.${key}`).getBoundingClientRect = () => ({width: given[key]});
+  document.querySelector('.virtualized-table-body .figure').getBoundingClientRect = () => ({width: 14, left: 0});
+  Object.defineProperty(document.querySelector('.virtualized-table-body'), 'clientWidth', {value: 900, configurable: true});
+  const state = {listeners: []};
+  plugin.windows.set(window, state);
+  plugin.attachColumnFit(window, state);
+  document.querySelector('.resizer.venue').dispatchEvent(new window.Event('dblclick', {bubbles: true}));
+  // "12.8" is 28, and the cell's padding 16: the column opens to the whole figure, not to the "13" on screen.
+  assert.equal(given['ext-if'], 44);
+  assert.deepEqual(state.columnLayout.tight, [], 'and shows it');
+  state.rollCleanup?.();
+});
+
+test('a narrow read-time column keeps the largest unit ("9m 38s" as "9m"), and a tick repaints the cell in the same two parts', async () => {
+  const {document, window} = await narrowList();
+  const {plugin, item, Z} = fixture();
+  plugin.applyLocale();
+  const ref = item(1);
+  window.ZoteroPane = {itemsView: {getRow: () => ({ref}), selection: {isSelected: () => false}}};
+  let seconds = 578;
+  plugin.value = () => seconds; plugin.displayValue = () => String(seconds);
+  const parts = cell => [...cell.childNodes].map(node => node.nodeType === 3 ? node.textContent : `${node.className}:${node.textContent}`);
+  let cell = plugin.renderCell('time', 0, seconds, {}, document);
+  assert.equal(cell.textContent, '9m 38s');
+  assert.deepEqual(parts(cell), ['sc-keep:9m', 'sc-drop: 38s']);
+  seconds = 4000; cell = plugin.renderCell('time', 0, seconds, {}, document);
+  assert.deepEqual(parts(cell), ['sc-keep:1h', 'sc-drop: 6m 40s']);
+  seconds = 38; cell = plugin.renderCell('time', 0, seconds, {}, document);
+  assert.deepEqual(parts(cell), ['38s'], 'one unit has nothing to leave out');
+  assert.deepEqual(parts(plugin.paintReadTime(document.createElement('span'), '00:09:38')), ['sc-keep:00:09', 'sc-drop::38'], 'a clock keeps its hours and minutes');
+  assert.deepEqual(parts(plugin.paintReadTime(document.createElement('span'), '578초')), ['578초']);
+  // The column's two widths come from the longest read in the library: 66 minutes, "8h 88m 88s" and "8h".
+  plugin.cache.items = {a: {seconds: 120}, b: {seconds: 3960}};
+  plugin.featureColumns = new Map([['time', 'ext-time']]);
+  const tree = {props: {id: 'tbl'}}, state = {listeners: []};
+  const found = plugin.compactWidths(window, state, tree, {dataKey: 'ext-time'});
+  assert.deepEqual([found.kind, found.compact, found.full, found.measure], ['time', 31, 87, true]);
+  plugin.readTimeMemo = null; plugin.cache.items = {a: {seconds: 40}};
+  assert.equal(plugin.compactWidths(window, state, tree, {dataKey: 'ext-time'}), null, 'seconds alone: nothing to leave out');
+  Z.Prefs.set('extensions.style-custom.timeFormat', 'seconds', true);
+  plugin.readTimeMemo = null; plugin.cache.items = {a: {seconds: 4000}};
+  assert.equal(plugin.compactWidths(window, state, tree, {dataKey: 'ext-time'}), null, '"4000초" neither');
+  // A tick repaints the cell as renderCell drew it.
+  const {item: _item} = {item};
+  const ticked = document.createElement('span');ticked.dataset.styleCustomReading = 'time';ticked.dataset.itemId = '1';document.body.append(ticked);
+  Z.Items = {get: () => ref}; plugin.isRegular = () => true; plugin.state = () => ({seconds: 578, status: 'reading'});
+  Z.Prefs.set('extensions.style-custom.timeFormat', 'compact', true); plugin.timeFormatMemo = null;
+  window.closed = false; plugin.windows = new Map([[window, {}]]);
+  plugin.refreshReadingDisplays(1);
+  assert.deepEqual(parts(ticked), ['sc-keep:9m', 'sc-drop: 38s']);
+});
+
+test('a narrow institution column keeps the tier and the flag and leaves the name out; a lab nobody named is a dash, not the first letter of 소속 미상', async () => {
+  const {document, window} = await narrowList();
+  const {plugin, item} = fixture();
+  await plugin.start({id: 'custom', version: '0.4', rootURI: 'file:///custom/'});
+  const ref = item(1);
+  window.ZoteroPane = {itemsView: {getRow: () => ({ref})}};
+  plugin.cache.works = {[plugin.identity(ref)]: {people: [
+    {id: 'A1', name: 'First Author', institution: '', ror: '', country: '', corresponding: false, position: 'first'},
+    {id: 'A3', name: 'P I Boss', institution: 'MIT', ror: 'mit', country: 'US', corresponding: true, position: 'last'}
+  ]}};
+  plugin.cache.institutions = {mit: {ror: 'mit', name: 'MIT', hIndex: 2281}};
+  const corresponding = plugin.renderCell('correspondingInstitution', 0, '', {}, document);
+  assert.equal(corresponding.textContent, 'T1🇺🇸MIT', 'the cell\'s text is unchanged');
+  assert.equal(corresponding.querySelector('.sc-drop').textContent, 'MIT', 'the name is what a narrow column leaves out');
+  assert.equal(corresponding.querySelector('[data-short]'), null);
+  const first = plugin.renderCell('firstInstitution', 0, '', {}, document);
+  const line = first.querySelector('[data-short]');
+  assert.equal(line.getAttribute('data-short'), '—', 'nobody named the lab');
+  assert.equal(line.querySelector('.sc-drop').textContent, '소속 미상');
+  plugin.featureColumns = new Map([['correspondingInstitution', 'ext-ci']]);
+  const tree = {props: {id: 'tbl'}}, state = {listeners: []};
+  const found = plugin.compactWidths(window, state, tree, {dataKey: 'ext-ci'});
+  assert.equal(found.kind, 'institution');assert.equal(found.measure, true);
+  assert.ok(found.full > found.compact);
+});
+
+test('a column narrower than its day leaves the year out ("12-16"), never the day\'s last digit ("2026-12-1")', async t => {
+  const {document, window} = await narrowList();
+  const {plugin} = fixture();
+  plugin.applyLocale();
+  assert.deepEqual(plugin.splitYear('2026. 12. 16.'), {at: 'start', year: '2026. ', rest: '12. 16.'});
+  assert.deepEqual(plugin.splitYear('2026-12-16'), {at: 'start', year: '2026-', rest: '12-16'});
+  assert.deepEqual(plugin.splitYear('12/16/2026'), {at: 'end', year: '/2026', rest: '12/16'});
+  assert.equal(plugin.splitYear('Dec 16, 2026'), null);
+  // Zotero's own date cell, drawn again in its parts.
+  const cell = document.createElement('span');cell.textContent = '2026. 12. 16. 오후 7:20:11';
+  assert.equal(plugin.paintStamp(cell), true);
+  assert.equal(cell.textContent, '2026. 12. 16. 오후 7:20:11');
+  assert.equal(cell.querySelector('.sc-keep .sc-year').textContent, '2026. ');
+  assert.equal(cell.querySelector('.sc-keep').textContent, '2026. 12. 16.');
+  // Widths: the day without its year is the third.
+  plugin.featureColumns = new Map([['lastRead', 'ext-lastRead']]);
+  const RealDate = Date;
+  t.after(() => { globalThis.Date = RealDate; });
+  window.Date = class extends RealDate { toLocaleString() { return this.getHours() < 12 ? '2028. 12. 28. 오전 10:58:58' : '2028. 12. 28. 오후 10:58:58'; } };
+  const tree = {props: {id: 'tbl'}}, state = {listeners: []};
+  // "88. 88." is 7 characters (49) and the padding: 66.
+  assert.equal(plugin.compactWidths(window, state, tree, {dataKey: 'dateAdded'}).tiny, 66);
+  assert.equal(plugin.compactWidths(window, state, tree, {dataKey: 'ext-lastRead'}).tiny, 52, '"88-88"');
+  const visible = [{dataKey: 'title', primary: true}, {dataKey: 'dateAdded'}, {dataKey: 'ext-lastRead'}];
+  const css = () => document.getElementById('style-custom-columns').textContent;
+  plugin.tightColumns(window, state, tree, visible, new Map(Object.entries({title: 300, dateAdded: 100, 'ext-lastRead': 87})));
+  assert.deepEqual(state.columnLayout.bare, ['dateAdded'], 'narrower than "8888. 88. 88." (108)');
+  assert.match(css(), /#tbl \.virtualized-table-body \.cell\.dateAdded \.sc-year\{display:none!important\}/);
+  assert.doesNotMatch(css(), /ext-lastRead \.sc-year/, 'the stamp still has room for its day');
+  plugin.tightColumns(window, state, tree, visible, new Map(Object.entries({title: 300, dateAdded: 120, 'ext-lastRead': 60})));
+  assert.deepEqual(state.columnLayout.bare, ['ext-lastRead']);
+});
+
+test('with the main window closed, as a Mac allows, a waiting job goes on, the delayed save is made and a job can be stopped',async()=>{
+ const {plugin,Z}=fixture();plugin.active=true;
+ // A closed window's timer never rings.
+ let main={closed:false,AbortController,setTimeout:()=>1,clearTimeout(){}};Z.getMainWindow=()=>main;
+ const delays=[];Z.Promise={delay:ms=>{delays.push(ms);return Promise.resolve();}};
+ await Promise.race([plugin.pause(150),new Promise((_,reject)=>setTimeout(()=>reject(Error('the job waits for a window that is gone')),500))]);
+ assert.deepEqual(delays,[150]);
+ // The save waits on the plugin's own clock, and is still made once the window it was asked in is gone.
+ let writes=0;plugin.flush=async()=>{writes++;plugin.dirty=false;};plugin.dirty=true;
+ plugin.scheduleFlush(5);main=null;await new Promise(resolve=>setTimeout(resolve,40));assert.equal(writes,1);
+ plugin.dirty=true;plugin.scheduleFlush(5);await new Promise(resolve=>setTimeout(resolve,40));assert.equal(writes,2,'and the next one too');
+ plugin.dirty=true;plugin.scheduleFlush(5);plugin.cancelScheduledFlush();await new Promise(resolve=>setTimeout(resolve,40));assert.equal(writes,2,'one called off is not made');
+ // No window at all: a way to stop a job is still found.
+ const controller=plugin.abortController();assert.equal(controller.signal.aborted,false);controller.abort();assert.equal(controller.signal.aborted,true);
+ plugin.dirty=false;
+});
+test('the signs in the item menu are drawn in the ink of the theme, filled parts too, and anew when the theme has changed',async()=>{
+ const {parseHTML}=await import('linkedom');
+ const {document,window}=parseHTML('<html><body><menupopup id="menu_ToolsPopup"></menupopup><menupopup id="zotero-itemmenu"></menupopup></body></html>');
+ document.createXULElement=tag=>document.createElement(tag);
+ let dark=false;const query={get matches(){return dark;}};window.matchMedia=()=>query;
+ const {plugin}=fixture();const state={nodes:[],listeners:[],menuNodes:[]};plugin.windows.set(window,state);
+ try{
+  plugin.buildMenus(window,state);const popup=document.getElementById('zotero-itemmenu');
+  const signs=()=>[...document.querySelectorAll('[image^="data:image/svg+xml"]')].map(node=>decodeURIComponent(node.getAttribute('image')));
+  const light=signs();assert.ok(light.length>10);
+  for(const svg of light){assert.match(svg,/ color="#1C1C1E" stroke="#1C1C1E"/,'a part filled with currentColor takes the ink');}
+  popup.dispatchEvent(new window.Event('popupshowing'));assert.deepEqual(signs(),light,'the same theme: nothing drawn again');
+  dark=true;popup.dispatchEvent(new window.Event('popupshowing'));
+  assert.equal(signs().length,light.length);for(const svg of signs())assert.match(svg,/ color="#E8E8ED" stroke="#E8E8ED"/);
+  // A menu built again (a change of language) leaves one listener on Zotero's own popup, and a closed window none.
+  assert.equal(state.listeners.length,2);plugin.rebuildMenus();assert.equal(state.listeners.length,2);
+ }finally{plugin.windows.clear();}
+});
+
+test('long work is done a few milliseconds at a time with a turn for Zotero between, and its answer or its error comes out the same', async () => {
+  const Runtime = require('../src/runtime.js');
+  const real = Date.now; let clock = 0; Date.now = () => clock;
+  try {
+    const seen = [], work = function* () { for (let i = 0; i < 12; i++) { clock += 3; seen.push(i); yield; } return 'done'; };
+    let turns = 0;
+    assert.equal(await Runtime.inTurns(work(), async () => { turns++; seen.push('turn'); }), 'done');
+    assert.deepEqual(seen.slice(0, 5), [0, 1, 2, 'turn', 3], 'three pieces of three milliseconds, then a turn');
+    assert.equal(turns, 4);
+    await assert.rejects(Runtime.inTurns((function* () { yield; throw new Error('halfway'); })(), async () => {}), /halfway/);
+    // The journals' order: asked for when it is not there, and no wait at all once it is.
+    let made = false; const steps = function* () { yield; made = true; };
+    const host = {Z: {}, journalIdentity: {rankSteps: steps, registryRanksReady: () => made}};
+    await Runtime.prototype.rankJournals.call(host);
+    assert.equal(made, true); assert.equal(Runtime.prototype.rankJournals.call(host), null);
+    assert.equal(Runtime.prototype.rankJournals.call({Z: {}}), null, 'without the module there is nothing to wait for');
+  } finally { Date.now = real; }
 });

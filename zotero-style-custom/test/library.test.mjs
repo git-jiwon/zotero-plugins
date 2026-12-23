@@ -23,6 +23,33 @@ function fixture() {
  const note=add('note',4,{parentID:1,html:'<p>Hello <b>rich</b> note</p>'});
  return {service:Library.create({Zotero:Z,runtime}),Z,runtime,items,add,parent,attachment,annotation,note,opened};
 }
+test('a note with a picture has its words first and the picture set in after, imported outside the transaction that would wait for it for good; the highlight it came from is quoted as Zotero quotes it, with its citation; a picture that cannot be kept leaves the words and nothing of itself',async()=>{
+ const f=fixture(),erased=[],imported=[],given=[];let inside=0,next=70;
+ const run=f.Z.DB.executeTransaction;f.Z.DB.executeTransaction=async fn=>{inside++;try{return await run.call(f.Z.DB,fn);}finally{inside--;}};
+ f.Z.Attachments={importEmbeddedImage:async({blob,parentItemID})=>{
+  assert.equal(inside,0,'Zotero opens a transaction of its own for it');const note=f.items.get(parentItemID);
+  imported.push([blob.type,note.html]);const id=++next,picture=f.add('attachment',id,{parentID:parentItemID,key:'PIC"'+id});picture.eraseTx=async()=>{erased.push(id);f.items.delete(id);};return picture;}};
+ f.Z.Annotations={toJSON:async mark=>({key:mark.key,type:mark.annotationType,text:mark.annotationText,comment:mark.annotationComment})};
+ f.Z.EditorInstanceUtilities={serializeAnnotations(list,skip){given.push([list,skip]);return {html:'<p>“Quote” (Lovelace, p. iii)</p>',citationItems:[{uris:['http://zotero.org/users/1/items/K1'],itemData:{title:'A "title"'}}]};}};
+ const write=({image,quote})=>'<div><h1>Infographic</h1>'+quote+image+'<p>Words</p></div>',blob={type:'image/png',size:3};
+ const made=await f.service.createPictureNote(1,write,{blob,width:640.4,height:320,annotation:f.annotation});
+ assert.equal(made.picture,true);const note=f.items.get(Number(made.id));assert.equal(note.parentID,1);
+ assert.equal(imported.length,1);assert.equal(imported[0][0],'image/png');assert.match(imported[0][1],/<p>Words<\/p>/,'saved with its words before the picture');assert.doesNotMatch(imported[0][1],/<img/);
+ const cited=encodeURIComponent(JSON.stringify([{uris:['http://zotero.org/users/1/items/K1'],itemData:{title:'A "title"'}}]));
+ assert.equal(note.html,`<div data-citation-items="${cited}" data-schema-version="9"><h1>Infographic</h1><p>“Quote” (Lovelace, p. iii)</p><img alt="" data-attachment-key="PIC&quot;71" width="640" height="320"/><p>Words</p></div>`);
+ assert.deepEqual(given,[[[{key:'K3',type:'highlight',text:'Quote',comment:null,attachmentItemID:2,id:'K3'}],true]],'without its memo, which the note says in full');
+ // The picture could not be kept with the note: the words stay, and no picture is left behind.
+ const prototype=Object.getPrototypeOf(note),set=prototype.setNote;prototype.setNote=function(html){if(/<img/.test(html))throw Error('locked');set.call(this,html);};
+ const half=await f.service.createPictureNote(1,write,{blob});prototype.setNote=set;
+ assert.equal(half.picture,false);assert.equal(f.items.get(Number(half.id)).html,'<div data-schema-version="9"><h1>Infographic</h1><p>Words</p></div>');assert.deepEqual(erased,[72]);
+ // A library that keeps no files, and a Zotero without the call: the words alone.
+ f.Z.Attachments.importEmbeddedImage=async()=>{throw Error('files are not kept here');};
+ const words=await f.service.createPictureNote(1,write,{blob});assert.equal(words.picture,false);assert.match(f.items.get(Number(words.id)).html,/Words/);
+ delete f.Z.Attachments;f.Z.EditorInstanceUtilities.serializeAnnotations=()=>{throw Error('changed');};
+ const plain=await f.service.createPictureNote(1,write,{blob,annotation:f.annotation});assert.equal(plain.picture,false);assert.equal(f.items.get(Number(plain.id)).html,'<div data-schema-version="9"><h1>Infographic</h1><p>Words</p></div>');
+ // A library that may not be written to is refused before anything is made.
+ f.add('journalArticle',30,{libraryID:2});const count=f.items.size;await assert.rejects(f.service.createPictureNote(30,write,{blob}));assert.equal(f.items.size,count);
+});
 test('snapshot scope and DTOs exclude child/trash, resolve related IDs',async()=>{
  const f=fixture();const second=f.add('journalArticle',5);f.parent.relatedItems=['K5'];f.add('journalArticle',6,{libraryID:2});f.add('journalArticle',7,{deleted:true});
  const rows=await f.service.snapshot(1);assert.deepEqual(rows.map(r=>r.id),['1','5']);assert.equal(rows[0].authors,'Ada Lovelace');assert.equal(rows[0].itemType,'journalArticle');assert.deepEqual(rows[0].related,['5']);assert.equal(typeof rows[0].abstract,'string');
@@ -138,6 +165,8 @@ test('R01 exact rename and scoped guards prevent subtree and cross-library chang
  const f=fixture();await f.service.renameTagBranch([1],'science/method','method',{subtree:false});assert.ok(f.parent.tags.some(t=>t.tag==='science/data'));assert.ok(f.parent.tags.some(t=>t.tag==='method'));
  const other=f.add('journalArticle',5,{libraryID:2});await assert.rejects(f.service.renameTagBranch([1,5],'method','changed'),/same library/);assert.ok(f.parent.tags.some(t=>t.tag==='method'));
  await assert.rejects(f.service.renameTagBranch([1],'/done','done'));await assert.rejects(f.service.renameTagBranch([1],'method','style-custom:rating:0'));
+ // A favourite of another plugin is known by this name alone.
+ await assert.rejects(f.service.renameTagBranch([1],'★','favourite'),/favourite tags cannot be renamed/);
 });
 test('R01 moving a branch below itself maps each original suffix once and rolls back batch failure',async()=>{
  const f=fixture();f.parent.tags=[{tag:'a',type:1},{tag:'a/b',type:0}];await f.service.renameTagBranch([1],'a','a/new');assert.deepEqual(f.parent.tags,[{tag:'a/new',type:1},{tag:'a/new/b',type:0}]);

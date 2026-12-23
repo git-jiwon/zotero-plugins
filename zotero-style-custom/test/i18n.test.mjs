@@ -322,3 +322,13 @@ test("counts of 0, 1, 2 and 1,200 read correctly through every translated senten
   assert.equal(i18n.count(1, "paper", "papers"), "1 papers", "Korean takes the one form, the table supplies the Korean words");
   i18n.use("en-US");
 });
+test('a sentence filled in once is remembered, and another table starts afresh',()=>{
+ const before=i18n.locale(),say=text=>i18n.t(text);
+ try{
+  i18n.use('en-US');i18n.load({'읽은 시간 {0}분':'{0} minutes read','{0}쪽 중 {1}쪽':'{1} of {0} pages'});
+  assert.equal(say('읽은 시간 12분'),'12 minutes read');assert.equal(say('읽은 시간 12분'),'12 minutes read');
+  assert.equal(say('30쪽 중 4쪽'),'4 of 30 pages');assert.equal(say('읽은 시간 7분'),'7 minutes read','the same sentence with another number');
+  i18n.load({'읽은 시간 {0}분':'read for {0} min'});
+  assert.equal(say('읽은 시간 12분'),'read for 12 min','what the old table said is forgotten with it');
+ }finally{i18n.load(strings.en);i18n.use(before);}
+});

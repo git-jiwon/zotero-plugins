@@ -182,3 +182,17 @@ test('both READMEs state the self-check count the registered steps give', () => 
     assert.ok(text.includes(`up to ${total} checks, ${byDefault} by default`), `${file} should say "up to ${total} checks, ${byDefault} by default"`);
   }
 });
+
+test('while the self-check runs the runtime says so, and stops saying so however the check ends', async () => {
+  // The check opens the panel on every tab; the panel reads this and stays inside Zotero's window,
+  // so no window of its own is ever put on the reader's screen by a check.
+  const runtime = {}, seen = [];
+  const Zotero = {getMainWindow() { seen.push(runtime.selfChecking); throw new Error('stop here'); }};
+  await assert.rejects(SelfCheck.run(Zotero, runtime, {network: false}), /stop here/);
+  assert.deepEqual(seen, [true]);
+  assert.equal(runtime.selfChecking, undefined, 'as it was before the check');
+  runtime.selfChecking = 'outer';
+  await assert.rejects(SelfCheck.run(Zotero, runtime), /stop here/);
+  assert.deepEqual(seen, [true, true]);
+  assert.equal(runtime.selfChecking, 'outer');
+});

@@ -2693,28 +2693,12 @@ var ZotPoPSources = (function () {
 		return m ? m[1].replace(/:\d+$/, "") : "";
 	}
 
-	/**
-	 * Wrap a URL in an institutional proxy.
-	 * `prefix` is either a plain prefix the target is appended to
-	 * (e.g. "https://access.yonsei.ac.kr/link.n2s?url=") or a template
-	 * containing %URL%, in which case the target is percent-encoded.
-	 */
-	function proxify(url, prefix) {
-		if (!url || !prefix) return null;
-		if (url.startsWith(prefix)) return url;
-		let proxyHost = hostOf(prefix);
-		if (proxyHost && hostOf(url) === proxyHost) return url;
-		return prefix.includes("%URL%") ? prefix.replace("%URL%", enc(url)) : prefix + url;
-	}
-
-	// Whether a URL was produced by proxify() for this prefix. A %URL% template rewrites the
-	// target into the middle of the proxy URL, so a startsWith() test on the prefix is wrong.
-	function viaProxy(url, prefix) {
-		if (!url || !prefix) return false;
-		if (!prefix.includes("%URL%")) return url.startsWith(prefix);
-		let host = hostOf(prefix);
-		return Boolean(host) && hostOf(url) === host;
-	}
+	// Wrapping a URL in the campus proxy, and telling a proxied URL from a free one, live in
+	// proxy.js: the sign-in window needs them too, without the rest of this file.
+	const Proxy = typeof ZotPoPProxy !== "undefined" ? ZotPoPProxy
+		: typeof require === "function" ? require("./proxy.js") : null;
+	const proxify = (url, prefix) => Proxy.proxify(url, prefix);
+	const viaProxy = (url, prefix) => Proxy.viaProxy(url, prefix);
 
 	function needsProxy(url) {
 		let h = hostOf(url);
@@ -3205,7 +3189,7 @@ var ZotPoPSources = (function () {
 	}
 
 	return {
-		SOURCES, POP_SOURCES, search, normalizePoPExactRecords, scholarProfile, scholarAuthors, scholarCitedBy, parseScholarProfilePage, parseScholarAuthorsPage, parseScholarPage, scholarWall, filterRecords: matchingRecords, normalizeVenues, venueExpression, makeRecord, dedupe, mergeRecords, linkPreprintVersions, pubmedYear, searchableSurname, interleave, openAlexAbstract, openAlexAuthorFilter, openAlexAuth, isPlainAuthorQuery, isQuotaError, keywordTerms, matchesKeywords, proxify, needsProxy, viaProxy, proxyLandingURL, epmcQuery, normalizeDOI, parseName, resolveDOIByTitle, withRetry, retryAfterMs, enrichFromOpenAlex, enrichJournalMetrics, enrichInstitutions, parseCountsByYear, seriesSeen, refreshOpenAlexWork, fetchPubMedAbstracts, parsePubMedAbstracts, fetchReferencedWorks, clearWorkCache: () => { WORK_CACHE.clear(); REF_CACHE.clear(); OPENALEX_LOOKUPS.clear(); }, exportCaches, importCaches, checkCitations, journalStats, pdfCandidates,
+		SOURCES, POP_SOURCES, search, looksUpIdentifiers: key => IDENTIFIER_SOURCES.has(key), normalizePoPExactRecords, scholarProfile, scholarAuthors, scholarCitedBy, parseScholarProfilePage, parseScholarAuthorsPage, parseScholarPage, scholarWall, filterRecords: matchingRecords, normalizeVenues, venueExpression, makeRecord, dedupe, mergeRecords, linkPreprintVersions, pubmedYear, searchableSurname, interleave, openAlexAbstract, openAlexAuthorFilter, openAlexAuth, isPlainAuthorQuery, isQuotaError, keywordTerms, matchesKeywords, proxify, needsProxy, viaProxy, proxyLandingURL, epmcQuery, normalizeDOI, parseName, resolveDOIByTitle, withRetry, retryAfterMs, enrichFromOpenAlex, enrichJournalMetrics, enrichInstitutions, parseCountsByYear, seriesSeen, refreshOpenAlexWork, fetchPubMedAbstracts, parsePubMedAbstracts, fetchReferencedWorks, clearWorkCache: () => { WORK_CACHE.clear(); REF_CACHE.clear(); OPENALEX_LOOKUPS.clear(); }, exportCaches, importCaches, checkCitations, journalStats, pdfCandidates,
 		titleSimilarity, parseScholarPage, normalizePoPRecords, pubmedTerm, gsQuery, stripTags, decodeEntities
 	};
 })();

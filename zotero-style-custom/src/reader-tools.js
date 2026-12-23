@@ -22,6 +22,15 @@
     const nameOf=name=>{if(typeof name!=='string'||!name.trim())throw new Error('A group name is required');return name.trim().slice(0,120);};
     const idOf=()=>`group-${Date.now().toString(36)}-${++sequence}-${Math.random().toString(36).slice(2,8)}`;
     const report=error=>Z.logError?.(error);
+    /* A reader tab that has closed leaves what was drawn into it behind as dead objects: reading anything of them
+       throws "can't access dead object". The toolbar of one closed PDF tab failed every reader setting after it
+       (적용하지 못했습니다: can't access dead object), so what was drawn into a reader is let go of quietly. */
+    const dead=value=>{
+      if(value===null||(typeof value!=='object'&&typeof value!=='function'))return false;
+      try{const C=globalThis.Cu||globalThis.Components?.utils;if(C&&typeof C.isDeadWrapper==='function'&&C.isDeadWrapper(value))return true;void value.constructor;return false;}catch(_){return true;}
+    };
+    const release=fn=>{try{fn();}catch(error){if(!/dead object/i.test(String(error?.message||error)))report(error);}};
+    const connected=node=>{try{return !dead(node)&&node.isConnected!==false;}catch(_){return false;}};
     const enabled=id=>typeof runtime.featureEnabled!=='function'||runtime.featureEnabled(id)!==false;
     const requireFeature=id=>{alive();if(!enabled(id))throw new Error('Reader feature is disabled: '+id);};
     function preference(key,fallback){
@@ -45,7 +54,7 @@
       alive();attach(win);const state=windows.get(win),prior=JSON.stringify(state.theme);preferredState(state);
       if(prior!==JSON.stringify(state.theme)||!enabled('PDFStyles')){for(const[r,o]of state.themes)restoreTheme(r,o);state.themes.clear();}
       for(const[r,o]of state.sidebars){try{if(r._internalReader?._state?.sidebarOpen===o.applied)r._internalReader.toggleSidebar(o.original);}catch(e){report(e);}}state.sidebars.clear();
-      if(!enabled('backlinks')){for(const header of state.backlinkHeaders)header.remove();state.backlinkHeaders.clear();}
+      if(!enabled('backlinks')){for(const header of state.backlinkHeaders)release(()=>header.remove());state.backlinkHeaders.clear();}
       const next={...settings(),marginOptions:{...(settings().marginOptions||{}),...marginOptions()}};if(enabled('marginAnnotation'))next.marginAnnotations=state.margins;if(enabled('verticalTabManager'))next.verticalTabs=state.verticalTabs;if(enabled('PDFStyles')){if(state.theme===undefined)delete next.theme;else next.theme=state.theme;}if(enabled('toogleSidebar')){if(state.sidebarVisible===undefined)delete next.sidebarVisible;else next.sidebarVisible=state.sidebarVisible;}if(JSON.stringify(next)!==JSON.stringify(settings())){runtime.cache.readerSettings=next;runtime.dirty=true;}
       refresh(win,state);redrawToolbars();
     }
@@ -66,7 +75,7 @@
       }
       throw new Error('Choose light, dark, sepia, or a palette with six-digit background and foreground colors');
     }
-    function readers(win){return (Z.Reader?._readers||[]).filter(r=>r._window===win&&r._internalReader&&r._iframeWindow&&!r._iframeWindow.closed);}
+    function readers(win){return (Z.Reader?._readers||[]).filter(r=>{try{return r._window===win&&r._internalReader&&r._iframeWindow&&!dead(r._internalReader)&&!dead(r._iframeWindow)&&!r._iframeWindow.closed;}catch(_){return false;}});}
     function themeReader(reader,state,theme){
       const core=reader._internalReader;
       if(!['setColorScheme','setLightTheme','setDarkTheme','setCustomThemes'].every(key=>typeof core[key]==='function'))throw new Error('Reader theme API unavailable');
@@ -75,7 +84,7 @@
       const dark=theme==='dark';
       const themeID=typeof theme==='object'?CUSTOM_ID:theme==='light'?null:theme;
       const custom=(core._state?.customThemes||[]).filter(t=>t.id!==CUSTOM_ID);
-      if(typeof theme==='object')custom.push({id:CUSTOM_ID,label:'Style Custom',...theme});
+      if(typeof theme==='object')custom.push({id:CUSTOM_ID,label:'Zotelier',...theme});
       core.setCustomThemes(cloneFor(custom,reader));
       core.setColorScheme(dark?'dark':'light');
       if(dark)core.setDarkTheme(themeID);else core.setLightTheme(themeID);
@@ -92,7 +101,7 @@
       }catch(error){report(error);}
     }
     function removeCard(node){node._restorePageOverflow?.();node.remove();}
-    function removeCards(state){for(const node of state.cards.values())removeCard(node);state.cards.clear();state.cardSignature='';}
+    function removeCards(state){for(const node of state.cards.values())release(()=>removeCard(node));state.cards.clear();state.cardSignature='';}
     function paintCards(win,state){
       const present=new Set();
       if(!state.margins||!enabled('marginAnnotation')){removeCards(state);return;}
@@ -146,7 +155,7 @@
         }
         }
       }
-      for(const [page,node]of state.cards)if(!present.has(page)||!page.isConnected){removeCard(node);state.cards.delete(page);}
+      for(const [page,node]of state.cards)if(!present.has(page)||!connected(page)){release(()=>removeCard(node));state.cards.delete(page);}
     }
     function refresh(win,state){
       if(stopped||win.closed)return;
@@ -174,15 +183,15 @@
           toolbarHook({reader,doc,append:(...nodes)=>{const section=doc.createElement('div');section.className='section';section.append(...nodes);box.append(section);}});
         }catch(error){report(error);}
       }
-      for(const[reader,control]of state.toolbars)if(!available.has(reader)){control.remove();state.toolbars.delete(reader);}
-      for(const header of state.backlinkHeaders)if(!available.has(header.reader)||!header.node.isConnected){header.remove();state.backlinkHeaders.delete(header);}
+      for(const[reader,control]of state.toolbars)if(!available.has(reader)){release(()=>control.remove());state.toolbars.delete(reader);}
+      for(const header of state.backlinkHeaders)if(!available.has(header.reader)||!connected(header.node)){release(()=>header.remove());state.backlinkHeaders.delete(header);}
       if(state.backlinkRevision!==backlinkRevision){state.backlinkRevision=backlinkRevision;for(const header of state.backlinkHeaders)header.reload();}
     }
     function attach(win){
       alive();detached.delete(win);if(windows.has(win))return windows.get(win).cleanup;
       const state={themes:new Map(),cards:new Map(),toolbars:new Map(),backlinkHeaders:new Set(),backlinkRevision,sidebars:new Map(),theme:settings().theme,margins:settings().marginAnnotations===true,sidebarVisible:typeof settings().sidebarVisible==='boolean'?settings().sidebarVisible:undefined,verticalTabs:settings().verticalTabs===true};
-      const cleanup=()=>{if(!windows.has(win))return;try{runtime.readerAssist?.releaseWindow(win);}catch(e){report(e);}detached.add(win);windows.delete(win);win.clearInterval(state.timer);win.removeEventListener('unload',cleanup);removeCards(state);state.rail?.remove();for(const c of state.toolbars.values())c.remove();state.toolbars.clear();for(const h of state.backlinkHeaders)h.remove();state.backlinkHeaders.clear();for(const[r,s]of state.sidebars)try{if(r._internalReader?._state?.sidebarOpen===s.applied)r._internalReader.toggleSidebar(s.original);}catch(e){report(e);}state.sidebars.clear();for(const [r,o]of state.themes)restoreTheme(r,o);state.themes.clear();};
-      preferredState(state);state.cleanup=cleanup;windows.set(win,state);
+      const cleanup=()=>{if(!windows.has(win))return;release(()=>state.undockTabs?.());try{runtime.readerAssist?.releaseWindow(win);}catch(e){report(e);}detached.add(win);windows.delete(win);win.clearInterval(state.timer);win.removeEventListener('unload',cleanup);removeCards(state);release(()=>state.rail?.remove());for(const c of state.toolbars.values())release(()=>c.remove());state.toolbars.clear();for(const h of state.backlinkHeaders)release(()=>h.remove());state.backlinkHeaders.clear();for(const[r,s]of state.sidebars)try{if(r._internalReader?._state?.sidebarOpen===s.applied)r._internalReader.toggleSidebar(s.original);}catch(e){report(e);}state.sidebars.clear();for(const [r,o]of state.themes)restoreTheme(r,o);state.themes.clear();};
+      preferredState(state);state.cleanup=cleanup;windows.set(win,state);dockTabs(win,state);
       state.timer=win.setInterval(()=>refresh(win,state),1000);win.addEventListener('unload',cleanup);refresh(win,state);for(const r of readers(win))r._internalReader._updateState?.({});return cleanup;
     }
     async function applyTheme(win,theme){
@@ -299,9 +308,9 @@
       runtime.cache.readerSettings={...settings(),verticalTabs:visible};syncPreference('verticalTabs',visible);paintRail(win,state);await persist();return visible;
     }
     function paintRail(win,state){
-      if(!state.verticalTabs||!enabled('verticalTabManager')){state.rail?.remove();state.rail=null;state.railSignature='';return;}
-      const data=tabs(win),signature=JSON.stringify(data);if(state.rail&&state.railSignature===signature)return;
-      state.rail?.remove();const doc=win.document;if(!doc?.documentElement)return;
+      if(!state.verticalTabs||!enabled('verticalTabManager')){release(()=>state.rail?.remove());state.rail=null;state.railSignature='';return;}
+      const data=tabs(win),signature=JSON.stringify(data);if(state.rail&&connected(state.rail)&&state.railSignature===signature)return;
+      release(()=>state.rail?.remove());state.rail=null;const doc=win.document;if(!doc?.documentElement)return;
       const rail=doc.createElementNS('http://www.w3.org/1999/xhtml','aside');rail.className='style-custom-vertical-tabs';rail.setAttribute('aria-label',t('문서 탭'));
       rail.style.cssText='position:fixed;left:8px;top:82px;bottom:26px;width:172px;z-index:9000;background:Canvas;color:CanvasText;border:1px solid GrayText;border-radius:2px;padding:7px;overflow:auto;font:12px system-ui;';
       const make=(tag,text,parent)=>{const n=doc.createElementNS('http://www.w3.org/1999/xhtml',tag);n.textContent=text;parent.appendChild(n);return n;};
@@ -423,6 +432,174 @@
       if(stopped)return;
       try{runtime.readerAssist?.selectionPopup?.(event);}catch(e){report(e);}
     }
+    /* A reader tab pulled off Zotero's tab bar becomes a window of its own, and a reader window goes back into
+       the tab bar. Nothing of it runs until a drag: the tab bar listens for drags only, and a window's way back is one
+       button in its toolbar (press it, or drag it onto the tab bar). A window moved by its title bar is moved by Windows
+       itself, which tells Zotero that it moved but never where it was let go: docking that would mean guessing from a
+       pause, which a drag to the top of the screen (Windows' maximise) would trip, or checking all the time. */
+    const TABDOCK='readerTabDock',TABDOCK_TYPE='application/x-style-custom-reader',docking=new WeakSet();
+    /* The room the tabs make where a reader window dragged over the bar will land, closed again when it leaves. The bar is
+       Zotero's, so these rules stand in a sheet of their own in Zotero's window (the workbench sheet styles the workbench
+       alone), put in with the bar's drag listeners and taken out with them. */
+    const TABDOCK_CSS='#tab-bar-container[data-sc-tabdock] .tab{transition:margin-inline-start .14s ease-out,margin-inline-end .14s ease-out}'+
+      '#tab-bar-container .tab[data-sc-tabdock-gap="before"]{margin-inline-start:32px}#tab-bar-container .tab[data-sc-tabdock-gap="after"]{margin-inline-end:32px}'+
+      '@media (prefers-reduced-motion:reduce){#tab-bar-container[data-sc-tabdock] .tab{transition:none}}';
+    const readerTab=tab=>!!tab&&tab.id!=='zotero-pane'&&/^reader(?:-|$)/.test(String(tab.type||''))&&Number.isInteger(tab.data?.itemID);
+    const windowReader=itemID=>(Z.Reader?._readers||[]).find(r=>{try{return r.itemID===itemID&&!!r._window&&!r._window.closed&&!r._window.Zotero_Tabs;}catch(_){return false;}})||null;
+    /* Firefox's rule for a tab let go off its strip: further from the bar than half the bar's height, or out of the
+       window. Where it lands does not decide it: the PDF view takes every drag (for its own note dragging), so in a
+       window that fills the screen a tab let go over the page would otherwise never come off. Escape keeps it. */
+    function offTheBar(win,bar,x,y){
+      if(!Number.isFinite(x)||!Number.isFinite(y)||(x===0&&y===0))return false;
+      const r=bar.getBoundingClientRect(),oy=Number(win.mozInnerScreenY);
+      if(!(r.height>0)||!Number.isFinite(oy))return false;
+      const left=Number(win.screenX),right=left+Number(win.outerWidth),top=Number(win.screenY);
+      if(right>left&&(x<left||x>right))return true;
+      return (Number.isFinite(top)&&y<top)||y>oy+r.bottom+r.height/2;
+    }
+    // The part of the screen under (x, y) that windows may use, in CSS pixels: Gecko gives desktop pixels (Firefox's tab drop converts the same way).
+    function usableScreen(win,x,y){
+      try{
+        const C=globalThis.Components,manager=C?.classes?.['@mozilla.org/gfx/screenmanager;1']?.getService(C.interfaces.nsIScreenManager);if(!manager)return null;
+        const k=Number(win.devicePixelRatio)/Number(win.desktopToDeviceScale),s=Number.isFinite(k)&&k>0?k:1;
+        const screen=manager.screenForRect(Math.round(x*s),Math.round(y*s),1,1);if(!screen)return null;
+        const a={},b={},c={},d={};screen.GetAvailRectDisplayPix(a,b,c,d);
+        const out={left:a.value/s,top:b.value/s,width:c.value/s,height:d.value/s};
+        return Object.values(out).every(Number.isFinite)&&out.width>0&&out.height>0?out:null;
+      }catch(_){return null;}
+    }
+    /* The new window opens where the tab was let go, the pointer on its title bar, and stays on that screen. It is placed
+       the moment Zotero opens it, before it is drawn: a window given a place before its chrome loads keeps that place
+       over the one it remembers, so it never shows at the old place first. */
+    function placeNewWindow(win,x,y){
+      const S=win.Services||globalThis.Services,ww=S?.ww;let on=false;
+      const done=()=>{if(!on)return;on=false;try{ww.unregisterNotification(observer);}catch(_){}};
+      const observer={observe(opened,topic){
+        if(topic!=='domwindowopened'||!on)return;done();
+        try{
+          const size=key=>{try{return parseInt(S.xulStore.getValue('chrome://zotero/content/reader.xhtml','pdf-reader',key),10);}catch(_){return NaN;}};
+          // The size it opens at: what Zotero's reader window remembers, else the size it is written with.
+          let w=size('width'),h=size('height');if(!(w>0))w=1300;if(!(h>0))h=800;
+          let left=Math.round(x-160),top=Math.round(y-16);const room=usableScreen(win,x,y);
+          if(room){left=Math.round(Math.min(Math.max(left,room.left),Math.max(room.left,room.left+room.width-w)));top=Math.round(Math.min(Math.max(top,room.top),Math.max(room.top,room.top+room.height-h)));}
+          opened.moveTo(left,top);
+        }catch(error){report(error);}
+      }};
+      if(ww&&typeof ww.registerNotification==='function')try{ww.registerNotification(observer);on=true;}catch(error){report(error);}
+      return done;
+    }
+    async function tearOff(win,id,x,y){
+      alive();const tabs=win.Zotero_Tabs,list=tabs?._tabs||[],index=list.findIndex(t=>t.id===id),tab=list[index];
+      if(index<1||!readerTab(tab))return false;
+      let hook=null;try{const type=tabs.parseTabType?.(tab.type)?.tabContentType||'reader';if(tabs._hasHook?.(type,'moveToNewWindow'))hook=tabs._getHook(type,'moveToNewWindow');}catch(_){}
+      const done=placeNewWindow(win,x,y);
+      try{
+        // Zotero's own 새 창으로 옮기기: the tab closes and its PDF opens in a window, its split view kept.
+        if(typeof hook==='function')await hook(tab,index);
+        else{tabs.close(tab.id);await Z.Reader.open(tab.data.itemID,undefined,{openInWindow:true,secondViewState:tab.data.secondViewState});}
+      }finally{done();}
+      return true;
+    }
+    // Zotero's main window with its tab bar up, opened when there is none; null when it does not come within ten seconds.
+    async function mainWithTabs(reader){
+      const now=()=>{const win=Z.getMainWindow?.();return win&&!win.closed&&win.Zotero_Tabs?._tabs?.length&&win.ZoteroPane?.loaded!==false?win:null;};
+      if(now()||typeof Z.openMainWindow!=='function')return now();
+      Z.openMainWindow();
+      const wait=ms=>typeof Z.Promise?.delay==='function'?Z.Promise.delay(ms):new Promise(done=>(reader._window?.setTimeout||setTimeout)(done,ms));
+      for(let tries=0;tries<100&&!stopped;tries++){await wait(100);if(now()){await wait(300);return now();}}
+      return null;
+    }
+    /* A reader window back into the tab bar, at index (last when none). The PDF opens at the page it was read at
+       (Zotero keeps each PDF's place), and the window stays until the tab has it, so there is no moment with neither. */
+    async function dockReader(reader,index){
+      alive();if(!reader||docking.has(reader))return false;
+      const itemID=reader.itemID;if(!Number.isInteger(itemID))throw new Error('This reader has no item');
+      docking.add(reader);
+      try{
+        // On a Mac Zotero goes on with its main window closed: pressed then, the button brings it back first.
+        const main=await mainWithTabs(reader),tabs=main?.Zotero_Tabs;
+        if(!tabs||main===reader._window)throw new Error('Zotero\'s main window is not open');
+        let second;try{second=reader.getSecondViewState?.()||undefined;}catch(_){}
+        const at=Number.isInteger(index)&&index>0?index:undefined,existing=tabs.getTabIDByItemID?.(itemID);let opened=null;
+        if(existing){if(at!==undefined)try{tabs.move(existing,at);}catch(_){}tabs.select(existing);}
+        else opened=await Z.Reader.open(itemID,undefined,{tabIndex:at,allowDuplicate:true,secondViewState:second});
+        if(opened&&opened._initPromise)await Promise.race([Promise.resolve(opened._initPromise).catch(()=>{}),new Promise(done=>(main.setTimeout||setTimeout)(done,4000))]);
+        release(()=>reader.close());
+        try{main.focus();}catch(_){}
+        return true;
+      }finally{docking.delete(reader);}
+    }
+    // Zotero's tab bar: a reader tab let go away from it comes off as a window; a reader window let go on it comes in as a tab.
+    function dockTabs(win,state){
+      const doc=win.document,bar=doc?.getElementById?.('tab-bar-container');
+      if(!bar||!win.Zotero_Tabs||state.undockTabs)return;
+      let dragged=null,gap=null;
+      release(()=>doc.getElementById('style-custom-tabdock')?.remove());
+      const sheet=typeof doc.createElementNS==='function'?doc.createElementNS('http://www.w3.org/1999/xhtml','style'):null;
+      if(sheet){sheet.id='style-custom-tabdock';sheet.textContent=TABDOCK_CSS;(doc.head||doc.documentElement).appendChild(sheet);}
+      const ours=event=>{try{return Array.from(event.dataTransfer?.types||[]).includes(TABDOCK_TYPE);}catch(_){return false;}};
+      const unmark=()=>{if(gap)release(()=>gap.removeAttribute('data-sc-tabdock-gap'));gap=null;release(()=>bar.removeAttribute('data-sc-tabdock'));};
+      // Where a reader let go on the bar goes: before the first tab whose middle is past the pointer, else last.
+      const placeAt=x=>{
+        const list=win.Zotero_Tabs._tabs||[],rtl=!!Z.rtl;let last=null;
+        for(const node of bar.querySelectorAll('.tabs-wrapper .tab[data-id]')){
+          const index=list.findIndex(t=>t.id===node.getAttribute('data-id'));if(index<1)continue;
+          const r=node.getBoundingClientRect();if(!(r.width>0))continue;last=node;
+          if(rtl?x>r.left+r.width/2:x<r.left+r.width/2)return {index,node,side:'before'};
+        }
+        return {index:list.length,node:last,side:'after'};
+      };
+      const handlers={
+        dragstart(event){const node=event.target?.closest?.('.tab[data-id]');dragged=node?node.getAttribute('data-id'):null;},
+        dragend(event){
+          const id=dragged;dragged=null;if(!id||stopped||!enabled(TABDOCK))return;
+          const x=Number(event.screenX),y=Number(event.screenY);
+          if(event.dataTransfer?.mozUserCancelled||!offTheBar(win,bar,x,y))return;
+          if(!readerTab((win.Zotero_Tabs._tabs||[]).find(t=>t.id===id)))return;
+          // After Zotero's own handler has finished with the drag.
+          (win.setTimeout||setTimeout)(()=>{tearOff(win,id,x,y).catch(report);},0);
+        },
+        dragover(event){
+          if(!ours(event)||!enabled(TABDOCK))return;
+          // Zotero's own handler would move the last tab it dragged: this drag is ours.
+          event.preventDefault();event.stopPropagation();try{event.dataTransfer.dropEffect='move';}catch(_){}
+          const at=placeAt(Number(event.clientX));bar.setAttribute('data-sc-tabdock','');
+          if(gap!==at.node||!gap||gap.getAttribute('data-sc-tabdock-gap')!==at.side){if(gap)release(()=>gap.removeAttribute('data-sc-tabdock-gap'));gap=at.node;if(gap)gap.setAttribute('data-sc-tabdock-gap',at.side);}
+        },
+        dragleave(event){if(!ours(event))return;const to=event.relatedTarget;if(to&&typeof bar.contains==='function'&&bar.contains(to))return;unmark();},
+        drop(event){
+          if(!ours(event)||!enabled(TABDOCK))return;
+          event.preventDefault();event.stopPropagation();const at=placeAt(Number(event.clientX));unmark();
+          let itemID=null;try{itemID=JSON.parse(event.dataTransfer.getData(TABDOCK_TYPE)).itemID;}catch(_){}
+          const reader=Number.isInteger(itemID)?windowReader(itemID):null;if(reader)dockReader(reader,at.index).catch(report);
+        }
+      };
+      for(const[type,fn]of Object.entries(handlers))bar.addEventListener(type,fn,true);
+      state.undockTabs=()=>{unmark();for(const[type,fn]of Object.entries(handlers))release(()=>bar.removeEventListener(type,fn,true));if(sheet)release(()=>sheet.remove());state.undockTabs=null;};
+    }
+    function dockButton(reader,doc){
+      const win=reader._window;
+      if(!enabled(TABDOCK)||!win||win.Zotero_Tabs||!Number.isInteger(reader.itemID))return null;
+      const main=Z.getMainWindow?.();if(main?main===win||!main.Zotero_Tabs:typeof Z.openMainWindow!=='function')return null;
+      const b=doc.createElement('button'),label=t('Zotero 탭으로 넣기');
+      b.type='button';b.className='toolbar-button sc-tabdock';b.title=t('Zotero 탭으로 넣기 · 누르거나, Zotero 탭 줄의 놓을 자리로 끌기');
+      b.setAttribute('aria-label',label);b.setAttribute('data-opens','tab');b.setAttribute('draggable','true');
+      const paint=lineIcon(doc,['M4 10V6.5A2.5 2.5 0 0 1 6.5 4h4A2.5 2.5 0 0 1 13 6.5V10','M4 10h16v7.5a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5z','M12 17v-4','M10 15l2-2 2 2']);
+      if(paint)b.appendChild(paint);else b.textContent=label;
+      b.addEventListener('click',()=>{dockReader(reader).catch(report);});
+      b.addEventListener('dragstart',event=>{try{const dt=event.dataTransfer;dt.setData(TABDOCK_TYPE,JSON.stringify({itemID:reader.itemID}));dt.effectAllowed='move';}catch(error){report(error);}});
+      // Let go anywhere but the tab bar: the bar is left as it was.
+      b.addEventListener('dragend',()=>{try{const bar=Z.getMainWindow?.()?.document?.getElementById?.('tab-bar-container');if(!bar)return;bar.removeAttribute('data-sc-tabdock');for(const n of bar.querySelectorAll('[data-sc-tabdock-gap]'))n.removeAttribute('data-sc-tabdock-gap');}catch(_){}});
+      return b;
+    }
+    // An outline icon drawn here: a tab over a window and an arrow up into the tab (back into the tab bar).
+    function lineIcon(doc,paths){
+      if(typeof doc.createElementNS!=='function')return null;
+      const NS='http://www.w3.org/2000/svg',svg=doc.createElementNS(NS,'svg');if(!svg||typeof svg.setAttribute!=='function')return null;
+      for(const[k,v]of [['viewBox','0 0 24 24'],['width','16'],['height','16'],['fill','none'],['stroke','currentColor'],['stroke-width','1.8'],['stroke-linecap','round'],['stroke-linejoin','round'],['aria-hidden','true']])svg.setAttribute(k,v);
+      for(const d of paths){const path=doc.createElementNS(NS,'path');path.setAttribute('d',d);svg.appendChild(path);}
+      return svg;
+    }
     function toolbarHook({reader,doc,append}){
       if(stopped||!reader?._window||!doc||typeof append!=='function')return;
       const win=reader._window;if(win.closed||detached.has(win))return;if(!windows.has(win))attach(win);const state=windows.get(win);
@@ -432,9 +609,14 @@
       const container=doc.createElement('span'),button=doc.createElement('button'),menu=doc.createElement('div');
       container.className='sc-toolbar-group';container.style.cssText='display:flex;align-items:center;gap:4px;';
       let assistButtons=null;try{assistButtons=runtime.readerAssist?.mountToolbar({reader,doc,container});}catch(e){report(e);}
-      button.type='button';button.className='toolbar-button';button.title=t('Style Custom 리더 도구');button.setAttribute('aria-expanded','false');button.setAttribute('aria-label',t('Style Custom 리더 도구'));
+      button.type='button';button.className='toolbar-button';button.title=t('Zotelier 리더 도구');button.setAttribute('aria-expanded','false');button.setAttribute('aria-label',t('Zotelier 리더 도구'));
       const paint=styleIcon(doc);if(paint)button.appendChild(paint);else button.textContent=t('스타일');
+      // It moves with the reader panel's buttons by a long press, in the order the reader put them.
+      button.setAttribute('data-sc-order','tools');
       container.appendChild(button);
+      try{assistButtons?.arrange?.();}catch(e){report(e);}
+      // A reader in a window of its own has a way back into Zotero's tab bar, first in the row.
+      try{const dock=dockButton(reader,doc);if(dock){if(container.firstChild&&typeof container.insertBefore==='function')container.insertBefore(dock,container.firstChild);else container.appendChild(dock);}}catch(e){report(e);}
       menu.hidden=true;menu.setAttribute('aria-label',t('리더 모양과 작업 공간'));
       menu.style.cssText='position:fixed;right:8px;top:42px;z-index:10000;padding:10px;width:235px;max-height:calc(100vh - 58px);overflow:auto;border:1px solid GrayText;border-radius:2px;background:Canvas;color:CanvasText;font:12px system-ui;';
       /* Every action said nothing: a bad palette line, a margin width of 900 or
@@ -481,11 +663,13 @@
       });
       }
       action(t('연구 작업 패널 열기'),()=>{if(typeof runtime.openWorkbench!=='function')throw new Error('Research workspace is unavailable');return runtime.openWorkbench(win);});
-      const close=()=>{menu.hidden=true;button.setAttribute('aria-expanded','false');};
-      button.addEventListener('click',()=>{menu.hidden=!menu.hidden;button.setAttribute('aria-expanded',String(!menu.hidden));});
+      // The menu's own lists (the palettes, the margin side) are drawn in it (select-menu.js).
+      const SelectMenu=globalThis.CustomStyleSelectMenu||(typeof require==='function'?require('./select-menu.js'):null),lists=SelectMenu?SelectMenu.attach(menu):null;
+      const close=()=>{lists?.close();menu.hidden=true;button.setAttribute('aria-expanded','false');};
+      button.addEventListener('click',()=>{lists?.close();menu.hidden=!menu.hidden;button.setAttribute('aria-expanded',String(!menu.hidden));});
       const key=event=>{if(event.key==='Escape')close();};doc.addEventListener('keydown',key);
       (doc.body||doc.documentElement).appendChild(menu);append(container);
-      state.toolbars.set(reader,{remove(){doc.removeEventListener('keydown',key);assistButtons?.remove();container.remove();menu.remove();}});
+      state.toolbars.set(reader,{remove(){release(()=>doc.removeEventListener('keydown',key));release(()=>lists?.destroy());release(()=>assistButtons?.remove());release(()=>container.remove());release(()=>menu.remove());}});
     }
     function tabHost(win){return win.Zotero_Tabs?win:Z.getMainWindow?.()||win;}
     function tabs(win){win=tabHost(win);return(win.Zotero_Tabs?._tabs||[]).map(tab=>({id:tab.id,title:String(tab.title||'Library'),itemID:tab.data?.itemID??null,selected:tab.id===win.Zotero_Tabs.selectedID}));}
@@ -605,7 +789,7 @@
     }},['item'],toolbarOwner+'-backlinks');
     const hookEntries=[['renderToolbar',toolbarHook],['renderSidebarAnnotationHeader',backlinkHook],['createAnnotationContextMenu',mergeMenuHook],['renderTextSelectionPopup',selectionHook]];
     if(typeof Z.Reader?.registerEventListener==='function'){for(const[type,handler]of hookEntries)Z.Reader.registerEventListener(type,handler,toolbarOwner);toolbarRegistered=true;}
-    return Object.freeze({contrast,attach,applyPreferences,applyTheme,resetAppearance,marginOptions,setMarginOptions,setMarginAnnotations,setColorLabel,setSidebar,setVerticalTabs,mergeSelectedAnnotations,attachmentVersions,switchAttachmentVersion,annotationPalettes,saveAnnotationPalette,applyAnnotationPalette,deleteAnnotationPalette,setAnnotationColor,tabs,selectTab,closeTab,moveTab,closeOtherTabs,tabGroups,saveTabGroup,renameTabGroup,updateTabGroup,restoreTabGroup,deleteTabGroup,undeleteTabGroup,viewGroups,saveView,renameView,updateView,applyView,deleteView,undeleteView,stop});
+    return Object.freeze({contrast,attach,dockReader,applyPreferences,applyTheme,resetAppearance,marginOptions,setMarginOptions,setMarginAnnotations,setColorLabel,setSidebar,setVerticalTabs,mergeSelectedAnnotations,attachmentVersions,switchAttachmentVersion,annotationPalettes,saveAnnotationPalette,applyAnnotationPalette,deleteAnnotationPalette,setAnnotationColor,tabs,selectTab,closeTab,moveTab,closeOtherTabs,tabGroups,saveTabGroup,renameTabGroup,updateTabGroup,restoreTabGroup,deleteTabGroup,undeleteTabGroup,viewGroups,saveView,renameView,updateView,applyView,deleteView,undeleteView,stop});
   }
   /* A colour without a meaning the reader gave it is still named: Zotero's own
      name for its eight, else the nearest of those with 계열 ("빨간색 계열" for

@@ -1,4 +1,4 @@
-/* Natural read-aloud voices for the Style Custom bridge: several text-to-speech models, all running on this
+/* Natural read-aloud voices for the Zotelier bridge: several text-to-speech models, all running on this
    Mac, behind one list. Nothing here touches the network at speaking time: text in, WAV out.
 
    Each model is a module with `installed(dir)` and `create(dir)`; what create() returns answers
@@ -6,7 +6,7 @@
    bridge/install.sh copies these files, the models and their packages into
    ~/Library/Application Support/StyleCustomBridge/tts/. */
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MODULES = ['supertonic.mjs', 'kokoro.mjs'];
@@ -27,7 +27,8 @@ export async function models(dir = HERE) {
   const out = [];
   for (const file of MODULES) {
     let mod;
-    try { mod = await import(path.join(dir, file)); } catch (_) { continue; }
+    // By its file: address: Node refuses to import C:\... on Windows.
+    try { mod = await import(pathToFileURL(path.join(dir, file)).href); } catch (_) { continue; }
     if (typeof mod.installed !== 'function' || !mod.installed(dir)) continue;
     out.push(mod);
   }

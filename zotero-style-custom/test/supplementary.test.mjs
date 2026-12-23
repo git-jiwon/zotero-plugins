@@ -116,3 +116,13 @@ test("corrections, errata and retraction notices are never picked", () => {
   }
   assert.equal(suppl.pickArticle(titled({title: "Correction: Gene X controls growth in cells"}), want), null);
 });
+
+test('a file of the archive gets a name both systems accept, and the archive is read by its own spelling', () => {
+  const kept = suppl.classifyEntries(['supplement/Table S1: rates.xlsx', 'supplement/Table S1? rates.xlsx', 'supp\\b_supplement.pdf', 'x/Supplementary  data 1.pdf.', 'supplement/con.pdf']);
+  assert.deepEqual(kept.map(file => file.name), ['Table S1_ rates.xlsx', 'Table S1_ rates (2).xlsx', 'b_supplement.pdf', 'Supplementary  data 1.pdf', '_con.pdf']);
+  assert.deepEqual(kept.map(file => file.entry), ['supplement/Table S1: rates.xlsx', 'supplement/Table S1? rates.xlsx', 'supp\\b_supplement.pdf', 'x/Supplementary  data 1.pdf.', 'supplement/con.pdf']);
+  assert.equal(kept[3].extension, 'pdf', 'a full stop after the extension hides it no more');
+  for (const name of kept.map(file => file.name)) assert.doesNotMatch(name, /[\\/:*?"<>|]|[. ]$/);
+  assert.equal(suppl.fileName('a'.repeat(300) + '.xlsx').length, 180);assert.match(suppl.fileName('a'.repeat(300) + '.xlsx'), /\.xlsx$/);
+  assert.equal(suppl.fileName('...'), '_');assert.equal(suppl.fileName('mmc1.pdf'), 'mmc1.pdf');
+});

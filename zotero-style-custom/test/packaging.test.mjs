@@ -42,12 +42,15 @@ test('the Style Custom build packs no file a reader has to license for themselve
 });
 
 test('the ZotPoP build packs no file a reader has to license for themselves', () => {
-  const source = read(path.join(REPO, 'scripts/build.sh'));
+  // The build is scripts/build.py on every platform; build.sh only calls it.
+  assert.match(read(path.join(REPO, 'scripts/build.sh')), /scripts\/build\.py/);
+  const source = read(path.join(REPO, 'scripts/build.py'));
   assert.match(source, /skip = \{[^}]*"jcr-2025-data\.js"/, 'the licensed table is skipped by name');
-  // It copies a registry in beside the code, and only the open build of one.
-  assert.match(source, /rm -f content\/journal-registry\.json/);
-  assert.match(source, /journal-registry\.open\.json/);
-  assert.doesNotMatch(source, /cp zotero-style-custom\/data\/journal-registry\.json/);
+  // It copies a registry in beside the code, and only the open build of one: whatever was
+  // there is removed first, and the only table named as a source is the open one.
+  assert.match(source, /registry = ROOT \/ "content" \/ "journal-registry\.json"\s+registry\.unlink\(missing_ok=True\)/);
+  assert.match(source, /"journal-registry\.open\.json"/);
+  assert.doesNotMatch(source, /"data" \/ "journal-registry\.json"/);
 });
 
 test('every journal table that ships says where it came from, and it is not Clarivate', () => {
@@ -89,4 +92,38 @@ test('the licensed files are ignored by git, so they cannot be committed back by
     assert.ok(ignores.includes(name), `${name} is not in either .gitignore`);
   }
   assert.ok(ignores.includes('jcr-2025-data.js'));
+});
+
+test('the build packs the Windows installer with every file it copies, and bootstrap loads bridge-setup before the runtime', async () => {
+  const {files} = styleCustomBuild();
+  const Setup = (await import('../src/bridge-setup.js')).default;
+  assert.ok(files.includes('src/bridge-setup.js'));
+  for (const name of Setup.FILES) assert.ok(files.includes('bridge/' + name), 'bridge/' + name + ' is packed');
+  // What install.ps1 copies from its own folder is what the settings stage beside it.
+  const ps1 = read(path.join(ROOT, 'bridge/install.ps1'));
+  assert.match(ps1, /Copy-Item \(Join-Path \$Here 'ai-bridge\.mjs'\)/);
+  const tts = /foreach \(\$file in ((?:'[^']+'(?:, )?)+)\) \{\n    Copy-Item \(Join-Path \$Here "tts\\\$file"\)/.exec(ps1);
+  assert.ok(tts, 'the voice files install.ps1 copies');
+  assert.deepEqual(tts[1].split(', ').map(name => 'tts/' + name.slice(1, -1)), Setup.FILES.filter(name => name.startsWith('tts/')));
+  assert.match(read(path.join(ROOT, 'bootstrap.js')), /"updater", "bridge-setup", "runtime"\]/);
+});
+
+test('the build packs install.sh too, and what install.sh copies from its folder is what the settings stage beside it on macOS', async () => {
+  const {files} = styleCustomBuild();
+  const Setup = (await import('../src/bridge-setup.js')).default;
+  for (const name of Setup.filesFor('mac')) assert.ok(files.includes('bridge/' + name), 'bridge/' + name + ' is packed');
+  const sh = read(path.join(ROOT, 'bridge/install.sh'));
+  assert.match(sh, /install -m 600 "\$HERE\/ai-bridge\.mjs" "\$SUPPORT\/ai-bridge\.mjs"/);
+  const copied = [...sh.matchAll(/"\$HERE\/(tts\/[^"]+)"/g)].map(m => m[1]);
+  assert.deepEqual(copied, Setup.filesFor('mac').filter(name => name.startsWith('tts/')));
+});
+
+test('the journal tables are packed a row to a line, which is what lets the start take them in pieces', () => {
+  const source = read(path.join(ROOT, 'scripts/build.py'));
+  assert.match(source, /^TABLES = \["data\/if-catalog\.json", "data\/journal-registry\.json", "data\/journal-catalog\.json"\]$/m);
+  // The same bytes are written and checked, and they are the source's own data.
+  assert.equal(source.split('packed(name)').length - 1, 3);
+  assert.match(source, /assert json\.loads\(text\) == table/);
+  const bootstrap = read(path.join(ROOT, 'bootstrap.js'));
+  assert.equal((bootstrap.match(/CustomStyleJournals\.parsing\(/g) || []).length, 2, 'the packaged tables and a reader\'s own');
 });

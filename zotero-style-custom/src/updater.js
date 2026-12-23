@@ -8,7 +8,7 @@
    host hands in the request, the version comparison and the installer, so
    the decisions can be tested without Zotero.
 
-   Shared by both plugins: the source lives in Style Custom and ZotPoP's build
+   Shared by both plugins: the source lives in Zotelier and ZotPoP's build
    copies it into content/updater.js. */
 (function (root, factory) {
   const api = factory();

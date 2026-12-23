@@ -4,10 +4,10 @@
    WHITE pill on a soft grey track that slides to it (the reader asked for this on 2026-10-11:
    solid black fills were too loud). Counts as small rounded badges, outline icons. No coloured
    bar along the edge of a rounded row, no decoration. Text is at least 11px and keeps 4.5:1. */
-.sc-ra,.sc-fig,.sc-pin,.sc-lb,.sc-cite-pop{
+.sc-ra,.sc-tc,.sc-fig,.sc-pin,.sc-lb,.sc-cite-pop,.sc-ra-inline,.sc-ra-snip,.sc-ra-railnote,.sc-ig-view,.sc-peek{
  --sc-canvas:var(--color-sidepane,#f2f2f2);--sc-card:var(--color-background,#fff);
  --sc-ink:var(--fill-primary,rgba(0,0,0,0.85));--sc-muted:color-mix(in srgb,var(--sc-ink) 82%,transparent);
- --sc-line:var(--color-border,rgba(0,0,0,0.15));--sc-soft:var(--fill-quinary,rgba(0,0,0,0.05));--sc-soft2:var(--fill-quarternary,rgba(0,0,0,0.1));
+ --sc-line:var(--color-border,rgba(0,0,0,0.15));--sc-hair:color-mix(in srgb,var(--sc-line) 60%,transparent);--sc-soft:var(--fill-quinary,rgba(0,0,0,0.05));--sc-soft2:var(--fill-quarternary,rgba(0,0,0,0.1));
  --sc-pill:var(--sc-ink);--sc-pill-ink:var(--color-background,#fff);
  /* The chosen item: a white pill lifted off a soft grey track, never a black fill. One set for the
     segmented rows, the tab bar and the buttons that carry an action. */
@@ -21,30 +21,38 @@
  --sc-pad:14px;--sc-gap:12px;--sc-row-gap:8px;--sc-radius-btn:999px;
  --sc-link:color-mix(in srgb,var(--accent-blue,#4072e5) 78%,var(--sc-ink));--sc-bad:color-mix(in srgb,var(--accent-red,#db2c3a) 72%,var(--sc-ink));
  accent-color:var(--sc-link);
- font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Helvetica Neue","Apple SD Gothic Neo",sans-serif;text-align:start;
+ font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Helvetica Neue","Apple SD Gothic Neo","Malgun Gothic",sans-serif;text-align:start;
 }
 /* Its own column: the reader's view containers end at its left edge (reader-assist.js applyLayout), so the paper is never under it. */
 .sc-ra{
  position:fixed;top:41px;bottom:var(--bottom-placeholder-height,50px);inset-inline-end:0;width:var(--sc-ra-w,372px);z-index:20;
  display:flex;box-sizing:border-box;
- background:var(--sc-canvas);color:var(--sc-ink);border-inline-start:1px solid var(--sc-line);overflow:hidden;
+ background:var(--sc-card);color:var(--sc-ink);border-inline-start:1px solid var(--sc-line);overflow:hidden;
 }
-.sc-ra *,.sc-fig *,.sc-pin *,.sc-lb *,.sc-cite-pop *{box-sizing:border-box}
-.sc-ra[hidden],.sc-fig[hidden],.sc-pin[hidden],.sc-lb[hidden],.sc-cite-pop[hidden],.sc-ra [hidden],.sc-fig [hidden],.sc-pin [hidden],.sc-lb [hidden],.sc-cite-pop [hidden]{display:none !important}
+.sc-ra *,.sc-tc *,.sc-fig *,.sc-pin *,.sc-lb *,.sc-cite-pop *,.sc-ra-inline *,.sc-ra-snip *,.sc-ig-view *{box-sizing:border-box}
+.sc-ra[hidden],.sc-tc[hidden],.sc-tc [hidden],.sc-fig[hidden],.sc-pin[hidden],.sc-lb[hidden],.sc-cite-pop[hidden],.sc-ra-inline[hidden],.sc-ra [hidden],.sc-fig [hidden],.sc-pin [hidden],.sc-lb [hidden],.sc-cite-pop [hidden],.sc-ra-inline [hidden],.sc-ra-snip [hidden]{display:none !important}
 /* The reset carries no class weight (:where), so every .sc-ra-* rule after it wins: with ".sc-ra button" here the
    dark pills inherited dark ink and the play icon was invisible (1.2:1). */
-:where(.sc-ra,.sc-fig) button{margin:0;max-height:none;min-width:0;font:inherit;color:inherit;cursor:pointer;-moz-user-select:none;user-select:none}
-:where(.sc-pin,.sc-lb,.sc-cite-pop) button{margin:0;max-height:none;min-width:0;font:inherit;color:inherit;cursor:pointer;-moz-user-select:none;user-select:none}
-.sc-ra button:disabled,.sc-fig button:disabled,.sc-pin button:disabled,.sc-lb button:disabled,.sc-cite-pop button:disabled{opacity:.45;cursor:default}
+:where(.sc-ra,.sc-tc,.sc-fig) button{margin:0;max-height:none;min-width:0;font:inherit;color:inherit;cursor:pointer;-moz-user-select:none;user-select:none}
+:where(.sc-pin,.sc-lb,.sc-cite-pop,.sc-ra-inline) button{margin:0;max-height:none;min-width:0;font:inherit;color:inherit;cursor:pointer;-moz-user-select:none;user-select:none}
+.sc-ra button:disabled,.sc-tc button:disabled,.sc-fig button:disabled,.sc-pin button:disabled,.sc-lb button:disabled,.sc-cite-pop button:disabled,.sc-ra-inline button:disabled,.sc-ig-view button:disabled{opacity:.45;cursor:default}
 .sc-ra-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:var(--sc-gap);padding:var(--sc-pad) var(--sc-pad) var(--sc-gap)}
-.sc-ra[data-collapsed="true"] .sc-ra-main,.sc-ra:not([data-collapsed="true"]) .sc-ra-rail{display:none}
-.sc-ra-rail{flex:1;display:flex;flex-direction:column;align-items:center;gap:var(--sc-row-gap);padding:var(--sc-gap) 0}
-.sc-ra-rail .sc-ra-rail-play{width:34px;height:34px;border-radius:999px;background:var(--sc-sel);color:var(--sc-sel-ink);box-shadow:var(--sc-sel-shadow)}
+/* Folded, the rail alone: the reading column steps out of the way and the rail is all the panel takes. */
+.sc-ra[data-collapsed="true"] .sc-ra-main{display:none}
+/* The rail on the panel's outer edge (reader-assist.js buildPanel): fold at the top, the tabs on a soft track, and the
+   figure column and the player's ▷ at the foot. Always in sight, so every feature is one click away. */
+.sc-ra-rail{flex:none;width:48px;display:flex;flex-direction:column;align-items:stretch;gap:8px;padding:10px 5px;border-inline-start:1px solid var(--sc-line);overflow-x:hidden;overflow-y:auto;scrollbar-width:none}
+.sc-ra[data-collapsed="true"] .sc-ra-rail{border-inline-start:0}
+.sc-ra-rail-top,.sc-ra-rail-foot{display:flex;flex-direction:column;align-items:center;gap:6px;flex:none}
+.sc-ra-rail-foot{margin-top:auto}
+.sc-ra-rail .sc-ra-icon{width:34px;height:34px;border-radius:12px;color:var(--sc-muted)}
+.sc-ra-rail .sc-ra-icon:hover:not(:disabled){color:var(--sc-ink)}
+.sc-ra-rail .sc-ra-icon[aria-pressed="true"]{background:var(--sc-sel);color:var(--sc-sel-ink);box-shadow:var(--sc-sel-shadow)}
 .sc-ra-resizer{position:absolute;top:0;bottom:0;inset-inline-start:0;width:6px;cursor:ew-resize;z-index:2}
 .sc-ra-resizer:hover,.sc-ra-resizer:focus-visible{background:var(--sc-soft2);outline:none}
 .sc-ra[data-collapsed="true"] .sc-ra-resizer{display:none}
 .sc-ra-banner{margin:0;padding:var(--sc-row-gap) var(--sc-pad);border-radius:14px;background:var(--sc-card);color:var(--sc-bad);font-size:12px;overflow-wrap:anywhere}
-.sc-ra svg,.sc-fig svg,.sc-pin svg,.sc-lb svg,.sc-cite-pop svg{flex:none}
+.sc-ra svg,.sc-tc svg,.sc-fig svg,.sc-pin svg,.sc-lb svg,.sc-cite-pop svg,.sc-ra-inline svg,.sc-ig-view svg{flex:none}
 
 .sc-ra-head{display:flex;align-items:center;gap:8px;min-height:30px}
 .sc-ra-title{font-size:15px;font-weight:650;letter-spacing:-0.01em}
@@ -52,7 +60,13 @@
 .sc-ra-status{flex:1;min-width:0;font-size:12px;color:var(--sc-muted);text-align:end;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .sc-ra-status[data-error="true"]{color:var(--sc-bad);font-weight:600}
 
-.sc-ra-card{background:var(--sc-card);border-radius:18px;padding:var(--sc-pad);display:flex;flex-direction:column;gap:var(--sc-row-gap);box-shadow:0 1px 2px rgba(0,0,0,0.06)}
+/* A section is a block between hairlines on the white panel: a box around every block would make the panel heavy. */
+.sc-ra-card{background:transparent;border-radius:0;padding:var(--sc-pad) 0;display:flex;flex-direction:column;gap:var(--sc-row-gap);box-shadow:none;border-bottom:1px solid var(--sc-hair)}
+.sc-ra-pane>.sc-ra-card:last-of-type{border-bottom:0}
+/* A tab's own list (reader-study.js card main): its name and count are the panel's head, so its head row carries only
+   its actions. */
+.sc-ra-card[data-main]>.sc-ra-card-head{justify-content:flex-end;min-height:0}
+.sc-ra-pane>.sc-ra-card[data-main]:first-child{padding-top:2px}
 .sc-ra-card-head{display:flex;align-items:center;justify-content:space-between;gap:4px 8px;min-height:28px;flex-wrap:wrap}
 .sc-ra-card-head .sc-ra-h3{white-space:nowrap}
 .sc-ra-h3{font-size:14px;font-weight:650;margin:0}
@@ -102,22 +116,45 @@
 .sc-fig-zoom-hint{position:absolute;right:8px;bottom:8px;padding:4px 10px;border-radius:999px;background:rgba(15,20,30,0.76);color:#fff;font-size:11px;font-weight:650;pointer-events:none;opacity:0;transition:opacity 140ms ease}
 .sc-fig-stage:hover .sc-fig-zoom-hint{opacity:1}
 .sc-fig-note{padding:4px 0}
-.sc-fig-active-actions{display:flex;flex-wrap:wrap;gap:6px}
-.sc-fig-caption{margin:0;max-height:130px;overflow:auto;padding-top:6px;font-size:12px;line-height:1.5;color:var(--sc-muted);border-top:1px solid var(--sc-line);-moz-user-select:text;user-select:text}
+.sc-fig-active-actions{display:flex;flex-wrap:wrap;gap:6px;order:4}
+/* The figure, then its caption to be read (its title in bold), then what can be done with it. */
+.sc-fig-caption{margin:0;padding-top:8px;font-size:13px;line-height:1.55;color:var(--sc-ink);border-top:1px solid var(--sc-line);-moz-user-select:text;user-select:text;order:2}
+.sc-fig-caption[data-long="true"][data-open="false"]{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:8;overflow:hidden}
+.sc-fig-active>.sc-cap-more{order:3}
+/* The panels printed on the figure, over it (전체, a, b, c…; the ones shown on the white pill), and what the
+   caption says of the ones shown, under it. A figure of many panels wraps its row onto a second line. */
+.sc-fig-panels{flex-wrap:wrap;border-radius:14px}
+.sc-fig-panels .sc-ra-seg-btn{flex:0 0 auto;min-width:28px;padding:0 8px}
+.sc-fig-panels .sc-ra-seg-btn:first-child{padding:0 12px}
+.sc-fig-pcap{margin:0;padding:8px 10px;border-radius:10px;background:var(--sc-soft);font-size:12.5px;line-height:1.5;color:var(--sc-ink);-moz-user-select:text;user-select:text}
 /* Grouped Manuscript AI Studio–style thumbnail gallery */
 .sc-fig-group{display:flex;flex-direction:column;gap:8px}
 .sc-fig-group-h{margin:2px 2px 0;font-size:11px;font-weight:700;letter-spacing:0.02em;color:var(--sc-muted);text-transform:uppercase;display:flex;align-items:center;justify-content:space-between}
+/* A group folds on its name; the chevron turns, the count stays in sight, and the pictures go. */
+.sc-fig-group-fold{flex:1;min-width:0;display:flex;align-items:center;gap:6px;height:26px;margin:0 -4px;padding:0 4px;border:0;border-radius:8px;background:transparent;font:inherit;color:inherit;letter-spacing:inherit;text-transform:inherit;text-align:start;cursor:pointer}
+.sc-fig-group-fold:hover{background:var(--sc-soft2);color:var(--sc-ink)}
+.sc-fig-group-fold:focus-visible{outline:2px solid var(--sc-link);outline-offset:-2px}
+.sc-fig-group-fold svg{flex:none;width:12px;height:12px;transition:transform 160ms ease}
+.sc-fig-group-fold .sc-ra-badge{margin-inline-start:auto}
+.sc-fig-group[data-folded="true"] .sc-fig-group-fold svg{transform:rotate(-90deg)}
+.sc-fig-group[data-folded="true"]>:not(.sc-fig-group-h){display:none}
+@media (prefers-reduced-motion:reduce){.sc-fig-group-fold svg{transition:none}}
 .sc-thumb{background:var(--sc-card);border-radius:14px;padding:8px;display:flex;flex-direction:column;gap:6px;box-shadow:0 1px 2px rgba(0,0,0,0.06);transition:box-shadow 140ms ease}
 .sc-thumb[data-selected="true"]{box-shadow:0 0 0 1.5px var(--sc-link),0 2px 6px rgba(0,0,0,0.08)}
-.sc-thumb-stage{position:relative;border-radius:9px;overflow:hidden;background:var(--sc-soft);min-height:110px;max-height:260px;display:flex;align-items:center;justify-content:center;cursor:zoom-in}
-.sc-thumb-img{display:block;width:100%;height:auto;max-height:260px;object-fit:contain;background:#fff}
+.sc-thumb-stage{position:relative;border-radius:9px;overflow:hidden;background:var(--sc-soft);min-height:110px;max-height:300px;display:flex;align-items:center;justify-content:center;cursor:zoom-in}
+.sc-thumb-img{display:block;width:100%;height:auto;max-height:300px;object-fit:contain;background:#fff}
 .sc-thumb-placeholder{font-size:11px;color:var(--sc-muted);padding:18px 8px}
 .sc-thumb-top{display:flex;align-items:center;gap:6px;min-width:0}
 .sc-thumb-title{flex:1;min-width:0;font-size:12px;font-weight:650;color:var(--sc-ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:start;background:transparent;border:0;padding:0;height:22px}
 .sc-thumb-title:hover{color:var(--sc-link)}
 .sc-thumb-pill{flex:none;display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:999px;background:var(--sc-soft);color:var(--sc-muted);font-size:11px;font-variant-numeric:tabular-nums}
 .sc-thumb-pill[data-tone="accent"]{background:color-mix(in srgb,var(--sc-link) 14%,var(--sc-card));color:var(--sc-link);font-weight:600}
-.sc-thumb-cap{margin:0;font-size:11px;line-height:1.45;color:var(--sc-muted);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.sc-thumb-cap{margin:0;font-size:12.5px;line-height:1.55;color:var(--sc-ink);-moz-user-select:text;user-select:text}
+.sc-thumb-cap[data-long="true"][data-open="false"]{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5;overflow:hidden}
+.sc-cap-lead{font-weight:650}
+.sc-cap-more{align-self:flex-start;height:22px;margin:-2px 0 0;padding:0 8px;border:0;border-radius:999px;background:transparent;color:var(--sc-link);font:inherit;font-size:12px;font-weight:600;cursor:pointer}
+.sc-cap-more:hover{background:var(--sc-soft)}
+.sc-cap-more[hidden]{display:none}
 .sc-thumb-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
 .sc-thumb-btn{height:26px;padding:0 8px;border:0;border-radius:999px;background:var(--sc-soft);color:var(--sc-ink);font-size:11px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sc-thumb-btn:hover:not(:disabled){background:var(--sc-soft2)}
@@ -158,7 +195,7 @@
  background:var(--sc-canvas);color:var(--sc-ink);overflow:hidden;
 }
 .sc-pin[data-mode="bottom"]{
- bottom:var(--bottom-placeholder-height,50px);inset-inline-start:var(--sc-pin-start,0px);inset-inline-end:var(--sc-pin-end,0px);
+ bottom:calc(var(--bottom-placeholder-height,50px) + var(--sc-pin-lift,0px));inset-inline-start:var(--sc-pin-start,0px);inset-inline-end:var(--sc-pin-end,0px);
  height:var(--sc-pin-h,400px);border-top:1px solid var(--sc-line);box-shadow:0 -4px 16px rgba(0,0,0,0.08);
 }
 .sc-pin[data-mode="side"]{
@@ -186,6 +223,19 @@
 /* ---- Full-Screen Figure Lightbox Modal ---- */
 @keyframes sc-lb-in{from{opacity:0}to{opacity:1}}
 @keyframes sc-pop-in{from{opacity:0;transform:translateY(4px) scale(.98)}to{opacity:1;transform:none}}
+/* Words beside the folded rail (reader-assist.js railNote): what a press on the rail or the toolbar came to while the
+   window is too narrow to unfold the panel, whose status line is then out of sight. Placed by the script just off the
+   rail and level with what was pressed; a small white card over the paper, above the panel, never in the way of the
+   pointer, gone after a few seconds or when the panel unfolds. */
+.sc-ra-railnote{
+ position:fixed;z-index:46;box-sizing:border-box;max-width:min(260px,calc(100vw - 120px));padding:8px 12px;
+ background:var(--sc-card);color:var(--sc-ink);border:1px solid var(--sc-line);border-radius:12px;
+ box-shadow:0 8px 24px rgba(0,0,0,0.16);font-size:12px;line-height:1.45;overflow-wrap:anywhere;pointer-events:none;
+ animation:sc-pop-in 140ms cubic-bezier(.2,.8,.2,1);
+}
+.sc-ra-railnote[hidden]{display:none !important}
+.sc-ra-railnote[data-error="true"]{color:var(--sc-bad);font-weight:600}
+@media (prefers-reduced-motion:reduce){.sc-ra-railnote{animation:none}}
 .sc-lb{
  position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;outline:none;
  background:rgba(15,20,30,0.86);backdrop-filter:blur(4px);color:var(--sc-ink);
@@ -201,6 +251,30 @@
 .sc-lb-stage.is-panning{cursor:grabbing}
 .sc-lb-canvas{display:block;max-width:none;background:#fff;border-radius:8px;box-shadow:0 16px 48px rgba(0,0,0,0.48);transform-origin:center center;will-change:transform;transition:opacity 160ms ease}
 .sc-lb-cap{flex:none;margin:0;max-height:116px;overflow:auto;padding:8px 16px;background:var(--sc-card);color:var(--sc-ink);border-top:1px solid var(--sc-line);font-size:12.5px;line-height:1.5;cursor:pointer;-moz-user-select:text;user-select:text}
+
+/* ---- the figure a mention points at (reader-assist.js showPeek) ----
+   A white card like the citation popover, under the mention (over it when there is more room there): the figure or
+   the panel named, what the caption says of it, and what a press does. It is a picture to look at, so the pointer
+   goes through it. While it shows (and a moment after) Zotero's own preview of the link is kept off: that one draws
+   the caption's page around the caption and cuts the figure's top off. */
+.sc-peek{
+ position:fixed;z-index:52;width:420px;max-width:calc(100vw - 24px);box-sizing:border-box;
+ display:flex;flex-direction:column;gap:8px;padding:10px 12px 10px;overflow:hidden;pointer-events:none;
+ background:var(--sc-card);color:var(--sc-ink);border:1px solid var(--sc-line);border-radius:14px;
+ box-shadow:0 12px 32px rgba(0,0,0,0.22);animation:sc-pop-in 140ms cubic-bezier(.2,.8,.2,1);
+}
+.sc-peek[hidden]{display:none}
+.sc-peek-head{display:flex;align-items:center;gap:6px;min-width:0}
+.sc-peek-title{font-size:12.5px;font-weight:700;color:var(--sc-ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sc-peek-chip{flex:none;padding:1px 8px;border-radius:999px;background:var(--sc-track);font-size:11.5px;font-weight:650;color:var(--sc-ink)}
+.sc-peek-page{margin-inline-start:auto;flex:none;font-size:11px;color:var(--sc-muted)}
+.sc-peek-stage{display:flex;align-items:center;justify-content:center;min-height:96px;border-radius:10px;background:var(--sc-soft);padding:6px;overflow:hidden}
+.sc-peek-canvas{display:block;max-width:100%;object-fit:contain;background:#fff;border-radius:6px;box-shadow:var(--sc-sel-shadow)}
+.sc-peek-canvas[width="0"]{display:none}
+.sc-peek-cap{margin:0;font-size:12px;line-height:1.5;color:var(--sc-ink);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}
+.sc-peek-hint{margin:0;font-size:11px;color:var(--sc-muted)}
+:root[data-sc-peek] .view-popup.preview-popup{display:none !important}
+@media (prefers-reduced-motion:reduce){.sc-peek{animation:none}}
 
 /* ---- Inline Citation Popover ---- */
 .sc-cite-pop{
@@ -219,6 +293,121 @@
 .sc-cite-entry:last-child{padding-bottom:0;border-bottom:0}
 .sc-cite-entry-text{margin:0;font-size:12px;line-height:1.5;color:var(--sc-ink);overflow-wrap:anywhere;-moz-user-select:text;user-select:text}
 .sc-cite-entry-actions{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
+
+/* ---- The answer card over the paper (reader-assist.js openInline) ----
+   설명 · 번역 · 질문 on a selection and 영역 설명 on a drawn box answer here, beside what they are about. A white
+   card with soft corners like the citation popover; it sits over the paper and never under the panel. The quoted
+   passage is a soft grey block, not a bar down its edge. The head is the handle it is dragged by. */
+.sc-ra-inline{
+ position:fixed;z-index:45;width:420px;max-width:calc(100vw - 24px);max-height:560px;min-height:0;
+ display:flex;flex-direction:column;background:var(--sc-card);color:var(--sc-ink);
+ border-radius:16px;border:1px solid var(--sc-line);box-shadow:0 12px 32px rgba(0,0,0,0.22);overflow:hidden;
+ animation:sc-pop-in 140ms cubic-bezier(.2,.8,.2,1);
+}
+.sc-ra-inline[data-dragging="true"]{-moz-user-select:none;user-select:none;animation:none}
+/* The grip at the card's corner that sizes it, inside the corner's curve. */
+.sc-ra-inline-grip{position:absolute;right:3px;bottom:3px;z-index:2;display:flex;width:16px;height:16px;align-items:flex-end;justify-content:flex-end;color:var(--sc-muted);cursor:nwse-resize;touch-action:none;opacity:.75}
+.sc-ra-inline-grip:hover,.sc-ra-inline[data-sizing="true"] .sc-ra-inline-grip{opacity:1;color:var(--sc-ink)}
+.sc-ra-inline[data-sizing="true"]{-moz-user-select:none;user-select:none;animation:none}
+/* After the card's own rule: the same weight, so the later one is the one that counts. */
+@media (prefers-reduced-motion:reduce){.sc-ra-inline{animation:none}}
+.sc-ra-inline-head{display:flex;align-items:center;gap:8px;min-height:40px;padding:6px 8px 6px 14px;border-bottom:1px solid var(--sc-line);background:var(--sc-canvas);flex:none;cursor:grab}
+.sc-ra-inline[data-dragging="true"] .sc-ra-inline-head{cursor:grabbing}
+/* Folded, the card is its head alone, as wide as its words and buttons are. */
+.sc-ra-inline[data-folded="true"]{width:max-content!important;height:auto!important;border-radius:14px;animation:none}
+.sc-ra-inline[data-folded="true"]>:not(.sc-ra-inline-head){display:none}
+.sc-ra-inline[data-folded="true"] .sc-ra-inline-head{border-bottom:0}
+.sc-ra-inline-fold svg{transition:transform 140ms cubic-bezier(.2,.8,.2,1)}
+.sc-ra-inline[data-folded="true"] .sc-ra-inline-fold svg{transform:rotate(180deg)}
+@media (prefers-reduced-motion:reduce){.sc-ra-inline-fold svg{transition:none}}
+.sc-ra-inline-title{font-size:13px;font-weight:700;white-space:nowrap}
+.sc-ra-inline-where{flex:1;min-width:0;font-size:12px;color:var(--sc-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.sc-ra-inline-quote{margin:10px 12px 0;padding:8px 10px;border-radius:10px;background:var(--sc-soft);font-size:12px;line-height:1.45;color:var(--sc-muted);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;flex:none;overflow-wrap:anywhere;-moz-user-select:text;user-select:text}
+.sc-ra-inline-shot{margin:10px 12px 0;border-radius:10px;background:var(--sc-soft);display:flex;align-items:center;justify-content:center;overflow:hidden;flex:none;max-height:150px}
+.sc-ra-inline-canvas{display:block;max-width:100%;max-height:150px;width:auto;height:auto;object-fit:contain;background:#fff}
+/* 그림 설명: the figure itself is what the card is about, so it gets more room, and a line holds its place until it is drawn. */
+.sc-ra-inline[data-figure] .sc-ra-inline-shot{max-height:230px}
+.sc-ra-inline[data-figure] .sc-ra-inline-canvas{max-height:230px}
+.sc-ra-inline-wait{margin:0;padding:22px 12px;font-size:12px;color:var(--sc-muted)}
+.sc-ra-inline-body{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:10px 12px 6px;display:flex;flex-direction:column;gap:var(--sc-row-gap)}
+.sc-ra-inline-body:empty{display:none}
+.sc-ra-inline-msg{max-width:100%;font-size:13px}
+.sc-ra-inline-user{align-self:flex-end;max-width:92%;padding:6px 11px;border-radius:14px;border-end-end-radius:5px;background:var(--sc-soft2);overflow-wrap:anywhere}
+/* The line under the answer: who answered or what a press came to, and beside it the press that keeps an infographic. */
+.sc-ra-inline-line{flex:none;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:0 10px;padding:0 12px}
+.sc-ra-inline-note{flex:1 1 130px;min-width:0;padding:4px 0 0}
+.sc-ra-inline-keep{flex:none;padding-top:8px}
+/* What it says once it is done (저장함) is to be read, so it is not faded as a button with nothing to do is. */
+.sc-ra-inline .sc-ra-inline-keep button:disabled{opacity:1;color:var(--sc-muted)}
+.sc-ra-inline-note:empty{display:none}
+.sc-ra-inline-foot{flex:none;padding:8px 12px 10px}
+/* 사전: the word large, its IPA and part of speech beside it, a speaker button that reads it; then the
+   senses and the examples, each example with its own speaker. */
+/* 인포그래픽 (src/infographic.js): the passage's points as one card in the answer card. A title, the key
+   message on a soft band, the figures as tiles, the steps as a numbered flow, the parts side by side. Neutral ink and
+   soft grey surfaces only: no coloured edge on a rounded box, nothing purple or gold. */
+/* The infographic: the diagram on a white plate (the AI draws it for white paper, so the plate stays white
+   in the dark scheme), then what it shows as text: the title, the key message, the figures as chips, the steps, the
+   parts and the caveat. */
+.sc-ig{display:flex;flex-direction:column;gap:10px;margin:0;min-width:0}
+.sc-ig-plate{background:#fff;border:1px solid var(--sc-hair);border-radius:14px;padding:6px;overflow:hidden}
+.sc-ig-plate[data-drawing=true]{display:flex;align-items:center;justify-content:center;min-height:140px;background:var(--sc-soft)}
+.sc-ig-wait{margin:0;font-size:12.5px;color:var(--sc-muted)}
+.sc-ig-picture{display:block;width:100%;height:auto}
+.sc-ig-text{display:flex;flex-direction:column;gap:8px;min-width:0}
+.sc-ig-title{margin:0;font-size:13.5px;font-weight:650;line-height:1.4}
+.sc-ig-takeaway{margin:0;font-size:13px;line-height:1.55}
+.sc-ig-numbers{display:flex;flex-wrap:wrap;gap:6px;margin:0;padding:0;list-style:none}
+.sc-ig-num{display:flex;flex-direction:column;gap:1px;min-width:0;max-width:100%;padding:6px 11px;border-radius:12px;background:var(--sc-soft)}
+.sc-ig-num-value{font-size:14px;font-weight:700;line-height:1.3}
+.sc-ig-num-label{font-size:11.5px;line-height:1.35;color:var(--sc-muted)}
+.sc-ig-head{margin:2px 0 0;font-size:11.5px;font-weight:650;color:var(--sc-muted)}
+.sc-ig-steps{display:flex;flex-direction:column;gap:3px;margin:0;padding-inline-start:20px;font-size:12.5px;line-height:1.5}
+.sc-ig-parts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+.sc-ig-part{min-width:0;padding:8px 11px;border:1px solid var(--sc-hair);border-radius:12px}
+.sc-ig-part-name{margin:0 0 3px;font-size:12px;font-weight:650}
+.sc-ig-part ul{margin:0;padding-inline-start:16px;font-size:12.5px;line-height:1.5}
+.sc-ig-caveat{margin:0;font-size:12px;line-height:1.5;color:var(--sc-muted)}
+.sc-ig-view{position:fixed;inset:0;z-index:61;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(15,20,30,0.5);animation:sc-lb-in 150ms cubic-bezier(.2,.8,.2,1)}
+.sc-ig-view-panel{display:flex;flex-direction:column;max-width:100%;max-height:100%;min-height:0;background:var(--sc-card);color:var(--sc-ink);border:1px solid var(--sc-line);border-radius:18px;box-shadow:0 24px 64px rgba(0,0,0,0.32);overflow:hidden}
+.sc-ig-view-head{display:flex;align-items:center;gap:6px;padding:8px 10px 8px 18px;border-bottom:1px solid var(--sc-hair);flex:none}
+.sc-ig-view-title{flex:1;min-width:0;font-size:13px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sc-ig-view-note{font-size:12px;color:var(--sc-muted);white-space:nowrap}
+.sc-ig-view-stage{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:14px}
+.sc-ig-view-picture{max-width:100%}
+/* The selection popup's menu (reader-assist.js selectionPopup). Each line is an icon, what it does and the
+   key that does it; the line under the pointer lifts to a soft grey. Lines are styled inline for a popup that opens
+   before this sheet is in; here are the hover, the key caps and Zotero's own section stretched to the popup's width. */
+.selection-popup .custom-sections .section:has(> .sc-ra-mi-group),.selection-popup .custom-sections .section:has(> .sc-ra-selection-listen){flex:1 1 auto;min-width:0}
+.sc-ra-mi{background:transparent;cursor:default;transition:background-color 120ms ease}
+.sc-ra-mi:hover,.sc-ra-mi:focus-visible{background:var(--fill-quinary,rgba(0,0,0,.05))}
+.sc-ra-mi:active{background:var(--fill-quarternary,rgba(0,0,0,.1))}
+.sc-ra-mi:focus-visible{outline:2px solid var(--color-accent,#0a84ff);outline-offset:-2px}
+.sc-ra-mi-icon{color:color-mix(in srgb,var(--fill-primary,rgba(0,0,0,.85)) 80%,transparent)}
+.sc-ra-mi-key{background:var(--fill-quinary,rgba(0,0,0,.05));box-shadow:inset 0 0 0 .5px var(--fill-quarternary,rgba(0,0,0,.1));color:color-mix(in srgb,var(--fill-primary,rgba(0,0,0,.85)) 78%,transparent)}
+.sc-ra-mi:hover .sc-ra-mi-key{background:var(--material-button,#fff)}
+.sc-dict{display:flex;flex-direction:column;gap:8px}
+.sc-dict-head{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px}
+.sc-dict-word{font-size:19px;font-weight:700;line-height:1.25;overflow-wrap:anywhere}
+.sc-dict-ipa{font-size:13px;color:var(--sc-muted);font-family:"Segoe UI","Lucida Sans Unicode","Arial Unicode MS",sans-serif}
+.sc-dict-pos{font-size:11px;line-height:18px;padding:0 8px;border-radius:999px;background:var(--sc-soft2);color:var(--sc-ink)}
+.sc-dict .sc-dict-say{width:28px;padding:0;flex:none}
+.sc-dict-line{margin:0;line-height:1.5}
+.sc-dict-tag{display:inline-block;font-size:11px;line-height:18px;padding:0 8px;margin-inline-end:2px;border-radius:999px;background:var(--sc-soft);box-shadow:inset 0 0 0 1px var(--sc-line);color:var(--sc-ink);vertical-align:1px}
+.sc-dict-idiom{font-weight:600}
+.sc-dict-senses{margin:0;padding-inline-start:20px;display:flex;flex-direction:column;gap:3px;line-height:1.5}
+.sc-dict-examples{display:flex;flex-direction:column;gap:6px;padding:8px 10px;border-radius:12px;background:var(--sc-soft)}
+.sc-dict-label{margin:0;font-size:11px;font-weight:650;color:var(--sc-muted)}
+.sc-dict-example{display:flex;align-items:flex-start;gap:6px}
+.sc-dict-example-text{flex:1;min-width:0}
+.sc-dict-en,.sc-dict-tr{margin:0;line-height:1.45;overflow-wrap:anywhere}
+.sc-dict-tr{font-size:12px;color:var(--sc-muted)}
+
+/* ---- 영역 설명: the layer a box is drawn on (reader-assist.js startSnip) ----
+   Over the paper and under the panel and the rail (their z-index is 20 and 19), so both stay in reach while it is up. */
+.sc-ra-snip{position:fixed;top:41px;bottom:0;left:0;right:0;z-index:18;cursor:crosshair;background:rgba(0,0,0,0.06);touch-action:none;-moz-user-select:none;user-select:none}
+.sc-ra-snip-hint{position:absolute;top:12px;left:50%;transform:translateX(-50%);margin:0;padding:6px 14px;border-radius:999px;background:var(--sc-card);color:var(--sc-ink);font-size:12px;font-weight:600;box-shadow:0 4px 14px rgba(0,0,0,0.18),0 0 0 1px var(--sc-line);pointer-events:none;white-space:nowrap;max-width:calc(100% - 24px);overflow:hidden;text-overflow:ellipsis}
+.sc-ra-snip-box{position:absolute;border:1.5px solid var(--sc-link);border-radius:3px;background:color-mix(in srgb,var(--sc-link) 12%,transparent);pointer-events:none}
 
 /* buttons */
 .sc-ra-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:0;background:transparent;border-radius:10px;padding:0 8px;height:28px;color:var(--sc-ink)}
@@ -248,8 +437,6 @@
 .sc-ra-seg-btn[aria-pressed="true"]{color:var(--sc-sel-ink);font-weight:650}
 /* Without a measured indicator the chosen button carries the pill itself, so it is never unmarked. */
 .sc-ra-seg:not([data-ind="on"]) .sc-ra-seg-btn[aria-pressed="true"]{background:var(--sc-sel);box-shadow:var(--sc-sel-shadow)}
-.sc-ra-lang{align-self:flex-start;margin-block-end:var(--sc-row-gap)}
-.sc-ra-lang .sc-ra-seg-btn{flex:0 0 auto;padding:0 12px}
 .sc-ra-more{justify-content:space-between}
 /* The car's audio file: its own card, because making it takes minutes. The head carries the folder it
    lands in, then one line of what it is, the meter while it is being made, and the state. The state is
@@ -264,7 +451,7 @@
 .sc-ra-where{min-width:0;flex:0 1 auto;font-size:11px;color:var(--sc-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sc-ra-why{margin-top:-2px}
 .sc-ra-why summary{font-size:12px;color:var(--sc-muted);cursor:pointer;width:max-content;max-width:100%}
-.sc-ra-pre{margin:6px 0 0;padding:8px;border-radius:10px;background:var(--sc-soft);font:11px/1.45 ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:160px;overflow:auto;-moz-user-select:text;user-select:text}
+.sc-ra-pre{margin:6px 0 0;padding:8px;border-radius:10px;background:var(--sc-soft);font:11px/1.45 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:160px;overflow:auto;-moz-user-select:text;user-select:text}
 
 /* menus */
 .sc-ra-menu-wrap{position:relative;display:inline-flex;min-width:0}
@@ -275,17 +462,32 @@
 .sc-ra-menu-wrap:last-child .sc-ra-menu{inset-inline-start:auto;inset-inline-end:0}
 .sc-ra-menu-item{display:block;width:100%;padding:6px 10px;border:0;border-radius:9px;background:transparent;text-align:start;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sc-ra-menu-item:hover{background:var(--sc-soft2)}
-.sc-ra-menu-item[aria-checked="true"]{font-weight:700;background:var(--sc-soft)}
+/* A switch or a choice in a menu that is on: a check at its end, drawn with two borders. */
+.sc-ra-menu-item[role="menuitemcheckbox"],.sc-ra-menu-item[role="menuitemradio"]{position:relative;padding-inline-end:30px}
+.sc-ra-menu-item[aria-checked="true"]::after{content:"";position:absolute;inset-inline-end:13px;top:50%;width:9px;height:5px;border-left:1.75px solid currentColor;border-bottom:1.75px solid currentColor;transform:translateY(-70%) rotate(-45deg)}
+.sc-ra-head-more .sc-ra-menu{inset-inline-start:auto;inset-inline-end:0;min-width:200px}
 
-/* tabs */
-.sc-ra-tabs{position:relative;display:flex;gap:2px;padding:3px;border-radius:999px;background:var(--sc-track);container-type:inline-size}
-.sc-ra-tab{position:relative;z-index:1;flex:1 1 auto;display:inline-flex;align-items:center;justify-content:center;gap:4px;height:30px;padding:0 6px;border:0;border-radius:999px;background:transparent;color:var(--sc-muted);font-size:12px;white-space:nowrap;min-width:0;transition:color var(--sc-slide)}
+/* tabs: nine of them down the rail, each an icon over its word. In a window too short for the words reader-assist.js
+   marks the rail compact and the icons stay alone, each with its tooltip and its accessible name. */
+.sc-ra-tabs{position:relative;display:flex;flex-direction:column;gap:2px;padding:3px;border-radius:16px;background:var(--sc-track);flex:none}
+.sc-ra-tab{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;width:100%;min-height:50px;padding:6px 0 5px;border:0;border-radius:13px;background:transparent;color:var(--sc-muted);font-size:11px;line-height:1.15;white-space:nowrap;transition:color var(--sc-slide)}
 .sc-ra-tab:hover:not([aria-selected="true"]){color:var(--sc-ink)}
-.sc-ra-tab-text{overflow:hidden;text-overflow:ellipsis;min-width:0}
-/* A narrow panel keeps the words and drops the tab icons. */
-@container (max-width:330px){.sc-ra-tab svg{display:none}}
+.sc-ra-tab-text{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;letter-spacing:-0.03em}
+.sc-ra-rail[data-compact] .sc-ra-tab{min-height:34px;padding:0}
+.sc-ra-rail[data-compact] .sc-ra-tab-text,.sc-ra:not([data-dock="bottom"]) .sc-ra-tab-text{display:none}
+.sc-ra:not([data-dock="bottom"]) .sc-ra-tab{min-height:34px;padding:0}
 .sc-ra-tab[aria-selected="true"]{color:var(--sc-sel-ink);font-weight:650}
 .sc-ra-tabs:not([data-ind="on"]) .sc-ra-tab[aria-selected="true"]{background:var(--sc-sel);box-shadow:var(--sc-sel-shadow)}
+/* The tabs' pill slides down, not across (slideIndicator measures the chosen tab's height and top). */
+.sc-ra-tabs .sc-ra-ind{top:0;bottom:auto;inset-inline-start:3px;inset-inline-end:3px;width:auto;height:var(--sc-ind-h,0px);border-radius:13px;transform:translateY(var(--sc-ind-y,0px));transition:transform var(--sc-slide),height var(--sc-slide)}
+@media (prefers-reduced-motion:reduce){.sc-ra-tabs .sc-ra-ind{transition:none}}
+/* Folded, no tab is shown, so none is marked chosen. */
+.sc-ra[data-collapsed="true"] .sc-ra-tabs .sc-ra-ind{display:none}
+.sc-ra[data-collapsed="true"] .sc-ra-tab[aria-selected="true"]{color:var(--sc-muted);font-weight:inherit;background:transparent;box-shadow:none}
+/* What the reader has collected (highlights, explanations, comments, pinned citations): a small count at the icon's corner. */
+/* On the icon rail a count sits on the icon's corner, half off it, as a notification count does. */
+.sc-ra-tab .sc-ra-badge{position:absolute;top:-3px;inset-inline-end:-5px;min-width:16px;padding:0 4px;line-height:15px;background:var(--sc-card);box-shadow:0 0 0 1px var(--sc-line)}
+.sc-ra-tab[aria-selected="true"] .sc-ra-badge{background:var(--sc-soft2);box-shadow:none}
 /* The pill that slides between the chosen items. Placed and sized from the DOM (reader-assist.js slideIndicator). */
 .sc-ra-ind{position:absolute;z-index:0;top:3px;bottom:3px;inset-inline-start:0;width:var(--sc-ind-w,0px);border-radius:999px;background:var(--sc-sel);box-shadow:var(--sc-sel-shadow);transform:translateX(var(--sc-ind-x,0px));transition:transform var(--sc-slide),width var(--sc-slide);pointer-events:none}
 .sc-ra-ind[hidden]{display:none}
@@ -296,7 +498,7 @@
 /* body */
 .sc-ra-body{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:var(--sc-gap);margin:0 -4px;padding:0 4px 4px}
 .sc-ra-clash .sc-ra-note{color:var(--sc-ink)}
-.sc-ra-pane{display:flex;flex-direction:column;gap:var(--sc-gap)}
+.sc-ra-pane{display:flex;flex-direction:column;gap:0}
 .sc-ra-md{-moz-user-select:text;user-select:text;overflow-wrap:anywhere}
 .sc-ra-md p{margin:0 0 6px}
 .sc-ra-md p:last-child,.sc-ra-md ul:last-child{margin-bottom:0}
@@ -308,7 +510,11 @@
 .sc-ra-cite:hover{background:var(--sc-soft2)}
 
 /* chat */
-.sc-ra-messages{display:flex;flex-direction:column;gap:var(--sc-row-gap);max-height:340px;overflow:auto;overscroll-behavior:contain;padding:2px}
+/* The conversation runs on in the panel's own scroller (no box of its own, no second scroller to catch the
+   wheel). The room after it lets the newest question come to the top of the panel (reader-assist.js fitChatRoom);
+   it cancels the gap above it, so with no room needed nothing moves. */
+.sc-ra-messages{display:flex;flex-direction:column;gap:var(--sc-row-gap);padding:2px}
+.sc-ra-chat-room{flex:none;margin-top:calc(-1 * var(--sc-gap))}
 .sc-ra-msg{max-width:92%;padding:8px 11px;border-radius:16px;font-size:13px}
 .sc-ra-msg-user{align-self:flex-end;background:var(--sc-pill);color:var(--sc-pill-ink);border-end-end-radius:5px}
 .sc-ra-msg-assistant{align-self:flex-start;background:var(--sc-soft);border-end-start-radius:5px}
@@ -316,11 +522,6 @@
 /* Follow-up questions under the newest answer: chips that wrap a long question onto a second line. */
 .sc-ra-followups{margin-top:8px}
 .sc-ra-followups .sc-ra-chip{background:var(--sc-card);height:auto;min-height:28px;max-width:100%;padding:5px 11px;line-height:1.35;text-align:start;white-space:normal;overflow-wrap:anywhere}
-/* The card's foot — the waiting question, the box and the one line that says what Enter does — sticks to the
-   bottom of the panel's scroller, so the box is in reach from the moment any of the conversation is on screen.
-   Before this it sat under a long summary and a 340px message list, and every question began with a scroll.
-   It has to be opaque, and it cancels the card's row gap above itself so the messages do not slide through a seam. */
-.sc-ra-foot{position:sticky;bottom:0;z-index:1;display:flex;flex-direction:column;gap:var(--sc-row-gap);background:var(--sc-card);padding-block-start:var(--sc-row-gap);margin-block-start:calc(-1 * var(--sc-row-gap))}
 /* A question waiting for the running answer to end, with the button that drops it. */
 .sc-ra-queued{display:flex;align-items:center;gap:6px;min-width:0;padding:2px 2px 2px 11px;border-radius:14px;background:var(--sc-soft);font-size:12px;color:var(--sc-muted)}
 .sc-ra-queued-text{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
@@ -342,17 +543,107 @@
 .sc-ra-hint{margin:0;padding-inline-start:11px;font-size:11px;color:var(--sc-muted)}
 .sc-ra-send{width:36px;height:36px;border-radius:999px;background:var(--sc-track);color:var(--sc-ink);transition:background-color var(--sc-slide)}
 .sc-ra-send:hover:not(:disabled){background:var(--sc-track-hover)}
+/* The question box at the foot of the panel (reader-assist.js buildAskBar), under the scroller and so in reach
+   whatever is scrolled above it: the line that says an answer is being written (with Stop), the quick questions, a
+   notice, then the box itself, a white card holding the question and, under it, the model and Send. */
+.sc-ra-askbar{flex:none;display:flex;flex-direction:column;gap:var(--sc-row-gap);min-width:0}
+.sc-ra-ask-state{display:flex;flex-direction:column;gap:6px;min-width:0}
+.sc-ra-busy{display:flex;align-items:center;gap:8px;min-width:0;padding:2px 2px 2px 11px;border-radius:14px;background:var(--sc-soft);font-size:12px;color:var(--sc-muted)}
+.sc-ra-busy-text{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.sc-ra-busy-dot{flex:none;width:7px;height:7px;border-radius:999px;background:var(--sc-muted);animation:sc-ra-breathe 1.2s ease-in-out infinite}
+@keyframes sc-ra-breathe{0%,100%{opacity:.35}50%{opacity:1}}
+@media (prefers-reduced-motion:reduce){.sc-ra-busy-dot{animation:none}}
+.sc-ra-askbar .sc-ra-composer{flex-direction:column;align-items:stretch;gap:4px;padding:9px 8px 7px 12px;border:1px solid var(--sc-line);border-radius:18px;background:var(--sc-card);box-shadow:0 1px 3px rgba(0,0,0,0.06);transition:border-color var(--sc-slide),box-shadow var(--sc-slide)}
+/* The ring is the card's: the words have no box of their own here. */
+.sc-ra-askbar .sc-ra-composer:focus-within{border-color:var(--sc-link);box-shadow:0 0 0 2px color-mix(in srgb,var(--sc-link) 30%,transparent)}
+.sc-ra-askbar .sc-ra-input{min-height:40px;max-height:160px;padding:0 4px 0 0;border:0;border-radius:0;background:transparent}
+.sc-ra-askbar .sc-ra-input:focus{border-color:transparent;box-shadow:none}
+.sc-ra-composer-bar{display:flex;align-items:center;gap:6px;min-width:0}
+.sc-ra-askbar .sc-ra-send{flex:none;margin-inline-start:auto;width:32px;height:32px}
+.sc-ra-model{min-width:0}
+.sc-ra-model .sc-ra-pill{max-width:220px;color:var(--sc-muted)}
+.sc-ra-model .sc-ra-pill:hover{color:var(--sc-ink)}
+.sc-ra-model-name{display:inline-block;max-width:220px;padding:0 4px;font-size:12px;color:var(--sc-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* The box is at the foot of the panel, so its menu opens upward. */
+.sc-ra-model .sc-ra-menu{top:auto;bottom:calc(100% + 6px);inset-inline-start:0;inset-inline-end:auto;min-width:220px;max-width:280px;max-height:min(460px,70vh)}
+.sc-ra-menu-head{padding:7px 10px 3px;font-size:11px;font-weight:650;color:var(--sc-muted)}
+.sc-ra-menu-head:not(:first-child){margin-top:4px;padding-top:9px;border-top:1px solid var(--sc-line)}
+.sc-ra-askbar .sc-ra-hint{padding:0 8px;text-align:center}
 
-/* translation */
-.sc-ra-rows{display:flex;flex-direction:column;gap:var(--sc-row-gap)}
-.sc-ra-row-card{background:var(--sc-card);border-radius:16px;padding:var(--sc-pad);display:flex;flex-direction:column;gap:4px;box-shadow:0 1px 2px rgba(0,0,0,0.06)}
-.sc-ra-row-meta{display:block;width:100%;max-width:100%;padding:0;border:0;background:transparent;text-align:start;font-size:11px;font-weight:650;color:var(--sc-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.sc-ra-row-meta:hover{color:var(--sc-ink)}
-.sc-ra-tr-text{margin:0;-moz-user-select:text;user-select:text;overflow-wrap:anywhere}
-.sc-ra-row-card[data-state="todo"] .sc-ra-tr-text{color:var(--sc-muted)}
-.sc-ra-orig summary{font-size:12px;color:var(--sc-muted);cursor:pointer}
-.sc-ra-orig-text{margin:4px 0 0;font-size:12px;color:var(--sc-muted);-moz-user-select:text;user-select:text;overflow-wrap:anywhere}
-.sc-ra-row-card .sc-ra-link{align-self:flex-start}
+/* The translation column (reader-assist.js buildColumn; its body is layout-translate.js's, mode 'column').
+   The page on screen as running text between the paper and the panel, set for reading:
+   a white sheet, large plain text, no cards. The head holds the page, 모든 페이지 and four quiet icons; the foot
+   one line of status. The sentence under the pointer and its original are greyed together. */
+.sc-tc{
+ position:fixed;top:41px;bottom:calc(var(--bottom-placeholder-height,50px) + var(--sc-tc-lift,0px));inset-inline-end:var(--sc-tc-end,0px);width:var(--sc-tc-w,440px);z-index:20;
+ display:flex;flex-direction:column;box-sizing:border-box;
+ background:var(--sc-card);color:var(--sc-ink);border-inline-start:1px solid var(--sc-line);
+}
+.sc-tc-resizer{position:absolute;top:0;bottom:0;inset-inline-start:-3px;width:6px;cursor:ew-resize;z-index:3}
+.sc-tc-resizer:hover,.sc-tc-resizer:focus-visible{background:var(--sc-soft2);outline:none}
+/* Two rows. Which translation this is (번역 열 · 원문 배치, a segmented track) and its close; then the page,
+   전체 번역 and the quiet tools. */
+.sc-tc-head{position:relative;flex:none;display:flex;flex-direction:column;gap:6px;padding:8px 8px 7px 14px;border-bottom:1px solid var(--sc-soft2)}
+.sc-tc-head-top,.sc-tc-head-bar{display:flex;align-items:center;gap:10px;min-width:0}
+.sc-tc-head-bar{padding-inline-start:4px}
+.sc-tc-views{flex:0 1 auto;min-width:0}
+.sc-tc-views .sc-ra-seg-btn{padding:0 14px;font-size:12.5px}
+.sc-tc-close.sc-ra-icon{flex:none;margin-inline-start:auto;width:30px;height:30px;border-radius:10px;color:var(--sc-muted)}
+.sc-tc-close.sc-ra-icon:hover{color:var(--sc-ink)}
+.sc-tc-page{font-size:14px;font-weight:700;letter-spacing:-0.01em;font-variant-numeric:tabular-nums;white-space:nowrap}
+/* 모든 페이지 with its 시작 (중지 while it runs) lifted on the right, as one chip. */
+.sc-ra-btn.sc-tc-all{height:28px;gap:8px;padding:0 3px 0 11px;border-radius:999px;background:var(--sc-soft);font-size:12px;color:var(--sc-muted);white-space:nowrap;min-width:0}
+.sc-ra-btn.sc-tc-all:hover:not(:disabled){background:var(--sc-soft2);color:var(--sc-ink)}
+.sc-tc-all-name{overflow:hidden;text-overflow:ellipsis}
+.sc-tc-all-go{display:inline-flex;align-items:center;height:22px;padding:0 10px;border-radius:999px;background:var(--sc-sel);color:var(--sc-sel-ink);box-shadow:var(--sc-sel-shadow);font-weight:650}
+.sc-tc-tools{display:flex;align-items:center;gap:1px;margin-inline-start:auto;flex:none}
+.sc-tc-tools .sc-ra-icon{width:30px;height:30px;border-radius:10px;color:var(--sc-muted)}
+.sc-tc-tools .sc-ra-icon:hover:not(:disabled){color:var(--sc-ink)}
+.sc-tc-tools .sc-ra-icon[aria-expanded="true"]{background:var(--sc-soft2);color:var(--sc-ink)}
+.sc-ra-menu.sc-tc-menu{top:84px;inset-inline-start:auto;inset-inline-end:8px;min-width:210px;max-width:260px;max-height:min(440px,70vh)}
+.sc-tc-menu-langs{padding-inline-start:10px}
+.sc-tc-menu-rule{height:1px;margin:4px 6px;background:var(--sc-line)}
+.sc-tc-menu-note{margin:2px 0 4px;padding:0 10px;font-size:11px;color:var(--sc-muted);white-space:normal}
+/* The text: the reader's size (15, 17 or 19 px, the T button), loose lines, selectable. */
+.sc-tc-body{flex:1;min-height:0;overflow:auto;padding:20px 24px 32px;font-size:var(--sc-tc-size,17px);line-height:1.85;letter-spacing:-0.003em;-moz-user-select:text;user-select:text;scrollbar-width:thin;outline:none}
+.sc-tc-p{margin:0 0 0.95em;overflow-wrap:anywhere}
+h3.sc-tc-p{font-size:1.06em;font-weight:700;line-height:1.5;margin:1.3em 0 0.55em}
+h3.sc-tc-p:first-child,.sc-tc-ask + h3.sc-tc-p{margin-top:0}
+.sc-tc-p[data-type="caption"],.sc-tc-p[data-type="note"]{font-size:0.86em;line-height:1.7;color:var(--sc-muted)}
+.sc-tc-p[data-type="blockquote"]{padding-inline-start:0.9em;color:var(--sc-muted)}
+.sc-tc-p[data-state="todo"],.sc-tc-p[data-state="failed"]{color:var(--sc-muted)}
+/* A caption that names its panels (layout-translate.js capBoxes), written on a notepad: one sheet with soft
+   corners and a hairline all round, the title on its head line over a double rule, then a panel to a line or more, its
+   letters in bold hung in the margin, every line written on a ruled line. Each panel rules its own lines, so a head of
+   any height keeps the rules under the words. No tints, no edge bar. A legend Zotero cut in two is one sheet: the
+   halves meet without a seam, and the second half's first words go on in the first half's last panel. */
+.sc-tc-p[data-panels]{--sc-np-rule:color-mix(in srgb,var(--accent-blue,#4072e5) 22%,var(--sc-card));--sc-np-head:color-mix(in srgb,var(--accent-blue,#4072e5) 45%,var(--sc-card));--sc-np-gutter:1.9em;padding:0.6em 1em 0.75em;border:1px solid var(--sc-hair);border-radius:12px;background:var(--sc-card)}
+.sc-tc-cap-lead{display:block;margin:0 0 0.5em}
+.sc-tc-p[data-panels]>.sc-tc-cap-lead{margin:0 0 0.45em;padding-bottom:0.3em;border-bottom:3px double var(--sc-np-head)}
+.sc-tc-cap-title{font-weight:650;color:var(--sc-ink)}
+.sc-tc-panel{display:block;padding-inline-start:var(--sc-np-gutter,1.9em);text-indent:calc(-1 * var(--sc-np-gutter,1.9em));background:linear-gradient(to top,var(--sc-np-rule) 1px,transparent 1px) 0 -0.18em/100% 1.7em repeat-y}
+.sc-tc-pl{display:inline-block;box-sizing:border-box;min-width:var(--sc-np-gutter,1.9em);padding-inline-end:0.3em;margin-inline-end:-0.27em;text-indent:0;font-weight:700;color:color-mix(in srgb,var(--accent-blue,#4072e5) 60%,var(--sc-ink))}
+.sc-tc-p[data-carry]>.sc-tc-panel:first-child{text-indent:0}
+.sc-tc-p[data-goes-on]{margin-bottom:0;padding-bottom:0;border-bottom:0;border-end-start-radius:0;border-end-end-radius:0}
+.sc-tc-p[data-goes-on]+.sc-tc-p[data-carry]{padding-top:0;border-top:0;border-start-start-radius:0;border-start-end-radius:0}
+.sc-tc-s{border-radius:4px;transition:background-color 120ms ease}
+.sc-tc-s[data-hot]{background:color-mix(in srgb,var(--sc-ink) 11%,transparent)}
+.sc-tc-ref{color:var(--sc-link);cursor:pointer;border-radius:3px}
+.sc-tc-ref:hover,.sc-tc-ref:focus-visible{text-decoration:underline;outline:none}
+/* A paragraph on its way: grey lines where its text will be. */
+.sc-tc-skel{display:block;height:0.78em;margin:0.5em 0;border-radius:6px;background:linear-gradient(90deg,var(--sc-soft) 0%,var(--sc-soft2) 50%,var(--sc-soft) 100%);background-size:200% 100%;animation:sc-tc-wait 1.4s ease-in-out infinite}
+.sc-tc-skel:last-child{width:64%}
+@keyframes sc-tc-wait{from{background-position:100% 0}to{background-position:-100% 0}}
+@media (prefers-reduced-motion:reduce){.sc-tc-skel{animation:none}}
+/* A page not translated by itself (머문 쪽 자동 번역 off, or a run stopped): one line and one press. */
+.sc-tc-ask{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 18px;padding:8px 8px 8px 14px;border-radius:14px;background:var(--sc-soft);font-size:13px;line-height:1.45;color:var(--sc-muted)}
+.sc-tc .sc-tc-ask-btn{flex:none;height:30px;padding:0 14px;border:0;border-radius:999px;background:var(--sc-sel);color:var(--sc-sel-ink);box-shadow:var(--sc-sel-shadow);font-size:12.5px;font-weight:650}
+.sc-tc .sc-tc-ask-btn:hover{box-shadow:0 2px 6px rgba(0,0,0,0.16),0 1px 1px rgba(0,0,0,0.05)}
+.sc-tc-note{margin:28px 0;font-size:13px;line-height:1.6;color:var(--sc-muted);text-align:center}
+.sc-tc-note[data-error="true"]{color:var(--sc-bad)}
+.sc-tc-foot{flex:none;display:flex;align-items:center;gap:6px;min-height:34px;padding:4px 10px 6px 18px;font-size:12px;color:var(--sc-muted)}
+.sc-tc-line{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sc-tc-line[data-error="true"]{color:var(--sc-bad);white-space:normal;overflow-wrap:anywhere}
 
 /* transcript */
 .sc-ra-check{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--sc-muted)}
@@ -365,6 +656,11 @@
 
 /* toolbar buttons beside Zotero's own */
 .sc-ra-toolbar[aria-pressed="true"]{background:var(--fill-quarternary,rgba(0,0,0,0.1))}
+/* A tab or a toolbar button lifted by a long press, to be moved along its row: a raised white pill */
+[data-sc-reorder][data-sc-sorting]{cursor:grabbing}
+[data-sc-reorder]>[data-sc-lifted]{position:relative;z-index:5;cursor:grabbing;background:var(--sc-sel,var(--color-background,#fff));box-shadow:0 1px 2px rgba(0,0,0,.16),0 6px 16px rgba(0,0,0,.18);transition:none}
+.sc-ra-tabs[data-sc-sorting] .sc-ra-ind{display:none}
+.sc-ra:not([data-collapsed="true"]) .sc-ra-tabs[data-sc-sorting] .sc-ra-tab[aria-selected="true"]{background:var(--sc-sel);box-shadow:var(--sc-sel-shadow)}
 
 /* long answers: an older answer is folded to a few lines, with a button to unfold it; the fade is the text's own, no bar */
 .sc-ra-messages{position:relative}
@@ -374,6 +670,168 @@
 /* listening progress: a quiet track inside the player card */
 .sc-ra-meter{height:4px;border-radius:999px;background:var(--sc-soft2);overflow:hidden;margin:-2px 0 0}
 .sc-ra-meter-fill{display:block;height:100%;width:0;border-radius:999px;background:var(--sc-ink)}
-/* translation rows: the paragraph of the page on screen gets a plain grey ring all round, no edge bar */
-.sc-ra-row-card[data-here="true"]{box-shadow:0 0 0 1.5px var(--sc-muted)}
-.sc-ra-row-tools{display:flex;align-items:center;justify-content:space-between;gap:6px}
+
+/* ---- the study tabs (src/reader-study.js): 하이라이트 · 설명 · 주석 · 인용 카드 · 노트 · 퀴즈 ----
+   The panel's own cards, rows and pills; what is new here is the list row, the colour dot, the quiz choice and
+   the reading note. No coloured bar along a card's edge: a category is a dot and a word. */
+/* The AI tab's rows: 키워드 사전, 3줄 요약, 요약 and 대화, one under another with a hairline between them.
+   A row opens on its name; folded, its name alone. */
+[data-section][data-folded="true"]>:not(.sc-ra-card-head){display:none !important}
+.sc-ra-pane[data-pane="ask"]>[data-section]{padding:0 0 12px}
+.sc-ra-pane[data-pane="ask"]>[data-section][data-folded="true"]{padding-bottom:0}
+[data-section]>.sc-ra-card-head{min-height:42px;flex-wrap:nowrap}
+[data-section]>.sc-ra-card-head .sc-ra-h3{flex:1;min-width:0}
+.sc-ra-h3 .sc-ra-fold-btn{width:100%;height:42px;justify-content:flex-start;padding:0;gap:6px;border-radius:0;background:transparent;font:inherit;font-weight:inherit}
+.sc-ra-h3 .sc-ra-fold-btn:hover:not(:disabled){background:transparent;color:var(--sc-ink)}
+.sc-ra-fold-btn svg{transition:transform 160ms ease;flex:none;color:var(--sc-muted)}
+[data-section][data-folded="true"] .sc-ra-fold-btn svg{transform:rotate(-90deg)}
+/* Folded, a row keeps only what stops it (중지): copy, save and again are for what is shown. */
+[data-section][data-folded="true"] .sc-ra-actions .sc-ra-icon{display:none}
+@media (prefers-reduced-motion:reduce){.sc-ra-fold-btn svg{transition:none}}
+.sc-ra-note[data-error="true"]{color:var(--sc-bad)}
+.sc-st-dot{flex:none;width:10px;height:10px;border-radius:999px;background:var(--sc-dot,#ffd400);box-shadow:inset 0 0 0 1px rgba(0,0,0,0.18)}
+.sc-st-cats,.sc-st-colors{display:flex;flex-wrap:wrap;gap:var(--sc-row-gap)}
+.sc-st-cat,.sc-st-color{gap:6px}
+.sc-st-cat{height:28px;border-radius:var(--sc-radius-btn);padding:0 11px;font-size:12px;background:var(--sc-soft);box-shadow:inset 0 0 0 1px var(--sc-line)}
+.sc-st-cat:hover:not(:disabled){background:var(--sc-soft2)}
+.sc-st-cat[aria-pressed="false"]{color:var(--sc-muted);box-shadow:none;background:transparent}
+.sc-st-cat[aria-pressed="false"] .sc-st-dot{opacity:.35}
+.sc-st-cat[aria-pressed="true"],.sc-st-color[aria-pressed="true"]{background:var(--sc-sel);box-shadow:var(--sc-sel-shadow);font-weight:650}
+.sc-st-color{height:26px;padding:0 9px;border-radius:999px;background:var(--sc-soft);font-size:12px;font-variant-numeric:tabular-nums}
+.sc-st-color:hover:not(:disabled){background:var(--sc-soft2)}
+.sc-st-search-wrap{display:flex}
+.sc-st-search{width:100%;height:30px;padding:0 12px;border:1px solid var(--sc-line);border-radius:999px;background:var(--sc-card);color:var(--sc-ink);font:inherit;font-size:12px;outline:none}
+.sc-st-search:focus{border-color:var(--sc-link);box-shadow:0 0 0 2px color-mix(in srgb,var(--sc-link) 28%,transparent)}
+.sc-st-search::placeholder{color:var(--sc-muted)}
+.sc-st-list{display:flex;flex-direction:column;gap:var(--sc-row-gap)}
+.sc-st-list>.sc-ra-secondary{align-self:center}
+.sc-st-empty{font-size:12px;padding:4px 0}
+.sc-st-row{display:flex;flex-direction:column;gap:5px;padding:9px 10px;border-radius:14px;background:var(--sc-soft)}
+.sc-st-row-head{display:flex;align-items:center;gap:6px;min-width:0;min-height:24px}
+.sc-st-row-head .sc-ra-actions{margin-inline-start:auto}
+.sc-st-kind{font-size:11px;font-weight:650;color:var(--sc-muted);white-space:nowrap}
+.sc-st-quote{display:block;width:100%;min-height:22px;padding:1px 0;border:0;border-radius:6px;background:transparent;text-align:start;font-size:12.5px;line-height:1.5;color:var(--sc-ink);white-space:normal}
+.sc-st-quote-in{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5;overflow:hidden;overflow-wrap:anywhere}
+.sc-st-quote:hover{color:var(--sc-link)}
+.sc-st-quote:focus-visible{outline:2px solid var(--sc-link);outline-offset:2px}
+.sc-st-comment{margin:0;padding:6px 8px;border-radius:10px;background:var(--sc-card);font-size:12px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;-moz-user-select:text;user-select:text}
+.sc-st-ex{gap:6px}
+.sc-st-quote-text{margin:0;padding:7px 9px;border-radius:10px;background:var(--sc-soft);font-size:12px;line-height:1.45;color:var(--sc-muted);overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden;-moz-user-select:text;user-select:text}
+.sc-st-asked{margin:6px 0 2px;font-size:12px;font-weight:650;overflow-wrap:anywhere}
+.sc-st-fold[data-folded="true"]{max-height:11em;overflow:hidden;mask-image:linear-gradient(to bottom,#000 65%,transparent)}
+.sc-st-ex>.sc-ra-fold,.sc-st-cite>.sc-ra-fold{align-self:flex-start}
+/* citation cards. .sc-st-chip is the rail's chip (.sc-ref-chip) for a button the panel's button() made: that one also
+   carries .sc-ra-btn, whose rule comes after the rail's and would flatten it. */
+.sc-st-chip{height:24px;padding:0 9px;border-radius:999px;background:var(--sc-soft);font-size:11.5px;gap:4px;font-variant-numeric:tabular-nums}
+.sc-st-chip:hover:not(:disabled){background:var(--sc-soft2)}
+.sc-st-chip[data-tone="accent"]{background:color-mix(in srgb,var(--sc-link) 13%,var(--sc-card));color:var(--sc-link);font-weight:600}
+.sc-st-cite-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+/* The number in a column of its own, as wide as the list's longest number (--sc-ref-digits) and set flush
+   right, on the first line of the text beside it: 3, 10 and 49 start their text at one x. */
+.sc-st-cite .sc-ref-num{min-width:calc(var(--sc-ref-digits,2) * 1ch);text-align:end;font-size:12px;line-height:1.45}
+.sc-st-cite-title{font-size:12.5px;line-height:1.4;font-weight:650;overflow-wrap:anywhere;-moz-user-select:text;user-select:text}
+.sc-st-cite-meta{margin:0;font-size:11px;color:var(--sc-muted);overflow-wrap:anywhere}
+.sc-st-cite-raw{margin:0;font-size:12px;line-height:1.45;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;-moz-user-select:text;user-select:text}
+.sc-st-abstract{margin:0;font-size:12px;line-height:1.5;color:var(--sc-muted);overflow-wrap:anywhere;-moz-user-select:text;user-select:text}
+.sc-st-pin{flex:none;color:var(--sc-muted)}
+.sc-st-pin[aria-pressed="true"]{color:var(--sc-link);background:color-mix(in srgb,var(--sc-link) 13%,var(--sc-card))}
+.sc-st-why{display:flex;flex-direction:column;gap:4px;padding:8px 10px;border-radius:12px;background:var(--sc-soft);font-size:12.5px}
+/* the reading note */
+.sc-st-note-wrap{display:flex}
+.sc-st-note{flex:1;min-width:0;min-height:220px;max-height:52vh;overflow-y:auto;padding:10px 12px;border:1px solid var(--sc-line);border-radius:14px;background:var(--sc-soft);color:var(--sc-ink);font:inherit;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;cursor:text;outline:none;-moz-user-select:text;user-select:text}
+.sc-st-note:focus{border-color:var(--sc-link);box-shadow:0 0 0 2px color-mix(in srgb,var(--sc-link) 30%,transparent)}
+.sc-st-note:empty::before{content:attr(data-placeholder);color:var(--sc-muted);pointer-events:none}
+/* the quiz */
+.sc-st-opts{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:6px 10px}
+.sc-st-opt-label{font-size:12px;color:var(--sc-muted);white-space:nowrap}
+.sc-st-quiz{display:flex;flex-direction:column;gap:var(--sc-gap)}
+.sc-st-quiz:empty,.sc-st-brief-body:empty{display:none}
+.sc-st-q{margin:0;font-size:13.5px;line-height:1.5;font-weight:650;overflow-wrap:anywhere}
+.sc-st-choices{display:flex;flex-direction:column;gap:6px}
+.sc-st-choice{display:flex;align-items:flex-start;gap:8px;width:100%;min-height:34px;padding:7px 10px;border:0;border-radius:12px;background:var(--sc-soft);box-shadow:inset 0 0 0 1px var(--sc-line);text-align:start;font-size:12.5px;line-height:1.45;color:var(--sc-ink)}
+.sc-st-choice:hover:not(:disabled){background:var(--sc-soft2)}
+.sc-ra .sc-st-choice:disabled{opacity:1}
+.sc-st-choice-mark{flex:none;width:20px;height:20px;border-radius:999px;background:var(--sc-card);box-shadow:inset 0 0 0 1px var(--sc-line);display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:700}
+.sc-st-choice-text{flex:1;min-width:0;overflow-wrap:anywhere}
+.sc-st-choice[data-state="right"]{background:color-mix(in srgb,var(--accent-green,#2f9e5b) 16%,var(--sc-card));box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--accent-green,#2f9e5b) 70%,var(--sc-ink));font-weight:650}
+.sc-st-choice[data-state="wrong"]{background:color-mix(in srgb,var(--accent-red,#db2c3a) 12%,var(--sc-card));box-shadow:inset 0 0 0 1.5px var(--sc-bad)}
+.sc-st-choice[data-state="rest"]{color:var(--sc-muted)}
+.sc-st-verdict{font-size:11px;font-weight:700;padding:1px 8px;border-radius:999px;background:var(--sc-card);box-shadow:inset 0 0 0 1px var(--sc-line);color:var(--sc-ink)}
+.sc-st-verdict[data-right="false"]{color:var(--sc-bad)}
+.sc-st-hint{margin:0;font-size:12px;color:var(--sc-muted);overflow-wrap:anywhere}
+.sc-st-score{font-size:15px;font-weight:650}
+/* 3줄 요약 · 키워드 사전 */
+.sc-st-lines{margin:0;padding-inline-start:20px;display:flex;flex-direction:column;gap:4px}
+.sc-st-lines li p{margin:0}
+.sc-st-terms{margin:0;display:flex;flex-direction:column;gap:2px;-moz-user-select:text;user-select:text}
+.sc-st-terms dt{font-weight:650;font-size:12.5px;margin-top:6px}
+.sc-st-terms dt:first-child{margin-top:0}
+.sc-st-terms dd{margin:0;font-size:12.5px;line-height:1.5;color:var(--sc-muted);overflow-wrap:anywhere}
+
+/* The panel at the foot of the reader, under the paper (reader-assist.js setDock), for a wide window. One strip
+   along its top holds the rail, with the tabs across it, and the status line and the close button at its end; the tab
+   runs under it in a reading column, the scroller keeping the full width; and the edge to drag is the top one. The
+   reading column's own wrapper steps aside (display:contents), so the strip, the tab and the question box are laid out
+   on one grid. */
+.sc-ra[data-dock="bottom"]{
+ top:auto;width:auto;height:var(--sc-ra-h,340px);inset-inline-start:var(--sc-ra-start,0px);inset-inline-end:0;
+ display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto auto minmax(0,1fr) auto;
+ border-inline-start:0;border-top:1px solid var(--sc-line);
+}
+.sc-ra[data-dock="bottom"] .sc-ra-main{display:contents}
+.sc-ra[data-dock="bottom"][data-collapsed="true"] .sc-ra-main{display:none}
+.sc-ra[data-dock="bottom"] .sc-ra-rail{grid-column:1;grid-row:1;width:auto;height:47px;flex-direction:row;align-items:center;gap:8px;padding:0 8px;border-inline-start:0;border-bottom:1px solid var(--sc-line);overflow-x:auto;overflow-y:hidden}
+.sc-ra[data-dock="bottom"][data-collapsed="true"] .sc-ra-rail{grid-column:1/-1;border-bottom:0}
+.sc-ra[data-dock="bottom"] .sc-ra-rail-top,.sc-ra[data-dock="bottom"] .sc-ra-rail-foot{flex-direction:row}
+.sc-ra[data-dock="bottom"] .sc-ra-rail-foot{margin-top:0;margin-inline-start:auto}
+.sc-ra[data-dock="bottom"] .sc-ra-tabs{flex-direction:row}
+.sc-ra[data-dock="bottom"] .sc-ra-tab{width:auto;min-height:0;height:32px;flex-direction:row;gap:6px;padding:0 12px}
+.sc-ra[data-dock="bottom"] .sc-ra-rail[data-compact] .sc-ra-tab{height:32px;padding:0 9px}
+.sc-ra[data-dock="bottom"] .sc-ra-tab .sc-ra-badge{position:static}
+/* Across the strip the white pill slides sideways (reader-assist.js slideIndicator, a horizontal tablist). */
+.sc-ra[data-dock="bottom"] .sc-ra-tabs .sc-ra-ind{top:3px;bottom:3px;inset-inline-start:0;inset-inline-end:auto;width:var(--sc-ind-w,0px);height:auto;transform:translateX(var(--sc-ind-x,0px));transition:transform var(--sc-slide),width var(--sc-slide)}
+@media (prefers-reduced-motion:reduce){.sc-ra[data-dock="bottom"] .sc-ra-tabs .sc-ra-ind{transition:none}}
+.sc-ra[data-dock="bottom"] .sc-ra-head{grid-column:2;grid-row:1;height:47px;min-height:0;max-width:min(44vw,460px);padding:0 8px 0 12px;border-bottom:1px solid var(--sc-line)}
+.sc-ra[data-dock="bottom"] .sc-ra-title{display:none}
+.sc-ra[data-dock="bottom"] .sc-ra-banner,.sc-ra[data-dock="bottom"] .sc-ra-clash{grid-column:1/-1;margin:8px var(--sc-pad) 0}
+.sc-ra[data-dock="bottom"] .sc-ra-banner{grid-row:2}
+.sc-ra[data-dock="bottom"] .sc-ra-clash{grid-row:3}
+.sc-ra[data-dock="bottom"] .sc-ra-body{grid-column:1/-1;grid-row:4;margin:0;padding:10px var(--sc-pad) 8px}
+.sc-ra[data-dock="bottom"] .sc-ra-pane,.sc-ra[data-dock="bottom"] .sc-ra-askbar{width:100%;max-width:900px;margin-inline:auto}
+.sc-ra[data-dock="bottom"] .sc-ra-askbar{grid-column:1/-1;grid-row:5;gap:6px;padding:0 var(--sc-pad) 10px}
+.sc-ra[data-dock="bottom"] .sc-ra-resizer{top:0;bottom:auto;inset-inline-start:0;inset-inline-end:0;width:auto;height:6px;cursor:ns-resize}
+/* The question box takes less height under the paper: the quick questions on one line that scrolls, and the words
+   beside the model and Send. */
+.sc-ra[data-dock="bottom"] .sc-ra-askbar .sc-ra-chips{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+.sc-ra[data-dock="bottom"] .sc-ra-askbar .sc-ra-chip{flex:none}
+.sc-ra[data-dock="bottom"] .sc-ra-askbar .sc-ra-composer{flex-direction:row;align-items:flex-end;padding:6px 6px 6px 12px}
+.sc-ra[data-dock="bottom"] .sc-ra-askbar .sc-ra-input{flex:1;min-width:0;min-height:32px;max-height:96px;padding:6px 4px 6px 0}
+.sc-ra[data-dock="bottom"] .sc-ra-composer-bar{flex:none}
+.sc-ra[data-dock="bottom"] .sc-ra-askbar .sc-ra-hint{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Picking exchanges of the conversation to remove (reader-assist.js startSelect). Each exchange is a soft
+   rounded group with a round mark at its start; a picked one is tinted and its mark filled. The foot of the panel, in
+   the question box's place, is a grey track with the count, 모두 고르기 and 취소, and 삭제 as the raised white pill. */
+.sc-ra-selgroup{position:relative;display:flex;flex-direction:column;gap:var(--sc-row-gap);padding:8px;padding-inline-start:40px;border-radius:18px;cursor:pointer;user-select:none;transition:background-color .12s ease-out}
+.sc-ra-selgroup *{user-select:none}
+.sc-ra-selgroup:hover{background:var(--sc-soft)}
+.sc-ra-selgroup[data-selected="true"]{background:color-mix(in srgb,var(--sc-link) 11%,transparent)}
+.sc-ra-btn.sc-ra-selmark{position:absolute;inset-inline-start:9px;top:9px;width:22px;height:22px;padding:0;border-radius:50%;background:var(--sc-card);box-shadow:inset 0 0 0 1.5px var(--sc-line);color:transparent}
+.sc-ra-btn.sc-ra-selmark svg{width:14px;height:14px}
+.sc-ra-btn.sc-ra-selmark:hover:not(:disabled){background:var(--sc-card);color:var(--sc-muted)}
+.sc-ra-btn.sc-ra-selmark[aria-checked="true"],.sc-ra-btn.sc-ra-selmark[aria-checked="true"]:hover:not(:disabled){background:var(--sc-link);box-shadow:none;color:var(--sc-card)}
+.sc-ra-selbar{display:flex;align-items:center;gap:4px;min-height:40px;padding:4px;padding-inline-start:14px;border-radius:999px;background:var(--sc-track)}
+.sc-ra-selcount{flex:1;min-width:0;font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sc-ra-selbar .sc-ra-link{background:transparent;color:var(--sc-muted)}
+.sc-ra-selbar .sc-ra-link:hover:not(:disabled){color:var(--sc-ink)}
+.sc-ra-btn.sc-ra-seldrop{height:32px;padding:0 14px;border-radius:var(--sc-radius-btn);background:var(--sc-sel);box-shadow:var(--sc-sel-shadow);color:var(--sc-bad);font-weight:600}
+.sc-ra-btn.sc-ra-seldrop:hover:not(:disabled){background:var(--sc-sel);box-shadow:0 1px 4px rgba(0,0,0,0.18),0 1px 1px rgba(0,0,0,0.05)}
+.sc-ra-btn.sc-ra-seldrop:disabled{background:transparent;box-shadow:none;color:var(--sc-muted)}
+.sc-ra-chat .sc-ra-card-head .sc-ra-icon[aria-pressed="true"]{background:var(--sc-sel);color:var(--sc-sel-ink);box-shadow:var(--sc-sel-shadow)}
+@media (prefers-reduced-motion: reduce){.sc-ra-selgroup{transition:none}}
+/* A person's own words (openEditor). The box reads like the question box, with 취소 and 저장 under it. What was
+   changed by hand looks as it did: the line under it says 직접 고침, and the pointer resting on it shows when (title). */
+.sc-ra-edit{display:flex;flex-direction:column;gap:6px}
+.sc-ra-edit-box{min-height:96px;max-height:46vh;overflow-y:auto;padding:9px 12px;border:1px solid var(--sc-line);border-radius:14px;background:var(--sc-card);color:var(--sc-ink);font:inherit;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;cursor:text}
+.sc-ra-edit-box:focus{outline:none;border-color:var(--sc-link);box-shadow:0 0 0 2px color-mix(in srgb,var(--sc-link) 30%,transparent)}
+.sc-ra-edit-row{flex-wrap:wrap}
+.sc-ra-edit-row .sc-ra-hint{margin-inline-end:auto;padding-inline-start:2px}

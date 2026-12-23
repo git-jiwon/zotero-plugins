@@ -283,7 +283,7 @@
        and their note text are read once and reused. */
     let noteSnapshot=null;
     async function backlinks(itemID,options={}) {
-      if(runtime?.featureEnabled?.('backlinks')===false)throw new Error('역링크 기능이 꺼져 있습니다. 설정 → Style Custom → 보기에서 켜세요.');
+      if(runtime?.featureEnabled?.('backlinks')===false)throw new Error('역링크 기능이 꺼져 있습니다. 설정 → Zotelier → 보기에서 켜세요.');
       return findBacklinks(itemID,options);
     }
     // The search itself, without the feature switch: the merge's safety check needs it whether or not the backlinks view is on.
@@ -335,6 +335,40 @@
       const note=new Z.Item('note');note.libraryID=parent.libraryID;note.parentID=parent.id;
       note.setNote(String(html??''));
       await mutate([parent],()=>note.save());return String(note.id);
+    }
+    /* A child note with a picture in it (an infographic). `write({image,quote})` gives the note's HTML: `image`
+       is the <img> Zotero writes for a picture it keeps with a note, `quote` the highlight's words as Zotero quotes them,
+       with the link back to their place in the PDF; either is '' where there is none. The picture is an attachment of the
+       note, so the note is saved with its words first, and a picture that cannot be kept (a group library that takes no
+       files) takes no words with it. Returns {id, picture}: whether the picture is in the note. */
+    async function createPictureNote(parentID,write,{blob=null,width=0,height=0,annotation=null}={}) {
+      let quote='',cited='';
+      try{
+        const tools=Z.EditorInstanceUtilities;
+        if(annotation&&typeof tools?.serializeAnnotations==='function'&&typeof Z.Annotations?.toJSON==='function'){
+          // As Zotero's own 'add notes from annotations' does it; the memo is what the note says, so it is not said twice.
+          const json={...await Z.Annotations.toJSON(annotation),comment:null,attachmentItemID:annotation.parentID,id:annotation.key};
+          const {html,citationItems}=tools.serializeAnnotations([json],true);
+          quote=String(html||'');cited=quote&&Array.isArray(citationItems)&&citationItems.length?` data-citation-items="${encodeURIComponent(JSON.stringify(citationItems))}"`:'';
+        }
+      }catch(error){Z.logError?.(error);quote='';cited='';}
+      const page=image=>String(write({image,quote})??'').replace(/^<div>/,`<div${cited} data-schema-version="9">`);
+      const id=await createNoteHTML(parentID,page(''));
+      if(!blob||typeof Z.Attachments?.importEmbeddedImage!=='function')return {id,picture:false};
+      let kept=null;
+      try{
+        const note=await get(id);guard([note]);
+        // Outside mutate(): it runs a transaction of its own, which would wait for ours for good.
+        kept=await Z.Attachments.importEmbeddedImage({blob,parentItemID:note.id});
+        const size=width>0&&height>0?` width="${Math.round(width)}" height="${Math.round(height)}"`:'';
+        await mutate([note],()=>{note.setNote(page(`<img alt="" data-attachment-key="${escape(kept.key)}"${size}/>`));return note.save();});
+        return {id,picture:true};
+      }catch(error){
+        Z.logError?.(error);
+        // Nothing half done is left: the note goes back to its words, and a picture it does not show is taken away.
+        if(kept)try{const note=await get(id);await note.reload?.(['note'],true);await kept.eraseTx?.();}catch(cleanup){Z.logError?.(cleanup);}
+        return {id,picture:false};
+      }
     }
     async function noteFromAnnotations(ids) {
       if(!Array.isArray(ids))throw new Error('Select annotations explicitly');
@@ -530,7 +564,7 @@
       const name=value=>{
         if(typeof value!=='string'||!value.trim()||value.trim().length>255||/[\r\n]/.test(value))throw new Error('Enter a valid tag name');
         value=value.trim();
-        if(value.startsWith('/')||value.startsWith('style-custom:')||/^[★⭐\uFE0F]+$/.test(value))throw new Error('Reading status and rating tags cannot be renamed');
+        if(value.startsWith('/')||value.startsWith('style-custom:')||/^[★⭐\uFE0F]+$/.test(value))throw new Error('Reading status, rating and favourite tags cannot be renamed');
         if(value.split('/').some(part=>!part))throw new Error('Tag branches cannot contain empty path segments');
         return value;
       };
@@ -552,7 +586,7 @@
       },['tags']);
     }
     async function recolorAnnotations(ids,color) {
-      if(runtime?.featureEnabled?.('annotationColors')===false)throw new Error('주석 색상 기능이 꺼져 있습니다. 설정 → Style Custom → 리더에서 켜세요.');
+      if(runtime?.featureEnabled?.('annotationColors')===false)throw new Error('주석 색상 기능이 꺼져 있습니다. 설정 → Zotelier → 리더에서 켜세요.');
       if(!Array.isArray(ids)||!ids.length)throw new Error('Select annotations explicitly');
       if(typeof color!=='string'||!/^#[0-9a-f]{6}$/i.test(color))throw new Error('Use a six-digit annotation color');color=color.toLowerCase();
       const annotations=await selected(ids);
@@ -583,7 +617,7 @@
       }
     }
     async function mergeAnnotations(ids,{isCurrent}={}) {
-      if(runtime?.featureEnabled?.('reader.mergeAnnotations')===false)throw new Error('주석 병합 기능이 꺼져 있습니다. 설정 → Style Custom → 리더에서 켜세요.');
+      if(runtime?.featureEnabled?.('reader.mergeAnnotations')===false)throw new Error('주석 병합 기능이 꺼져 있습니다. 설정 → Zotelier → 리더에서 켜세요.');
       if(!Array.isArray(ids)||ids.length<2)throw new Error('Select at least two annotations');
       if(isCurrent!==undefined&&typeof isCurrent!=='function')throw new TypeError('Invalid reader guard');
       const current=()=>{if(isCurrent&&!isCurrent())throw new Error('The active reader or selection changed');};current();
@@ -766,7 +800,7 @@
       }
       return items.length;
     }
-    return {trashItems,snapshot,graph,neighbours,tagTree,notes,annotations,annotationCounts,childCounts,attachments,backlinks,createNote,createNoteHTML,noteFromAnnotations,synthesisNote,setRemark,memoToNote,memoConflict,resolveMemoConflict,setTags,addTags,removeTags,restoreTags,renameTagBranch,recolorAnnotations,mergeAnnotations,setAnnotationComment,relate,unrelate,openItem,saveToCollection,collectionItems,collections};
+    return {trashItems,snapshot,graph,neighbours,tagTree,notes,annotations,annotationCounts,childCounts,attachments,backlinks,createNote,createPictureNote,createNoteHTML,noteFromAnnotations,synthesisNote,setRemark,memoToNote,memoConflict,resolveMemoConflict,setTags,addTags,removeTags,restoreTags,renameTagBranch,recolorAnnotations,mergeAnnotations,setAnnotationComment,relate,unrelate,openItem,saveToCollection,collectionItems,collections};
   }
   const api={create};if(typeof module!=='undefined'&&module.exports)module.exports=api;root.CustomStyleLibrary=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

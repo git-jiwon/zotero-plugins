@@ -41,6 +41,8 @@
      what makes the line checkable: a reader can look at the IF column, find
      that journal, and see the same number. Nothing here opens anything. */
   async function journalLayerReport(runtime, {io = null, join = null} = {}) {
+    // The category table is read when its page first asks for it: its count is known after that.
+    await runtime.loadJCRCatalog?.();
     const {dir, tables} = runtime.journalFigureLayers();
     if (!tables.length) throw new Error('the runtime records no journal tables');
     const catalog = Array.isArray(runtime.catalog) ? runtime.catalog : [];
@@ -218,7 +220,16 @@
     });
   }
 
-  async function run(Zotero, runtime, {network = true, repair = false, fill = false, shots = false, seed = '', reader = false, readerAI = false} = {}) {
+  /* The check opens the panel on every tab, many times over. None of that may put a window on
+     the reader's screen, so while it runs the panel stays inside Zotero's window whatever the
+     「작업 패널을 별도 창으로 열기」 setting says (workbench.js reads runtime.selfChecking). */
+  async function run(Zotero, runtime, options = {}) {
+    const before = runtime.selfChecking;
+    runtime.selfChecking = true;
+    try { return await check(Zotero, runtime, options); }
+    finally { runtime.selfChecking = before; }
+  }
+  async function check(Zotero, runtime, {network = true, repair = false, fill = false, shots = false, seed = '', reader = false, readerAI = false} = {}) {
     const results = [];
     const win = Zotero.getMainWindow && Zotero.getMainWindow();
     const doc = win && win.document;
@@ -764,7 +775,7 @@
           const said = [];
           const press = async () => { root.querySelector(`.virtualized-table-header .resizer.${win.CSS.escape(keyOf(node))}`)?.dispatchEvent(new win.MouseEvent('dblclick', { bubbles: true, cancelable: true, view: win })); await pause(); said.push(String(state.columnFit.last).replace(/^style-custom\\@sungjaeyoon\\.dev-/, '').replace(/ \(content.*$/, '') + (state.tableRoll?.rolling ? ' rolled' : ' flat')); return cell(key)?.getBoundingClientRect().width || 0; };
           const first = await press(), second = await press(), third = await press();
-          const label = key.replace(/^style-custom@sungjaeyoon\.dev-/, '');
+          const label = key.replace(/^zotelier\\?@git-jiwon\\?\.github\\?\.io-/, '');
           seen.push(`${label} ${Math.round(first)}`);
           if (Math.abs(second - first) > 1 || Math.abs(third - second) > 1) drift.push(`${label} ${Math.round(first)} → ${Math.round(second)} → ${Math.round(third)} [${said.join(' / ')}]`);
         }
@@ -1004,7 +1015,7 @@
       if (!bar) throw new Error('no items toolbar');
       const ours = doc.getElementById('style-custom-workbench-button');
       const theirs = doc.getElementById('zotpop-toolbar-button');
-      const missing = [!ours && 'Style Custom', !theirs && 'ZotPoP'].filter(Boolean);
+      const missing = [!ours && 'Zotelier', !theirs && 'ZotPoP'].filter(Boolean);
       if (missing.length) throw new Error('no toolbar button for ' + missing.join(' and '));
       const image = button => String(button.getAttribute('image') || '');
       if (image(ours) === image(theirs)) throw new Error('both buttons use the same icon');
@@ -1538,6 +1549,8 @@
     const passed = results.filter(row => row.pass).length;
     return {
       version: runtime.version, when: new Date().toISOString(),
+      // How long each part of this Zotero start took, in ms (bootstrap.js): the one figure about loading that only the real app can give.
+      startup: runtime.startupTimings || null,
       passed, failed: results.length - passed, results
     };
   }

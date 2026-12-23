@@ -100,7 +100,15 @@ test('a row of controls must stay on one line inside its card', () => {
   assert.match(all, /wraps onto more than one row/);
   assert.match(all, /"Four" by 20px out of the row/);
   assert.match(all, /"Four" by 10px out of its card/);
-  assert.deepEqual(Live.rowFits(null, {name: 'tabs'}).problems, ['tabs: not found']);
+  assert.deepEqual(Live.rowFits(null, {name: 'filter'}).problems, ['filter: not found']);
+});
+
+test('a column of controls (the tabs down the rail) must keep each one inside it from side to side', () => {
+  const {doc} = styledDOM(`<nav id="col" x="0" w="64" h="300"><span class="sc-ra-ind" x="0" w="200" h="40"></span><button x="3" y="0" w="58" h="50" aria-label="AI">AI</button><button x="3" y="52" w="58" h="50" aria-label="Notes">Notes</button><button x="3" y="104" w="90" h="50" aria-label="Wide">Wide</button></nav>`);
+  const r = Live.columnFits(doc.getElementById('col'), {name: 'tabs'});
+  assert.equal(r.count, 3, 'the sliding pill is not a tab');
+  assert.deepEqual(r.problems, ['tabs: "Wide" by 29px out of the column']);
+  assert.deepEqual(Live.columnFits(null, {name: 'tabs'}).problems, ['tabs: not found']);
 });
 
 /* ---- the test PDF --------------------------------------------------------- */
@@ -207,7 +215,7 @@ test('a spied call from the reader modules is recorded and swallowed; anyone els
 
 /* ---- the run, against a fake Zotero ---------------------------------------- */
 
-function liveFake({speakDuringCheck = false, existingReader = false} = {}) {
+function liveFake({speakDuringCheck = false, existingReader = false, unmarkedAsk = false, unmarkedTool = false} = {}) {
   const {Z, win, io} = libraryFake();
   const calls = {open: [], reserve: [], closed: 0, guard: [], writes: [], selected: []};
   const {document: vdoc} = parseHTML('<html><body><div id="viewerContainer"></div><div class="page" data-page-number="1"><div class="textLayer"><span>Hello world text.</span></div></div></body></html>');
@@ -228,7 +236,13 @@ function liveFake({speakDuringCheck = false, existingReader = false} = {}) {
     async readPages() { if (speakDuringCheck) synth.speak({text: 'oops'}); throw new Error('no pdf.js in this fake'); },
     layout: () => [{id: '#split-view', value: '', priority: ''}], viewContainers: () => [], panel: () => vdoc.body, viewerDoc: () => vdoc,
     open() {}, collapse() {}, close() {}, showTab() {}, overlay: () => ({page: 1, boxes: []}), pageNumberOf: () => 1,
-    selectionPopup(params, append) { const b = vdoc.createElement('button'); b.className = 'sc-ra-selection-listen'; b.setAttribute('data-opens', 'audio'); b.textContent = 'Listen from here'; append(b); },
+    selectionPopup(params, append) {
+      const row = vdoc.createElement('div'); row.className = 'sc-ra-selection-row';
+      for (const [kind, label] of [['explain', 'Explain'], ['translate', 'Translate'], ['ask', 'Ask']]) { const d = vdoc.createElement('button'); d.className = 'sc-ra-selection-do'; if (!(unmarkedAsk && kind === 'ask')) d.setAttribute('data-opens', 'ai'); d.textContent = label; row.appendChild(d); }
+      // The second row: 주석 달기 writes, 복사 only copies, AI에게 묻기 opens the panel's question box.
+      const more = vdoc.createElement('div'); more.className = 'sc-ra-selection-row sc-ra-selection-more';
+      for (const [label, attr, value] of [['Comment', 'data-writes', 'library'], ['Copy', 'data-safe', 'view'], ['Ask AI', 'data-opens', 'ai'], ...(unmarkedTool ? [['Mystery', '', '']] : [])]) { const d = vdoc.createElement('button'); d.className = 'sc-ra-selection-tool'; if (attr) d.setAttribute(attr, value); d.textContent = label; more.appendChild(d); }
+      const b = vdoc.createElement('button'); b.className = 'sc-ra-selection-listen'; b.setAttribute('data-opens', 'audio'); b.textContent = 'Listen from here'; append(row, more, b); },
     readAloudState: () => reader._internalReader._state.readAloudState, speech: () => ({present: true, voices: 2, speaking: false, pending: false}),
     player: () => null, handlers: () => ({doc: [], view: [], win: []}), targets: () => ({}), count: () => ({doc: 0, view: 0}), alive: () => false, release() { calls.released = true; }};
   const service = {diagnose: (r, o) => { calls.diagnose = o; return handle; }, reserve: (r, on) => calls.reserve.push(on), setGuard: fn => calls.guard.push(fn), sessions: () => []};
@@ -254,6 +268,7 @@ test('the live run opens its own background tab, measures, closes it and writes 
   assert.equal(steps['extraction: body found with positions, no fallback'].pass, false, 'a failure is reported, not hidden');
   assert.match(steps['re-fit: page 1 fits the viewer narrowed by the panel'].detail, /zoom is fixed at 1.5/);
   assert.equal(steps['selection popup: the listen-from-here button is offered'].pass, true);
+  assert.match(steps['selection popup: the listen-from-here button is offered'].detail, /3 AI button\(s\) \(data-opens=ai\), none pressed; 7 button\(s\) in the popup, each marked/);
   assert.equal(steps['Zotero Read Aloud: its state is readable'].pass, true);
   assert.equal(steps['speech: a voice is available without speaking'].pass, true);
   assert.equal(steps['cleanup: the check\'s tab is closed and forgotten'].pass, true, steps['cleanup: the check\'s tab is closed and forgotten'].detail);
@@ -393,8 +408,11 @@ test('diagnose() on the check\'s own reader: a probe session that saves nothing,
   h.open();
   assert.equal(h.panel().hidden, false);
   // (linkedom keeps no !important priority; the value is what is compared here, Gecko's report has both)
-  assert.equal(h.layout()[0].id, '#split-view'); assert.equal(h.layout()[0].value, '372px');
-  h.collapse(true); assert.equal(h.layout()[0].value, '52px');
+  // The panel's width includes the tab rail on its outer edge, so the reader gives up the 372 px reading
+  // column plus the rail, and only the rail while the panel is folded. The rail is icons alone, 48 px.
+  assert.equal(ReaderAssist.WIDTH, 372 + 48); assert.equal(ReaderAssist.RAIL_WIDTH, 48);
+  assert.equal(h.layout()[0].id, '#split-view'); assert.equal(h.layout()[0].value, '420px');
+  h.collapse(true); assert.equal(h.layout()[0].value, '48px');
   h.collapse(false); h.showTab('listen'); h.close();
   assert.equal(h.layout()[0].value, '', 'the inset is given back');
   const pages = await h.readPages([1, 2]);
@@ -657,4 +675,26 @@ test('safeJSON survives Gecko DeadObject proxies that throw on every trap includ
   assert.equal(parsed.steps[0].data.rect, '[dead object]');
   assert.deepEqual(parsed.steps[0].data.list, [1, '[dead object]', {nested: '[dead object]'}]);
   assert.equal(parsed.steps[0].data.ok, 42);
+});
+
+test('a selection button that asks the AI without saying so fails the popup check, and the closed answer card is among the overlays looked at', async () => {
+  const f = liveFake({unmarkedAsk: true});
+  const report = await Live.run(f.Z, f.runtime, {io: f.fileIO, paths: {join: (...p) => p.join('/')}, els: null, sleep: fast, after: never, paperText: PT});
+  const step = report.steps.find(s => s.name === 'selection popup: the listen-from-here button is offered');
+  assert.equal(step.pass, false);
+  assert.match(step.detail, /selection buttons that do not say they ask the AI: Ask/);
+  const source = fs.readFileSync(new URL('../src/selfcheck-reader.js', import.meta.url), 'utf8');
+  assert.match(source, /for \(const sel of \[[^\]]*'\.sc-ra-inline'[^\]]*\]\)/, 'a closed card that still shows is reported like the other overlays');
+});
+
+test('a button of the selection popup that does not say what a press does fails the popup check', async () => {
+  const f = liveFake({unmarkedTool: true});
+  const report = await Live.run(f.Z, f.runtime, {io: f.fileIO, paths: {join: (...p) => p.join('/')}, els: null, sleep: fast, after: never, paperText: PT});
+  const step = report.steps.find(s => s.name === 'selection popup: the listen-from-here button is offered');
+  assert.equal(step.pass, false);
+  assert.match(step.detail, /selection buttons that do not say what a press does: Mystery/);
+  assert.doesNotMatch(step.detail, /do not say they ask the AI/, 'the three that ask the AI said so');
+  // 주석 달기 (data-writes), 복사 (data-safe) and AI에게 묻기 (data-opens) are each a way of saying it.
+  const source = fs.readFileSync(new URL('../src/selfcheck-reader.js', import.meta.url), 'utf8');
+  assert.match(source, /\['data-safe', 'data-opens', 'data-writes'\]\.some\(a => b\.hasAttribute\(a\)\)/);
 });

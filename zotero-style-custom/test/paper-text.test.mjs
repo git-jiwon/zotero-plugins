@@ -1000,3 +1000,110 @@ test("spokenOf strips glued citations after parens, quotes, punctuation, and Uni
   assert.equal(PT.spokenOf("Conserved across bacteria.1,2 Predicted in Corynebacterineae5. Systems¹² and Refmac5. Also Refmac67."), "Conserved across bacteria. Predicted in Corynebacterineae. Systems and Refmac5. Also Refmac.");
   assert.equal(PT.spokenOf("One ZorB D26 is engaged with ZorA(3) via Ca(OH)2 and Mg²⁺ over 4000 Å²."), "One ZorB D26 is engaged with ZorA(3) via Ca(OH)2 and Mg²⁺ over 4000 Å².");
 });
+
+/* ---------------------------------------------------------------- citations and the reference list */
+
+test("a raised citation number stays with its sentence as cites, so the sentences citing a reference can be found; an exponent is no citation", () => {
+  assert.equal(PT.VERSION, "3", "an extraction kept by an older version, which has no cites, is made again");
+  const size = 10, top = 100, x0 = 72;
+  const first = "Oxides charge on contact in dry air", w1 = first.length * size * EM;
+  const pieces = [item(first, x0, top, size), item("4–6", x0 + w1, top + 0.5, 6)];
+  const rest = ". Grains of one kind exchange charge too", xr = x0 + w1 + 3 * 6 * EM;
+  pieces.push(item(rest, xr, top, size));
+  const xc = xr + rest.length * size * EM;
+  pieces.push(item("7,9", xc, top + 0.5, 6));
+  pieces.push(item(". The titre reached 10", xc + 3 * 6 * EM, top, size));
+  const xe = xc + 3 * 6 * EM + ". The titre reached 10".length * size * EM;
+  pieces.push(item("6", xe, top + 0.5, 6));                                   // an exponent after a digit
+  pieces.push(item(" cells per ml.", xe + 6 * EM, top, size));
+  const filler = para(72, 130, 468, prose(1, 8));
+  const r = PT.structure({ pages: [page(0, [...pieces, ...filler.items])] });
+  const all = r.sections.flatMap(s => s.paragraphs.flatMap(p => p.sentences));
+  assert.equal(all[0].text, "Oxides charge on contact in dry air.");
+  assert.deepEqual(all[0].cites, ["4–6"]);
+  assert.equal(all[1].text, "Grains of one kind exchange charge too.");
+  assert.deepEqual(all[1].cites, ["7,9"]);
+  assert.equal(all[2].text, "The titre reached 10⁶ cells per ml.");
+  assert.equal(all[2].cites, undefined);
+  assert.ok(all.slice(3).every(s => s.cites === undefined), "a sentence that cites nothing carries no cites");
+});
+
+test("the labels of a plot beside the reference list, set in another typeface, are kept out of it; the rest of an entry in italic is not", () => {
+  const ref = n => `${n}. Smith, J., Lee, K. & Park, S. Cleavage of labelled substrates by magnesium-dependent enzymes. Nature ${400 + n}, ${10 + n}–${20 + n} (20${10 + n}).`;
+  const items = [];
+  let y = 90;
+  items.push(item("Results", 72, y, 11, { bold: true })); y += 22;
+  let p = para(72, y, 468, prose(1, 6)); items.push(...p.items); y = p.next + 8;
+  items.push(item("References", 72, y, 11, { bold: true })); y += 22;
+  for (let n = 1; n <= 7; n++) {
+    p = para(72, y, 468, ref(n), 8, { pitch: 10 }); items.push(...p.items); y = p.next + 2;
+    if (n === 3) {
+      items.push({ ...item("0.01 Zirconia 0 Spinel", 300, y + 6, 6), fontName: "Helvetica" });
+      items.push({ ...item("–0.1 Alumina –1", 300, y + 14, 6), fontName: "Helvetica" });
+      y += 30;
+    }
+    if (n === 5) { items.push(item("Phys. Rev. Lett. 12, 33–40.", 72, y + 6, 8, { italic: true })); y += 24; }
+  }
+  const r = PT.structure({ pages: [page(0, items)] });
+  assert.equal(r.references.length, 7);
+  assert.equal(r.references[2].text, ref(3), "nothing of the plot is glued onto the entry before it");
+  assert.ok(!r.references.some(e => /Zirconia|Alumina/.test(e.text)));
+  assert.deepEqual(r.skipped.other.filter(x => x.reason === "figure text beside the reference list").map(x => x.text), ["0.01 Zirconia 0 Spinel", "–0.1 Alumina –1"]);
+  assert.equal(r.references[4].text, ref(5) + " Phys. Rev. Lett. 12, 33–40.", "pages and an abbreviated journal read as the rest of an entry");
+});
+
+test("a numbered list that starts at 3 takes back 1 and 2 from where they were read: the skipped text and a paragraph of its page", () => {
+  const R = PT._.recoverLeadingRefs;
+  const one = "1. Hale, R. & Moon, S. in Handbook of Crust Chemistry (eds Lind, A. & Berg, K.) 1–51 (Fieldstone, 2014).";
+  const two = "2. Ortiz, H. Y. & Lane, D. S. Small Bodies of the Early System (Valley Univ. Press, 2006).";
+  const three = "3. Park, S. et al. Charge on oxide grains. Nature 403, 13–23 (2013).";
+  const four = "4. Lind, A. & Berg, K. Contact charging of insulators. Phys. Rev. Lett. 12, 33–40 (2015).";
+  const make = (where = 3) => ({
+    out: { references: [{ text: three, page: 3 }, { text: four, page: 3 }], sections: [
+      { heading: "Results", kind: "body", level: 1, paragraphs: [{ sentences: [{ text: S(1), page: 2 }] }] },
+      { heading: "Online content", kind: "back", level: "back", paragraphs: [
+        { sentences: [{ text: two, page: where }] },
+        { sentences: [{ text: "Any methods and source data are available online.", page: 3 }] }] }] },
+    T: { other: [{ text: one, page: where, reason: "small text outside a paragraph (figure or table text)" }] },
+  });
+  const a = make();
+  assert.equal(R(a.out, a.T), 2);
+  assert.deepEqual(a.out.references.map(e => e.text), [one, two, three, four]);
+  assert.deepEqual(a.out.references.map(e => e.page), [3, 3, 3, 3]);
+  assert.equal(a.T.other.length, 0, "taken out of the skipped text");
+  assert.deepEqual(a.out.sections[1].paragraphs.map(q => q.sentences[0].text), ["Any methods and source data are available online."]);
+  // Not from a page away from the list, and nothing past the first number missing.
+  const far = make(7);
+  assert.equal(R(far.out, far.T), 0);
+  assert.deepEqual(far.out.references.map(e => e.text), [three, four]);
+  const gap = make();
+  gap.out.references.shift();
+  assert.equal(R(gap.out, gap.T), 0, "a list that starts at 4 looks for 3 first, and stops there");
+  // A numbered sentence of the body, with a year but no author, stays in the body.
+  const body = make();
+  body.out.sections[1].paragraphs[0].sentences[0].text = "2. We repeated the run in 2019 with fresh samples of every oxide.";
+  body.T.other = [];
+  assert.equal(R(body.out, body.T), 0);
+  // A list that starts at 1 is left as it is.
+  const whole = { references: [{ text: one, page: 3 }, { text: two, page: 3 }], sections: [] };
+  assert.equal(R(whole, { other: [] }), 0);
+  assert.equal(whole.references.length, 2);
+});
+
+/* The extraction a step at a time. */
+test("the extraction taken a step at a time gives what it gives in one piece", () => {
+  const words = "Charge moves through the film when the grains are pressed and it returns when they part again. ";
+  const pages = Array.from({ length: 6 }, (_, p) => {
+    const items = [item(p ? `Results ${p}` : "Films that keep their charge", 72, 60, p ? 13 : 20, { bold: true })];
+    let y = 96;
+    for (let k = 0; k < 4; k++) { const got = para(72, y, 468, words.repeat(5) + `End ${p}-${k}.`); items.push(...got.items); y = got.next; }
+    items.push(item(String(p + 1), 300, 760, 8));
+    return { index: p, width: W, height: H, items };
+  });
+  const input = () => JSON.parse(JSON.stringify({ pages, meta: { title: "Films that keep their charge" } }));
+  const whole = PT.structure(input()), steps = PT.structure.steps(input());
+  let count = 0, step;
+  do { step = steps.next(); count++; } while (!step.done);
+  assert.deepEqual(step.value, whole);
+  assert.ok(whole.sections.length >= 2 && count > pages.length * 4, `${whole.sections.length} sections, ${count} steps`);
+});

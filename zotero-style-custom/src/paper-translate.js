@@ -328,7 +328,7 @@
     // dropped) and no further paragraph is sent. The plugin's own request may still finish in the background.
     // 2.4.8: translate(raw, {pluginID, langto, service}) resolves with its task, {status:'success'|'fail', result};
     // a failed task carries the error text in result, so the status decides, not whether result has text.
-    const options={langto:settings.target.pdft,pluginID:'style-custom@sungjaeyoon.dev'};if(settings.service)options.service=settings.service;
+    const options={langto:settings.target.pdft,pluginID:'zotelier@git-jiwon.github.io'};if(settings.service)options.service=settings.service;
     let reply;
     try{reply=await orCancel(Promise.resolve().then(()=>api.translate(text,options)),signal);}
     catch(error){if(error&&error.code==='cancelled')throw error;throw pdftError(error&&error.message||error);}

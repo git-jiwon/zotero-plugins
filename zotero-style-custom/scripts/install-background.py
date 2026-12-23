@@ -13,7 +13,7 @@ import tempfile
 import time
 import zipfile
 
-PLUGIN_ID = 'style-custom@sungjaeyoon.dev'
+PLUGIN_ID = 'zotelier@git-jiwon.github.io'
 
 
 def zotero_running():

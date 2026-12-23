@@ -29,10 +29,18 @@
     const match = /^style-custom:rating:([0-5])$/.exec(String(nameOf(value) || ''));
     return match ? Number(match[1]) : null;
   };
-  function starRating(value) {
-    const name = String(nameOf(value) || '').trim().replace(/\uFE0F/g, '');
-    return /^[★⭐]{1,5}$/.test(name) ? Array.from(name).length : null;
+  // How many stars a text is made of, or null when it is anything else.
+  function starsIn(text) {
+    const stars = String(text || '').trim().replace(/\uFE0F/g, '');
+    return /^[★⭐]{1,5}$/.test(stars) ? Array.from(stars).length : null;
   }
+  /* One ★ by itself is a favourite, not a rating: Zotero Context Search keeps its
+     favourites as exactly this tag. Read as a rating, every favourite showed one
+     star, and rating a paper or clearing its stars took the favourite off. So the
+     tag is never read as a rating and no rating touches it, here or on another
+     computer the library syncs to. A rating of one is "Rating: 1" in Extra. */
+  const FAVORITE_TAG = '★';
+  const starRating = tag => nameOf(tag) === FAVORITE_TAG ? null : starsIn(nameOf(tag));
   function extraFields(extra) {
     const fields = new Map();
     for (const line of String(extra || '').split(/\r?\n/)) {
@@ -74,7 +82,7 @@
     const stars = list.map(starRating).filter(n => n !== null);
     const explicit = list.map(ownRating).filter(n => n !== null);
     const raw = extraFields(extra).get('rating');
-    const legacy = starRating(raw) ?? number(raw, true);
+    const legacy = starsIn(raw) ?? number(raw, true);
     return {status, rating: explicit.length ? explicit[explicit.length - 1] : stars.length ? Math.max(...stars) : legacy !== null && legacy <= 5 ? legacy : 0};
   }
   function updateTags(tags, patch = {}) {
@@ -160,7 +168,7 @@
     result.rating = readState(safely(() => item.getTags()), fields.has('rating') ? 'Rating: ' + fields.get('rating') : '', result.seconds).rating;
     return result;
   }
-  const api = {readState, statusReason, updateTags, updateExtra, readMetrics, readLegacyCitations};
+  const api = {readState, statusReason, starRating, updateTags, updateExtra, readMetrics, readLegacyCitations};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.CustomStyleData = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

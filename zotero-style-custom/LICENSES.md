@@ -1,4 +1,11 @@
-# Third-party assets shipped with Style Custom
+# What Zotelier is made from, and the third-party assets it ships
+
+## Style Custom — the plugin Zotelier is made from
+
+Copyright (c) 2026 Jae Yoon Sung (https://github.com/JAEYOONSUNG/zotero-plugins), under the MIT License
+in `LICENSE`. The columns for the journal impact factor and the institutions, the
+research panel and most of the code are Style Custom's; the changes since its
+version 0.59.67 are copyright (c) 2026 git-jiwon, under the same licence.
 
 ## Academicons 1.9.4 — brand marks in `src/brand-icons.js`
 

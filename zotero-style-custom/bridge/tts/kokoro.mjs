@@ -1,9 +1,9 @@
-/* Kokoro 82M (hexgrad) for the Style Custom bridge, run locally through kokoro-js and ONNX Runtime.
+/* Kokoro 82M (hexgrad) for the Zotelier bridge, run locally through kokoro-js and ONNX Runtime.
    English only, 28 voices, 24 kHz; about two and a half times faster than real time on an Apple Silicon CPU.
    Apache 2.0, model and code. The weights live in this folder's model cache, put there by bridge/install.sh. */
 import fs from 'node:fs';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const ID = 'kokoro';
@@ -46,13 +46,13 @@ export function create(dir = HERE) {
   async function load() {
     if (tts) return tts;
     if (!loading) loading = (async () => {
-      const {env} = await import(path.join(dir, 'node_modules', '@huggingface', 'transformers', 'dist', 'transformers.mjs'))
+      const {env} = await import(pathToFileURL(path.join(dir, 'node_modules', '@huggingface', 'transformers', 'dist', 'transformers.mjs')).href)
         .catch(() => import('@huggingface/transformers'));
       env.cacheDir = cacheDir(dir);
       const localReady = installed(dir);
       /* Never block startup or offline sessions with HuggingFace network checks when the weights are already on disk. */
       env.allowRemoteModels = !localReady;
-      const {KokoroTTS} = await import(path.join(dir, 'node_modules', 'kokoro-js', 'dist', 'kokoro.js'))
+      const {KokoroTTS} = await import(pathToFileURL(path.join(dir, 'node_modules', 'kokoro-js', 'dist', 'kokoro.js')).href)
         .catch(() => import('kokoro-js'));
       tts = await KokoroTTS.from_pretrained(MODEL, {dtype: DTYPE, device: 'cpu', local_files_only: localReady});
       return tts;

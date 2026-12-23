@@ -255,3 +255,175 @@ test('recoverFromPageTexts recovers multiple figures/tables sharing one combined
  assert.equal(FIG.parseCaptionText('TABLE 1 Effects of PT-based SspFGH system on phage infectivity', 6)?.id, 'table:1');
  assert.equal(FIG.parseCaptionText('Figure 2C shows that the mutant is inactive.', 5), null);
 });
+
+/* A paper that cites by raised numbers. The extraction takes them out of the sentence's text and keeps
+   them beside it (cites), so the sentences citing a reference, and the pages it is cited on, come from there. */
+test('the references a sentence cites: in brackets, as raised numbers kept beside its text, and glued to a word; the pages each is cited on', () => {
+  const names = ['Hale', 'Ortiz', 'Park', 'Lind', 'Berg', 'Moon', 'Reyes', 'Quist', 'Nolan', 'Ivers', 'Tamm', 'Ulric'];
+  const structured = {
+    sections: [
+      {heading: 'Introduction', kind: 'body', page: 0, paragraphs: [{sentences: [
+        {text: 'Oxides charge on contact in dry air.', page: 0, cites: ['1–3']},
+        {text: 'Grains of one kind exchange charge too [5, 7].', page: 1},
+        {text: 'Dust in volcanic plumes4,6 carries charge.', page: 1},
+        {text: 'A sentence with a number past the end of the list.', page: 2, cites: ['99']}]}]},
+      {heading: 'Methods', kind: 'back', page: 3, paragraphs: [{sentences: [
+        {text: 'Samples were cleaned as before.', page: 3, cites: ['8']}]}]}],
+    references: [
+      ...names.map((n, i) => ({page: 4, text: `${i + 1}. ${n}, A. B. Charging of oxide grains ${i + 1}. J. Grains ${10 + i}, ${100 + i}–${110 + i} (20${10 + i}).`})),
+      // the labels of a plot read into the list: no number, no year
+      {page: 4, text: '–0.1 Alumina –1 10 + Biased series –'},
+      // an entry with no number but a year stays
+      {page: 4, text: 'Ivers, Q. Data set of oxide charges (2020).'}]
+  };
+  const refs = FIG.referencesOf(structured, {pageBase: 1});
+  assert.equal(refs.length, 13);
+  assert.ok(!refs.some(r => /Alumina/.test(r.text)), 'a list mostly numbered keeps no entry with neither number nor year');
+  assert.ok(refs.some(r => !(r.num > 0) && r.year === '2020'));
+  const ss = structured.sections[0].paragraphs[0].sentences;
+  assert.deepEqual([...FIG.sentenceRefIds(ss[0], refs)], ['ref:1', 'ref:2', 'ref:3']);
+  assert.deepEqual([...FIG.sentenceRefIds(ss[1], refs)], ['ref:5', 'ref:7']);
+  assert.deepEqual([...FIG.sentenceRefIds(ss[2], refs)], ['ref:4', 'ref:6']);
+  assert.equal(FIG.sentenceRefIds(ss[3], refs).size, 0, 'no reference 99');
+  const byId = new Map(refs.map(r => [r.id, r]));
+  assert.deepEqual(byId.get('ref:1').citedPages, [1], 'pages count from 1 (pageBase), the extraction\'s from 0');
+  assert.equal(byId.get('ref:1').citeCount, 1);
+  assert.deepEqual(byId.get('ref:5').citedPages, [2]);
+  assert.deepEqual(byId.get('ref:8').citedPages, [], 'back matter is not the body');
+  // The sentences of the body by the reference they cite, the paper walked once for all of them.
+  const partsOf = s => s.sections.map(x => x.kind);
+  let walks = 0;
+  const counted = {get sections() { walks++; return structured.sections; }};
+  const cited = id => FIG.citingSentences(counted, refs, id, {partsOf: s => { walks = 0; return partsOf(s); }, pageBase: 1});
+  assert.deepEqual(cited('ref:2'), [{text: 'Oxides charge on contact in dry air.', page: 1, section: 'Introduction'}]);
+  walks = 0;
+  assert.deepEqual(cited('ref:6').map(s => s.page), [2], 'a raised number glued to its word');
+  assert.deepEqual(cited('ref:7').map(s => s.text), ['Grains of one kind exchange charge too [5, 7].']);
+  assert.deepEqual(cited('ref:8'), [], 'the back matter cites nothing');
+  assert.deepEqual(cited('ref:none'), []);
+  assert.equal(walks, 0, 'the paper is not walked again for another reference');
+  cited('ref:7')[0].text = 'changed by a caller';
+  assert.equal(cited('ref:7')[0].text, 'Grains of one kind exchange charge too [5, 7].', 'what is kept is not handed out');
+  // Another reading of the reference list is another answer.
+  assert.deepEqual(FIG.citingSentences(counted, refs.slice(0, 5), 'ref:7', {partsOf, pageBase: 1}), []);
+  assert.deepEqual(FIG.citingSentences(null, refs, 'ref:1'), []);
+});
+
+test('the first author of a reference in any script, with a particle, or of two words', () => {
+  const refs = FIG.referencesOf({references: [
+    '1. Núñez Ortega, J. et al. Lifetime of charged dust. Phys. Lett. 1, 220 (2022).',
+    '2. Šimek, A. & Lee, K. Contact charge. J. Things 1, 2–9 (2020).',
+    '3. van der Berg, J. D. Over de lading (1973).',
+    '4. De Wolf, P. G. Wetting of grains. Rev. Grains 57, 827–863 (1985).',
+    '5. Wang ZL, Chen J. Charge on grains. Grain Energy 2019.',
+    '6. Okafor et al. A study of grains. Science 322, 404 (2008).'].map(text => ({page: 1, text}))}, {pageBase: 1});
+  assert.deepEqual(refs.map(r => r.firstAuthor), ['Núñez Ortega', 'Šimek', 'van der Berg', 'De Wolf', 'Wang', 'Okafor']);
+});
+
+/* ---- the panels of a figure ------------------------------------------------------------------------------
+   A mention names a panel as often as a figure ("Fig. 4c"), so the figure column and the card over a mention show the
+   panel named: its letters read from the mention, its place from the letters printed on the figure, and what the
+   caption says of it. Every number here is made up. */
+const mention = (text, number, at = 0) => {
+  const hits = FIG.mentionSpans(text, {tables: true});
+  return FIG.mentionPanels(text, hits[at], number);
+};
+
+test('the panels a mention names, read on past its own run and never into the next mention', () => {
+  assert.deepEqual(mention('as Fig. 3c shows', 3), ['c']);
+  assert.deepEqual(mention('(Figs. 2b–d)', 2), ['b', 'c', 'd'], 'a range');
+  assert.deepEqual(mention('(Fig. 5a,b)', 5), ['a', 'b']);
+  assert.deepEqual(mention('in Fig. 5c,d the', 5), ['c', 'd'], 'the ",d" after the mention\'s own run');
+  assert.deepEqual(mention('Figure 6C and 6D', 6), ['C', 'D'], 'one mention naming the same figure twice');
+  assert.deepEqual(mention('(Fig. 2, A and B).', 2), ['A', 'B'], 'Science names panels after a comma');
+  assert.deepEqual(mention('In Fig. 2, I measured', 2), [], 'a word after the comma names no panel');
+  assert.deepEqual(mention('(Fig. 2, A431 cells)', 2), [], 'nor a cell line');
+  assert.deepEqual(mention('see Fig. 5c, a sketch of', 5), ['c'], 'panels are named in order: "a" after "c" is a word');
+  assert.deepEqual(mention('Fig. 5c and Fig. 5d differ', 5, 0), ['c'], 'the next mention keeps its own letter');
+  assert.deepEqual(mention('Fig. 5c and Fig. 5d differ', 5, 1), ['d']);
+  assert.deepEqual(mention('Extended Data Fig. 7b,c', 7), ['b', 'c']);
+  assert.deepEqual(mention('그림 3c에서', 3), ['c'], 'a translation\'s mention');
+  assert.deepEqual(mention('as Fig. 3 shows', 3), [], 'the whole figure');
+  assert.deepEqual(FIG.panelLetters('Figs. 2b and 3c', 3), ['c'], 'each number its own letters');
+});
+
+/* A figure of four panels in a 2 × 2 grid on a page 800 points high: its box, the panel letters at the top left of each
+   panel (the right column's second row starts lower than the left's), letters of the axes in a smaller italic, and the
+   caption's bold letters under the box. Words as pdf.js gives them: PDF points with y up, y0 the baseline. */
+const H = 800;
+const word = (str, x, top, size = 9, font = 'bold') => ({str, x0: x, y0: H - top - size, x1: x + size * 0.6, y1: H - top, size, font});
+const GRID_BOX = [50, H - 400, 550, H - 60];
+
+test('where the panels of a figure are, from the letters printed on it', () => {
+  const words = [word('a', 52, 62), word('b', 306, 62), word('c', 52, 230), word('d', 306, 280),
+    word('x', 150, 200, 6, 'italic'), word('y', 400, 330, 6, 'italic'),
+    word('a', 70, 420, 7, 'caption'), word('b', 160, 430, 7, 'caption')];
+  const layout = FIG.panelLayout(words, GRID_BOX);
+  assert.deepEqual(layout.letters, ['a', 'b', 'c', 'd']);
+  const top = r => r.map(v => Math.round(v));
+  // From the top: the left column cut where c starts, the right one where d starts; the columns where b and d stand.
+  assert.deepEqual(top(layout.rects.a), [50, H - 228, 304, H - 60]);
+  assert.deepEqual(top(layout.rects.c), [50, H - 400, 304, H - 228]);
+  assert.deepEqual(top(layout.rects.b), [304, H - 278, 550, H - 60]);
+  assert.deepEqual(top(layout.rects.d), [304, H - 400, 550, H - 278]);
+  assert.deepEqual(top(FIG.panelRect(layout, ['B', 'd'])), [304, H - 400, 550, H - 60], 'any case; the box round them');
+  assert.equal(FIG.panelRect(layout, ['e']), null);
+
+  // Rows first: a across the top, b and two narrow ones beside it, e across the foot.
+  const rows = FIG.panelLayout([word('a', 52, 62), word('b', 52, 200), word('c', 470, 200), word('d', 470, 270), word('e', 54, 330)], GRID_BOX);
+  assert.deepEqual(Object.keys(rows.rects).sort(), ['a', 'b', 'c', 'd', 'e']);
+  assert.deepEqual(top(rows.rects.a), [50, H - 198, 550, H - 60]);
+  assert.deepEqual(top(rows.rects.b), [50, H - 328, 468, H - 198]);
+  assert.deepEqual(top(rows.rects.c), [468, H - 268, 550, H - 198]);
+  assert.deepEqual(top(rows.rects.e), [50, H - 400, 550, H - 328]);
+
+  assert.equal(FIG.panelLayout([], GRID_BOX), null, 'a figure that is one picture has no letters');
+  assert.equal(FIG.panelLayout([word('x', 150, 200, 6, 'italic'), word('y', 400, 330, 6, 'italic')], GRID_BOX), null, 'letters that do not run a, b, … are not panels');
+  assert.equal(FIG.panelLayout([word('a', 520, 380), word('b', 60, 70)], GRID_BOX), null, 'letters that head no part of the figure: shown whole');
+  assert.equal(FIG.panelLayout(words, null), null);
+});
+
+test('what a caption says of a panel', () => {
+  const nature = 'Fig. 3 | Charge on grains. a, The set-up, drawn to scale. b,c, Charge against time for glass (b) and for quartz (c). d, A model. Scale bars, 1 mm.';
+  assert.equal(FIG.panelCaption(nature, ['a']), 'a, The set-up, drawn to scale.');
+  assert.equal(FIG.panelCaption(nature, ['c']), 'b,c, Charge against time for glass (b) and for quartz (c).');
+  assert.equal(FIG.panelCaption(nature, ['d']), 'd, A model. Scale bars, 1 mm.');
+  const cell = 'Figure 2. Charge on grains. (A) The set-up. (B) Charge against time (n = 3). (C) A model.';
+  assert.equal(FIG.panelCaption(cell, ['B']), '(B) Charge against time (n = 3).');
+  assert.equal(FIG.panelCaption(cell, ['e']), '', 'a panel it does not name');
+  assert.equal(FIG.panelCaption('Fig. 1 | One picture.', ['a']), '');
+});
+
+test('where a caption\'s panels begin, as printed and in a translation: a letter or a run with a comma, a bracket or a colon, at the start or after a sentence, in order from a', () => {
+  const marks = (text, opts) => FIG.captionMarks(text, opts).map(m => [m.letters.join(''), text.slice(m.at, m.mark), text.slice(m.end, m.end + 4)]);
+  const nature = 'Fig. 3 | Charge on grains. a, The set-up. b,c, Charge against time. d–f, Models. Scale bars: a, 1 mm; b, 2 mm.';
+  assert.deepEqual(marks(nature), [['a', 'a,', 'The '], ['bc', 'b,c,', 'Char'], ['def', 'd–f,', 'Mode']], 'scale bars named after the panels are words');
+  assert.deepEqual(marks('Figure 2. Charge. (A) The set-up. (B and C) Close up. (D) A model.'), [['A', '(A)', 'The '], ['BC', '(B and C)', 'Clos'], ['D', '(D)', 'A mo']]);
+  const ko = 'Fig. 1 | 구와 판의 전하. a, 판 위에 띄운 구. b, 전하를 읽는 전기장. 공명에서 진폭이 달라진다. c, 정해진 시점에';
+  assert.deepEqual(marks(ko), [['a', 'a,', '판 위에'], ['b', 'b,', '전하를 '], ['c', 'c,', '정해진 ']], 'a translation: what follows the letter is in any script');
+  assert.deepEqual(marks('그림 4 | 제목. (a) 개략도. (b) 결과. (c~e) 스펙트럼.'), [['a', '(a)', '개략도.'], ['b', '(b)', '결과. '], ['cde', '(c~e)', '스펙트럼']]);
+  assert.deepEqual(marks('図1｜装置。a、シリカ球。b、電場。'), [['a', 'a、', 'シリカ球'], ['b', 'b、', '電場。']]);
+  assert.deepEqual(marks('Fig. 5. Title. a) First. b: Second.'), [['a', 'a)', 'Firs'], ['b', 'b:', 'Seco']]);
+  const rest = '판을 끄면 구가 떨어진다. d, 이온화기가 전하를 지운다. e, 구마다 같다.';
+  assert.deepEqual(marks(rest, {after: 'c'}), [['d', 'd,', '이온화기'], ['e', 'e,', '구마다 ']], 'the half of a legend that goes on from c');
+  assert.deepEqual(marks(rest), [], 'without saying where it goes on from, panels begin at a');
+  assert.deepEqual(marks('Fig. 6 | Title. a, b-tagged cells. b, pH of the film.'), [['a', 'a,', 'b-ta'], ['b', 'b,', 'pH o']], 'a letter in the words after a mark is a word');
+  assert.deepEqual(marks('Fig. 7 | Parameters. A, contact area; d, gap; V, voltage.'), [['A', 'A,', 'cont']], 'a list of symbols runs neither in order nor in one case');
+  assert.deepEqual(marks('Fig. 8 | Title. b, Starts at b. c, Then c.'), [], 'no a');
+  assert.deepEqual(marks('Fig. 9 | One picture. Data are mean ± s.d. (n = 3).'), []);
+  assert.deepEqual(marks('Results in a, b and c show it. As in (a) and (b), the charge grows.'), [], 'letters inside sentences name panels, they do not begin them');
+  assert.deepEqual(marks(''), []);
+});
+
+test('a notch of a wheel zooms a quarter, a trackpad as far as the fingers go, and a swipe to the side nothing', () => {
+  const near = (value, want) => assert.ok(Math.abs(value - want) < 0.002, value + ' for ' + want);
+  // Zotero tells the plugin a wheel in lines: three of them to a notch.
+  near(FIG.wheelFactor({deltaMode: 1, deltaY: -3}), 1.25);near(FIG.wheelFactor({deltaMode: 1, deltaY: 3}), 0.8);
+  near(FIG.wheelFactor({deltaMode: 1, deltaY: -30}), 1.25);near(FIG.wheelFactor({deltaMode: 2, deltaY: -1}), 1.25);
+  // A flick of a trackpad: thirty small events, 300 pixels in all, and never from one end of 0.5-4 to the other.
+  let flick = 1;for (let i = 0; i < 30; i++) flick *= FIG.wheelFactor({deltaMode: 0, deltaY: -10, deltaX: 1});
+  assert.ok(flick > 1.5 && flick < 2.2, String(flick));
+  // A slow pinch moves it a little each time: nothing is rounded away.
+  assert.ok(FIG.wheelFactor({ctrlKey: true, deltaY: -1}) > 1.01);assert.ok(FIG.wheelFactor({ctrlKey: true, deltaY: -1}) < 1.02);
+  assert.equal(FIG.wheelFactor({deltaX: 40, deltaY: 3}), 1);assert.equal(FIG.wheelFactor({deltaX: 0, deltaY: 0}), 1);assert.equal(FIG.wheelFactor({}), 1);
+});

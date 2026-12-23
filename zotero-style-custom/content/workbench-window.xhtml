@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?xml-stylesheet href="chrome://global/skin/" type="text/css"?>
+<?xml-stylesheet href="chrome://zotero/skin/zotero.css" type="text/css"?>
+<?xml-stylesheet href="chrome://zotero/skin/overlay.css" type="text/css"?>
+<?xml-stylesheet href="chrome://zotero-platform/content/overlay.css" type="text/css"?>
+<?xml-stylesheet href="chrome://zotero-platform-version/content/style.css" type="text/css"?>
+<?xml-stylesheet href="chrome://zotero-platform/content/zotero.css" type="text/css"?>
+<!--
+  The window the research panel is moved into when it is opened apart from Zotero's own
+  window (src/workbench.js, detach). It is an empty frame on purpose: the panel is the same
+  element that otherwise floats over Zotero's window, so it brings its own listeners, and
+  workbench.js adds the panel's two style sheets when it moves it in.
+
+  The sheets above are the ones Zotero's main window reads, in the same order, so a button
+  or an input inside the panel is drawn here exactly as it is there. The tooltip is the one
+  Zotero's main window has: without it a title attribute on an HTML element shows nothing
+  in a chrome window. persist keeps the place, the size and the maximised state between
+  opens, the way Zotero's main window keeps its own; width and height are only the first
+  open.
+-->
+<window id="style-custom-workbench-window"
+        xmlns="http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul"
+        xmlns:html="http://www.w3.org/1999/xhtml"
+        windowtype="style-custom:workbench"
+        title="Zotelier"
+        width="1180" height="820"
+        persist="screenX screenY width height sizemode"
+        style="min-width: 360px; min-height: 340px; background: #f1f2f4;"
+        tooltip="html-tooltip">
+	<script><![CDATA[
+		// Cut, copy and paste on a right-click in a text field, as in Zotero's own windows.
+		for (const url of ["chrome://global/content/globalOverlay.js", "chrome://zotero/content/editMenuOverlay.js"]) {
+			try { Services.scriptloader.loadSubScript(url, this); }
+			catch (error) { try { Components.utils.reportError(error); } catch (ignored) {} }
+		}
+	]]></script>
+	<keyset>
+		<key id="style-custom-key-close" key="W" modifiers="accel" oncommand="window.close();"/>
+	</keyset>
+	<popupset>
+		<tooltip id="html-tooltip" page="true"/>
+	</popupset>
+</window>

@@ -1,27 +1,49 @@
-# Zotero plugins: ZotPoP, Style Custom & Zotero Link
+# Zotelier for Zotero, and ZotPoP
 
-Two desktop plugins and one companion mobile web app kept in one repository and used independently. ZotPoP: Zotero 7–9. Style Custom: Zotero 9 (9.0–9.*). Zotero Link: any modern phone, tablet, or desktop browser (zero server, add to Home Screen).
+Two plugins for Zotero on Windows and macOS, kept in one repository and used independently. 한국어 안내는 [WINDOWS.md](WINDOWS.md)에 있습니다.
 
-| Tool | What it does | Latest / Link |
+| Plugin | What it does | Latest |
 |---|---|---|
-| **ZotPoP** | Search and import. Find papers by author, journal, title, keywords and years across several indexes, read citation counts and h-index-style metrics while you choose, and add the papers to your library. | [zotpop-0.58.1.xpi](https://github.com/JAEYOONSUNG/zotero-plugins/releases/download/zotpop-v0.58.1/zotpop-0.58.1.xpi) |
-| **Style Custom** | A research workbench inside Zotero: your library, related papers, author tracking, journal metrics, annotations and notes, a citation graph and reading progress in one panel, plus journal-metric, citation, reading-time and journal-mark columns in the item list. | [style-custom-0.59.51.xpi](https://github.com/JAEYOONSUNG/zotero-plugins/releases/download/style-custom-v0.59.51/style-custom-0.59.51.xpi) |
-| **Zotero Link** | Companion mobile web app (PWA). Browse your Zotero library, read reflowed articles or original PDFs (Zotero Cloud, Dropbox, or Google Drive), highlight/underline in 8 Zotero colours, view split-screen bilingual translations, and listen aloud with driving mode or Mac-baked audiobooks. | [Open Zotero Link](https://jaeyoonsung.github.io/zotero-plugins/phone/) · [Guide](docs/phone/README.md) |
+| **Zotelier** (Zotero 9 and 10) | A research workbench inside Zotero: impact factor, institution, citation and reading-time columns in the item list; your library, related papers, author tracking, journal metrics, annotations and a citation graph in one panel; and an assistant beside the PDF for figures, translation, words and questions. | [zotelier-0.60.0.xpi](https://github.com/git-jiwon/zotero-plugins/releases/download/zotelier-v0.60.0/zotelier-0.60.0.xpi) |
+| **ZotPoP** (Zotero 7 to 10), a modified build | Search and import. Find papers by author, journal, title, keywords and years across several indexes, read citation counts and h-index-style metrics while you choose, and add the papers to your library. | [zotpop-0.58.6.xpi](https://github.com/git-jiwon/zotero-plugins/releases/download/zotpop-v0.58.6/zotpop-0.58.6.xpi) |
 
-![The Zotero item list with Style Custom's columns: impact factor, citation count with a bar, reading status, the journal in its own colour, rating, reading time, file kinds, and the corresponding institution with its tier and flag](docs/images/library-columns.png)
+## Where they come from
 
-The item list above is Zotero's own, with Style Custom's columns switched on. Every picture on this page is of a demonstration library of well-known public papers. Both plugins are available in English and Korean, and **English is the default**. Anyone who has already chosen a language keeps it. The language is set in each plugin (see **Language** below): English, 한국어, or Follow Zotero, which uses Korean only when Zotero itself is in Korean.
+**Zotelier is made from [Style Custom](https://github.com/JAEYOONSUNG/zotero-plugins) by Jae Yoon Sung, under the MIT licence.** The columns that put a journal's impact factor and the authors' institutions into Zotero's own list, the research panel and most of the code are Style Custom's. Style Custom in turn measured its features against the fifty of MuiseDestiny's [Ethereal Style](https://github.com/MuiseDestiny/zotero-style), an impact factor column among them ([the comparison](zotero-style-custom/docs/feature-parity.md)).
 
-![The two buttons in the items toolbar: the ZotPoP magnifier and the Style Custom panel](docs/images/toolbar-icons.png)
+**ZotPoP is Jae Yoon Sung's plugin as well.** It keeps its name here; this is a modified build.
+
+**Zotero Link**, the phone web app described further down, is also Jae Yoon Sung's. Its source is here unchanged, and the app is served from the original repository: [open it](https://jaeyoonsung.github.io/zotero-plugins/phone/).
+
+What this repository adds:
+
+- **Windows.** The build, the AI bridge and its installer, the shortcuts' names and the folders work on Windows as they do on macOS, and the AI bridge, Claude Code and Codex are installed from the settings with one press on both.
+- **The PDF reader.** The assistant panel's eight tabs, answers beside the words you select, a figure's card under the pointer, a translation column, layout translation, a dictionary, a citation's own card, infographics that are kept as highlights and notes, and reader tabs torn off into windows and put back.
+- **The item list.** Columns that keep the width you give them and fit their content, a column for the corresponding author, citation counts in thousands, and ratings kept apart from other plugins' ★ tags.
+- **ZotPoP.** A university library's sign-in window and proxy, PDFs fetched for the selected papers without a search, and ZotPoP opened on the paper you selected.
+
+Zotelier is an independent plugin. It is not made or endorsed by the Zotero project or by the authors named above.
+
+## Coming from Style Custom
+
+Install Zotelier while Style Custom is still there. It asks whether to turn Style Custom off, and starts when Style Custom has written its last records. Settings, reading records, conversations, summaries, saved views and the width, order and visibility of the columns carry on as they were, and the AI bridge needs no new installation.
+
+Only one of the two can be on at a time, for both keep their settings and records in the same place. To go back, turn Zotelier off and Style Custom on under **Tools → Plugins**. Inside, the settings (`extensions.style-custom.*`), the files (`style-custom.json`, `style-custom-journals/`), the AI bridge's folder and the source folder keep the names Style Custom gave them. That is what lets everything carry over.
+
+![The Zotero item list with Zotelier's columns: impact factor, citation count with a bar, reading status, the journal in its own colour, rating, reading time, file kinds, and the corresponding institution with its tier and flag](docs/images/library-columns.png)
+
+The item list above is Zotero's own, with Zotelier's columns switched on. Every picture on this page is of a demonstration library of well-known public papers; most were taken in Style Custom, and some show that name. Both plugins are available in English and Korean, and **English is the default**. Anyone who has already chosen a language keeps it. The language is set in each plugin (see **Language** below): English, 한국어, or Follow Zotero, which uses Korean only when Zotero itself is in Korean.
+
+![The two buttons in the items toolbar: the ZotPoP magnifier and the Zotelier panel](docs/images/toolbar-icons.png)
 
 ## Install
 
 1. Download the `.xpi` from the table above.
-2. In Zotero, open **Tools → Add-ons**.
-3. Click the gear at the top right → **Install Add-on From File…** and choose the downloaded file.
+2. In Zotero, open **Tools → Plugins**.
+3. Click the gear at the top right → **Install Plugin From File…** and choose the downloaded file.
 4. Restart Zotero. The two buttons shown above appear in the items toolbar.
 
-New versions install themselves. While Zotero is open, each plugin checks this repository's release list once a day, downloads a newer release, verifies it against the hash in the feed and applies it without a restart; Zotero's own add-on updater reads the same feed. The check can be turned off, and run by hand, in each plugin's preferences pane (ZotPoP → **Updates**; Style Custom → **Updates**). ZotPoP runs on Zotero 7–9; Style Custom only loads on Zotero 9 (9.0–9.*). Development and verification were done on Zotero 9.0.
+New versions install themselves. While Zotero is open, each plugin checks this repository's list of releases once a day, downloads a newer release, verifies it against the hash in that list and applies it without a restart; Zotero's own plugin updater reads the same list. The check can be turned off, and run by hand, in each plugin's preferences pane (ZotPoP → **Updates**; Zotelier → **Updates**). ZotPoP runs on Zotero 7 to 10; Zotelier loads on Zotero 9 and 10 (9.0–10.*). The two plugins never read the original repository's list, so a release there cannot replace what is installed from here.
 
 ### Worth entering at the start (all optional)
 
@@ -29,9 +51,9 @@ Everything works without these. They live in Settings → the plugin's page.
 
 | Item | Effect | Where from |
 |---|---|---|
-| OpenAlex API key | Raises the daily allowance for citation counts, journal facts and author tracking about a hundredfold. With a key, Style Custom also looks up the citations of the rows you see in the item list on its own; without one it does not | [openalex.org](https://openalex.org), free |
-| Contact email | Puts Crossref requests in its faster "polite pool". The address is also sent to OpenAlex (which no longer gives a speed benefit for it) and, from ZotPoP, to NCBI PubMed and to Unpaywall when a PDF is looked up on import. Each service records it. Style Custom has its own field and falls back to ZotPoP's address; with neither, nothing is sent | your own address |
-| AI endpoint and model | Translation, summaries and paper comparison in Style Custom (its settings page). ZotPoP's abstract translation can use an endpoint too, but that has no settings page: enter it in Zotero's config editor (`extensions.zotpop.aiEndpoint`, `aiModel`, `aiKey`) | any OpenAI-compatible Chat Completions endpoint |
+| OpenAlex API key | Raises the daily allowance for citation counts, journal facts and author tracking about a hundredfold. With a key, Zotelier also looks up the citations of the rows you see in the item list on its own; without one it does not | [openalex.org](https://openalex.org), free |
+| Contact email | Puts Crossref requests in its faster "polite pool". The address is also sent to OpenAlex (which no longer gives a speed benefit for it) and, from ZotPoP, to NCBI PubMed and to Unpaywall when a PDF is looked up on import. Each service records it. Zotelier has its own field and falls back to ZotPoP's address; with neither, nothing is sent | your own address |
+| AI endpoint and model | Translation, summaries and paper comparison in Zotelier (its settings page). ZotPoP's abstract translation can use an endpoint too, but that has no settings page: enter it in Zotero's config editor (`extensions.zotpop.aiEndpoint`, `aiModel`, `aiKey`) | any OpenAI-compatible Chat Completions endpoint |
 | Altmetric API key | Altmetric attention counts beside a paper's Bluesky, Hacker News and Wikipedia reception | [altmetric.com](https://www.altmetric.com) |
 | easyScholar key, USPTO key | Further journal grades such as CAS; patents filed by followed authors | free keys from each service |
 
@@ -39,7 +61,7 @@ Everything works without these. They live in Settings → the plugin's page.
 
 ## ZotPoP
 
-Open it from the **magnifier** button in the items toolbar or **Tools → ZotPoP — Find papers…**. Right-click a paper and choose **Style Custom → Search this paper in ZotPoP** to open it with the paper's title, authors and year already filled in.
+Open it from the **magnifier** button in the items toolbar or **Tools → ZotPoP — Find papers…**. Right-click a paper and choose **Zotelier → Search this paper in ZotPoP** to open it with the paper's title, authors and year already filled in.
 
 ![The ZotPoP search window: the result table with the citation metrics on the left](docs/images/zotpop-results.png)
 
@@ -47,15 +69,15 @@ Open it from the **magnifier** button in the items toolbar or **Tools → ZotPoP
 
 - **Sources**: a combined index (OpenAlex + Crossref + Europe PMC + arXiv), OpenAlex, Crossref, PubMed, Europe PMC, Semantic Scholar, arXiv, preprint servers (OSF Preprints, plus bioRxiv, medRxiv and other servers through Crossref and Europe PMC records), and Google Scholar (Scholar may ask for a CAPTCHA).
 - **Criteria**: authors, journals (type a name, an ISO abbreviation such as *Nat Methods* or an acronym such as *PNAS* and pick from the list; several journals can be chosen at once), title words, keywords in any field, a year range, a maximum number of results (up to 2,000) and a sort order. Boolean expressions (`AND`, `OR`, `NOT`, parentheses, quoted phrases) are understood by OpenAlex, PubMed, Europe PMC, arXiv and the combined index. Crossref and OSF cannot evaluate them, so ZotPoP fetches a wider set and applies your expression to titles and abstracts afterwards (missing metadata limits coverage). Semantic Scholar refuses them and says so; Google Scholar reads the text as Google does.
-- **The result table**: citations (with ▲/▼ against the previous year), citations per year (citations ÷ the current year minus the publication year, at least one, as Publish or Perish counts it: a paper from this year or last year divides by one), rank, authors, title, year, journal (in the journal's own colour), impact factor, a **소속** column with the institution's tier (T1 at an OpenAlex h-index of 2000 or more, T2 1400, T3 400, T4 below; the same cut-points as Style Custom), flag and name, DOI, whether a PDF is available and whether the paper is already in your library. Under each title the first and corresponding authors are named. The title column takes whatever width the other columns leave. Column widths and order are remembered.
+- **The result table**: citations (with ▲/▼ against the previous year), citations per year (citations ÷ the current year minus the publication year, at least one, as Publish or Perish counts it: a paper from this year or last year divides by one), rank, authors, title, year, journal (in the journal's own colour), impact factor, a **소속** column with the institution's tier (T1 at an OpenAlex h-index of 2000 or more, T2 1400, T3 400, T4 below; the same cut-points as Zotelier), flag and name, DOI, whether a PDF is available and whether the paper is already in your library. Under each title the first and corresponding authors are named. The title column takes whatever width the other columns leave. Column widths and order are remembered.
 - **Hover cards**: resting the pointer on a title, an institution, a journal or the authors opens a card with the full details — the whole title, journal, year and citations, every author, and each institution with its country, h-index band and the author it belongs to.
 - **Filters**: a **필터** button sets rules that include or exclude by words (in any field or a chosen one), authors, journals, institutions, countries, document type, source, year range, citations, citations per year, impact factor, PDF availability and whether you already hold the paper — each with live counts. The filter box also takes a short syntax: `-word`, `"exact phrase"`, `journal:Cell`, `-author:Kim`, `inst:Harvard`, `country:KR`, `year:2018-2022`.
 - **Citation metrics** (left): a histogram of publication years (long spans are grouped), the year-by-year citations of the whole result set, the paper count, total citations, h-index, g-index, hI,norm, hI,annual and hA-index, recomputed for whatever the filter leaves visible.
-- **A paper's citations over time**: the detail card shows the citation count large with a ten-year sparkline. Clicking it opens the citations per year, this year against the last two, the change from the year before, the peak year, and how many citations arrived since you last looked at the paper (one OpenAlex request, cached for six hours). With Style Custom installed, selecting a paper also loads its reference list (one OpenAlex request, cached) for the 내 문헌 signals: whether it cites, or is cited by, papers in your library.
+- **A paper's citations over time**: the detail card shows the citation count large with a ten-year sparkline. Clicking it opens the citations per year, this year against the last two, the change from the year before, the peak year, and how many citations arrived since you last looked at the paper (one OpenAlex request, cached for six hours). With Zotelier installed, selecting a paper also loads its reference list (one OpenAlex request, cached) for the 내 문헌 signals: whether it cites, or is cited by, papers in your library.
 - **Abstract translation**: **번역** in the detail card translates the abstract (and, if ticked, the title) into the language you choose, through the installed *Translate for Zotero* plugin and the service already set up there; an OpenAI-compatible endpoint can be used instead.
 - **Recent searches**: the last 30 searches that returned results are kept on disk with those results, so reopening one asks no API again; the same query run again replaces its earlier entry. A search that was stopped part-way is marked incomplete. **Pinned searches** stay at the top, are not removed by clearing the history, keep the results already seen, and show how many are new (**새 결과 n**) when you run them again; nothing runs in the background.
 
-- **Rank by my library**: a button that, only when you press it, scores each result by how it is linked to the papers you hold (score = 3 × (papers of yours it cites + papers of yours that cite it) + shared references weighted by how specific each is, so a reference cited by nearly all your papers counts about 0). The list is sorted by that score, each row shows a breakdown chip (cites yours, cited by yours, shared references) and the held papers involved; results you already hold, or the other version of one, are flagged and left out of the ranking. It needs one OpenAlex lookup per 50 papers whose reference list is not yet known, held papers and results alike (Style Custom's stored lists count as known; lookups are cached for 30 days, so a second run asks almost nothing), can be cancelled, and sorts back when you press it again. Nothing runs unasked.
+- **Rank by my library**: a button that, only when you press it, scores each result by how it is linked to the papers you hold (score = 3 × (papers of yours it cites + papers of yours that cite it) + shared references weighted by how specific each is, so a reference cited by nearly all your papers counts about 0). The list is sorted by that score, each row shows a breakdown chip (cites yours, cited by yours, shared references) and the held papers involved; results you already hold, or the other version of one, are flagged and left out of the ranking. It needs one OpenAlex lookup per 50 papers whose reference list is not yet known, held papers and results alike (Zotelier's stored lists count as known; lookups are cached for 30 days, so a second run asks almost nothing), can be cancelled, and sorts back when you press it again. Nothing runs unasked.
 
 ### Importing
 
@@ -71,9 +93,9 @@ The default author registry is **Combined (OpenAlex + ORCID)**: type a name, an 
 
 ---
 
-## Style Custom
+## Zotelier
 
-Open it from the **panel** button in the items toolbar, **Tools → Style Custom → Research panel**, or a paper's right-click menu. The panel works as a floating window or docked into a Zotero tab (the button at its top right). ⌘/Ctrl K finds any feature by name.
+Open it from the **panel** button in the items toolbar, **Tools → Zotelier → Research panel**, or a paper's right-click menu. The panel works as a floating window or docked into a Zotero tab (the button at its top right). ⌘/Ctrl K finds any feature by name.
 
 ### Columns in the item list
 
@@ -87,7 +109,7 @@ Beyond the columns themselves:
 - **Column-specific right-click actions** — right-click a cell and the actions for *that* column come first, above Zotero's own menu: journal metrics, filter the list by this journal, copy the journal name; refresh the IF or the citations; the status and rating choices; add or remove a tag; open or find the PDF; follow an author or copy an institution; edit or copy the field's value.
 - **Marked figures** — an IF shown with **~** belongs to the *successor* journal of one that was renamed (the tooltip names it; for a paper older than the rename the cell is left blank). A citation count shown grey with **~** is a *legacy* value from an old cache with no date or source: it is left out of sorting and of the panel's totals until a refresh (right-click → Refresh citations, which also finds papers without a DOI when title, year and first author match exactly) replaces it. When you start a citation refresh yourself and *Citations in Extra* is on, an existing `Citations:` line in Extra is corrected in the same refresh (one transaction, no Date Modified change).
 
-### The right-click menu (item → Style Custom)
+### The right-click menu (item → Zotelier)
 
 Reading status and rating; search this paper in ZotPoP; related papers; follow the senior author; copy in a citation style; open the citation graph; refresh citations and journal metrics; check retractions and open access; fill the gaps (subject, h-index and open-access facts from OpenAlex); look up citations for the whole library.
 
@@ -128,13 +150,13 @@ English is the default in both plugins; a preference that was never set, or hold
 | Plugin | Where | When it applies |
 |---|---|---|
 | ZotPoP | Search window → **View** menu → *Language / 언어*; also Settings → ZotPoP → *Language / 언어* | The View menu reopens the search window in the new language at once (the last search comes back from history); if a search or import is running it applies the next time the window opens. The Tools menu entry and toolbar tooltip change when Zotero restarts. |
-| Style Custom | **Style editor** tab (the sidebar's last entry) → *Language / 언어*, a three-way switch at the top; also Settings → Style Custom → Menus and design | The panel is re-said at once. Item-list column names and the right-click menu change when Zotero restarts. |
+| Zotelier | **Style editor** tab (the sidebar's last entry) → *Language / 언어*, a three-way switch at the top; also Settings → Zotelier → Menus and design | The panel is re-said at once. Item-list column names and the right-click menu change when Zotero restarts. |
 
 Numbers, dates, times and plurals follow the chosen language ("1 paper", "2 papers"), not the operating system's. Titles, journal names, tags, memos and author names are your data and are never translated.
 
 ### Settings
 
-Settings → Style Custom, in eleven categories (Columns, Views and panels, Reader and annotations, Sidebar and tabs, Tags, Collections, Menus and design, Reading record, Citations and IF, Translate·AI, Updates). A **Start here** block at the top lists the three keys still blank. Column display, when citations are looked up, reading records, journal colours, AI prompts and the language are all here, each with an explanation.
+Settings → Zotelier, in eleven categories (Columns, Views and panels, Reader and annotations, Sidebar and tabs, Tags, Collections, Menus and design, Reading record, Citations and IF, Translate·AI, Updates). A **Start here** block at the top lists the three keys still blank. Column display, when citations are looked up, reading records, journal colours, AI prompts and the language are all here, each with an explanation.
 
 ### Self-check
 
@@ -144,7 +166,7 @@ Runs only when `extensions.style-custom.selfCheck` is set (it then clears itself
 
 ## Zotero Link (Mobile Web App)
 
-An installable web app (**<https://jaeyoonsung.github.io/zotero-plugins/phone/>**) for reading, highlighting, translating, and listening to your Zotero library on iPhone, iPad, Android, or desktop — **with no app store and no backend server**. Full documentation is in **[docs/phone/README.md](docs/phone/README.md)**.
+Jae Yoon Sung's installable web app (**<https://jaeyoonsung.github.io/zotero-plugins/phone/>**, served from the original repository) for reading, highlighting, translating, and listening to your Zotero library on iPhone, iPad, Android, or desktop — **with no app store and no backend server**. Full documentation is in **[docs/phone/README.md](docs/phone/README.md)**.
 
 **Anyone can use the same link independently.** GitHub Pages serves only the empty static app; API keys, OAuth tokens, paper records, PDFs, and cached translations stay in each user's own browser storage (`localStorage` / `IndexedDB`, scoped to `jaeyoonsung.github.io`) and talk directly to `api.zotero.org` (and, for linked files, your own Dropbox or Google Drive; live machine translation sends translated paragraphs directly to Google Translate / MyMemory or your optional Gemini/OpenAI key).
 
@@ -176,7 +198,7 @@ An installable web app (**<https://jaeyoonsung.github.io/zotero-plugins/phone/>*
 | OpenAlex | Citation counts, authors and institutions, journal profiles, 2-year mean citedness (shown with ~, not a JIF) and subject classification, related papers |
 | Crossref, Europe PMC, PubMed, Semantic Scholar, arXiv, OSF Preprints (bioRxiv and medRxiv through Crossref and Europe PMC) | ZotPoP search, citation cross-checks |
 | Unpaywall | Open-access PDF lookup when ZotPoP imports a paper (your contact email is sent) |
-| ORCID public API | ZotPoP's author registry, the LinkedIn button and the profile summary; Style Custom's LinkedIn button |
+| ORCID public API | ZotPoP's author registry, the LinkedIn button and the profile summary; Zotelier's LinkedIn button |
 | Wikidata | Author photos, found by ORCID iD |
 | Google Scholar | Scholar search and author profiles |
 | USPTO Open Data Portal | Patents of followed authors (key required) |
@@ -199,15 +221,19 @@ cd zotero-style-custom && node --test --test-force-exit test/*.test.mjs
 node --test docs/phone/test/*.test.mjs
 
 # build
-sh scripts/build.sh                                   # build/zotpop-<version>.xpi
-cd zotero-style-custom && python3 scripts/build.py    # build/style-custom-<version>.xpi
+npm run build                                         # build/zotpop-<version>.xpi
+cd zotero-style-custom && npm run build               # build/zotelier-<version>.xpi
 ```
 
-Style Custom's reference is [zotero-style-custom/README.md](zotero-style-custom/README.md), and Zotero Link's full mobile guide is [docs/phone/README.md](docs/phone/README.md). Every improvement round of Style Custom is recorded in [zotero-style-custom/docs/improvement-rounds.json](zotero-style-custom/docs/improvement-rounds.json).
+A release is one command, on Windows and on macOS: `node scripts/release.mjs zotelier` or `node scripts/release.mjs zotpop`. It checks that the tree is clean and continues the main branch, builds, publishes the `.xpi` on GitHub, downloads it again to compare its hash, and only then points the update list and this page at it. With `--dry-run` it publishes nothing and says what it would do.
+
+On Windows (build, the local Claude / Codex bridge, the Gyeongsang National University library proxy), see [WINDOWS.md](WINDOWS.md).
+
+Zotelier's reference is [zotero-style-custom/README.md](zotero-style-custom/README.md), and Zotero Link's full mobile guide is [docs/phone/README.md](docs/phone/README.md).
 
 ## Licence
 
-The code is under the [MIT licence](LICENSE).
+The code is under the [MIT licence](LICENSE): Style Custom, ZotPoP and Zotero Link are copyright Jae Yoon Sung, and the changes made in this repository are copyright git-jiwon. Both notices stay with every copy.
 
 The journal figures the plugins carry are not the author's to license, so they
 are stated separately. What ships is built from OpenAlex, which releases its
@@ -219,7 +245,7 @@ and the plugins never present it as a JIF.
 
 Journal Citation Reports figures are licensed to their subscriber, so they are
 not distributed here at all. A reader who holds an entitlement puts their own
-export in `style-custom-journals/` (Style Custom) or `zotpop/journals/`
+export in `style-custom-journals/` (Zotelier) or `zotpop/journals/`
 (ZotPoP) in the Zotero data directory; the plugin reads it from there and
 prefers it over the figures above. Both preference panes show which of the two
 is in use and open the folder.

@@ -3,6 +3,55 @@
 var CustomStyleRuntime = class CustomStyleRuntime {
   // What OpenAlex files that is not a paper: repository deposits, datasets, reviews of reviews.
   static NOT_A_PAPER = /^(dataset|other|paratext|peer-review|grant|libguides|supplementary-materials)$/i;
+  // Rows Zotero's list draws ahead of a scroll (its own number is 2); see widenOverscan().
+  static LIST_OVERSCAN = 16;
+  // The settings buttons that install, check, sign in to and remove the AI bridge (runBridgeAction).
+  static BRIDGE_ACTIONS = ['bridgeSetup', 'bridgeCheck', 'bridgeRemove', 'bridgeLoginClaude', 'bridgeLoginCodex'];
+  // 설정 → 번역·AI → AI 서버: the two servers with a fixed address. The bridge is an empty address.
+  static AI_SERVERS = {openai: 'https://api.openai.com/v1/chat/completions', ollama: 'http://localhost:11434/v1/chat/completions'};
+  /* What the header of one of this plugin's columns shows when its name does not fit the column
+     (columnHeadChoice): a shorter name, then an icon, the whole name in its tooltip. The Korean and English
+     short names are both written here, since the dictionary reads 추가 as "Add" and 읽음 as "read". */
+  static COLUMN_HEADS = {
+    journalMark: {icon: 'book'}, citations: {ko: '인용', en: 'Cited', icon: 'quote'}, status: {icon: 'status'},
+    rating: {icon: 'star'}, time: {ko: '시간', en: 'Time', icon: 'clock'}, tags: {icon: 'tag'}, files: {icon: 'file'},
+    progress: {en: 'p.', icon: 'page'}, remark: {icon: 'pencil'}, publication: {ko: '저널', en: 'Journal', icon: 'book'},
+    authors: {ko: '저자', icon: 'person'}, added: {ko: '추가', icon: 'calendar'}, modified: {ko: '수정', en: 'Edited', icon: 'calendar'},
+    lastRead: {ko: '읽음', en: 'Read', icon: 'eye'}, tagCount: {ko: '태그', en: 'Tags', icon: 'hash'},
+    translatedTitle: {ko: '번역', en: 'Transl.', icon: 'globe'}, summary: {icon: 'lines'},
+    annotationCount: {ko: '주석', en: 'Annot.', icon: 'marker'}, noteCount: {ko: '노트', icon: 'note'},
+    venue: {ko: '출판', en: 'Pub.', icon: 'book'}, oaCitedness: {ko: 'OA 인용', en: 'OA cited', icon: 'quote'},
+    signals: {icon: 'pulse'}, affiliation: {icon: 'building'},
+    firstInstitution: {ko: '1저자', en: '1st', icon: 'building'}, correspondingInstitution: {ko: '교신', en: 'Corr.', icon: 'building'},
+    // No Korean short name: "교신" is the corresponding institution's, and two headers would read the same.
+    institutionTier: {ko: '등급', icon: 'tier'}, correspondingAuthor: {en: 'Corr. author', icon: 'mail'}, collections: {icon: 'folder'}
+  };
+  /* The icons, drawn for this list on a 16 px grid in strokes of 1.5 and painted through a mask in the header's
+     own ink (columnIconURL), so they follow a dark theme and a selected header like its text does. */
+  static COLUMN_ICONS = {
+    book: '<path d="M3 13V3.5A1.5 1.5 0 0 1 4.5 2H13v9.5H4.5A1.5 1.5 0 0 0 3 13a1.5 1.5 0 0 0 1.5 1.5H13"/>',
+    quote: '<path fill="#000" stroke="none" d="M3 8.6c0-2.6 1.2-4.3 3.4-5.1l.5 1.1C5.6 5.2 5 6.2 4.9 7.4h1.6V12H3zM9.5 8.6c0-2.6 1.2-4.3 3.4-5.1l.5 1.1c-1.3.6-1.9 1.6-2 2.8H13V12H9.5z"/>',
+    status: '<circle cx="8" cy="8" r="5.5"/><path fill="#000" stroke="none" d="M8 2.5a5.5 5.5 0 0 0 0 11z"/>',
+    star: '<path d="M8 2.25l1.75 3.6 3.95.55-2.85 2.8.7 3.95L8 11.3l-3.55 1.85.7-3.95L2.3 6.4l3.95-.55z"/>',
+    clock: '<circle cx="8" cy="8" r="5.75"/><path d="M8 5v3.25l2.25 1.5"/>',
+    tag: '<path d="M2.75 2.75h4.6l6 6-4.6 4.6-6-6z"/><circle cx="5.5" cy="5.5" r="1" fill="#000" stroke="none"/>',
+    file: '<path d="M4 2h5l3.5 3.5V14H4zM9 2v3.5h3.5"/>',
+    page: '<path d="M4 2h8v12H4zM6.25 5.25h3.5M6.25 8h3.5M6.25 10.75h2"/>',
+    pencil: '<path d="M10.25 2.75l3 3L6 13H3v-3zM8.75 4.25l3 3"/>',
+    person: '<circle cx="8" cy="5.25" r="2.75"/><path d="M2.75 14c.5-2.9 2.6-4.5 5.25-4.5s4.75 1.6 5.25 4.5"/>',
+    calendar: '<rect x="2.5" y="3.25" width="11" height="10.5" rx="1.75"/><path d="M2.5 6.75h11M5.5 1.75v3M10.5 1.75v3"/>',
+    eye: '<path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/>',
+    hash: '<path d="M6.25 2.5 5 13.5M11 2.5 9.75 13.5M3 6h10.5M2.5 10h10.5"/>',
+    globe: '<circle cx="8" cy="8" r="5.75"/><path d="M2.25 8h11.5M8 2.25c1.7 1.6 2.5 3.5 2.5 5.75S9.7 12.15 8 13.75C6.3 12.15 5.5 10.25 5.5 8S6.3 3.85 8 2.25z"/>',
+    lines: '<path d="M3 4h10M3 7h10M3 10h10M3 13h6"/>',
+    marker: '<path d="M10 2.5l3.5 3.5-5.75 5.75H4.25v-3.5zM2.5 14h11"/>',
+    note: '<path d="M3 2.75h10v7l-3.5 3.5H3zM13 9.75H9.5v3.5"/>',
+    pulse: '<path d="M1.75 8.5h2.75L6 4.5l3 7.5 1.5-3.5h3.75"/>',
+    building: '<path d="M3 14V4.25L8 2l5 2.25V14M1.75 14h12.5M5.75 6.75h.5M9.75 6.75h.5M5.75 9.75h.5M9.75 9.75h.5"/>',
+    tier: '<path stroke-width="2" d="M3.5 13.5v-3M8 13.5V7M12.5 13.5V3.5"/>',
+    mail: '<rect x="2" y="3.5" width="12" height="9" rx="1.5"/><path d="M2.5 4.25 8 8.5l5.5-4.25"/>',
+    folder: '<path d="M2 4.25c0-.55.45-1 1-1h3.25L8 5h5c.55 0 1 .45 1 1v6.75c0 .55-.45 1-1 1H3c-.55 0-1-.45-1-1z"/>'
+  };
   constructor({ Zotero, model, marquee, reading, storage, legacy = {}, catalog = [], citations, io, paths }) {
     Object.assign(this, { Z: Zotero, model, marquee, reading, storage, legacy, io, paths });
     this.windows = new Map(); this.columns = []; this.observers = [];
@@ -10,7 +59,13 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     this.cache = { schema: 1, items: {} }; this.active = false; this.dirty = false;
     this.journalTools = typeof CustomStyleJournals !== "undefined" ? CustomStyleJournals : require("./journals.js");
     this.catalog = catalog;
-    this.journals = this.journalTools.create(catalog);
+    /* Built when first asked for. start() builds the index again with the journals the reader's
+       cache adds, so building it here as well indexed ninety thousand journals twice on every
+       Zotero start; whoever asks before start() (the tests do) still gets one. */
+    let journals = null;
+    Object.defineProperty(this, 'journals', {configurable: true, enumerable: true,
+      get: () => journals || (journals = this.journalTools.create(this.catalog)),
+      set: value => { journals = value; }});
     this.citationTools = citations || (typeof CustomStyleCitations !== "undefined" ? CustomStyleCitations : require("./citations.js"));
     this.citationFormats = typeof CustomStyleCitationFormats !== "undefined" ? CustomStyleCitationFormats : require("./citation-formats.js");
     this.supplementaryTools = typeof CustomStyleSupplementary !== "undefined" ? CustomStyleSupplementary : require("./supplementary.js");
@@ -56,6 +111,9 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     this.libraryService=Library.create({Zotero:this.Z,runtime:this});
     this.readerTools=Reader.create({Zotero:this.Z,runtime:this});
     this.assist=Assist.create({Zotero:this.Z,runtime:this});
+    // Installing the AI bridge from the settings, on Windows (bridge/install.ps1, packed in the XPI).
+    const BridgeSetup=typeof CustomStyleBridgeSetup!=="undefined"?CustomStyleBridgeSetup:require("./bridge-setup.js");
+    this.bridgeSetup=BridgeSetup.create({Zotero:this.Z,runtime:this});
     // Listening, a summary, a chat and a translation inside the reader. Idle until a reader opens the panel.
     const ReaderAssist=typeof CustomStyleReaderAssist!=="undefined"?CustomStyleReaderAssist:require("./reader-assist.js");
     this.readerAssist=ReaderAssist.create({Zotero:this.Z,runtime:this});
@@ -126,7 +184,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     try {
       if (target) return Promise.resolve(target.workbench.notify(lines.join(' · '), {error, full: lines.join('\n')}));
     } catch (e) { this.Z.logError?.(e); }
-    this.Z.debug?.('Style Custom: ' + lines.join(' | '));
+    this.Z.debug?.('Zotelier: ' + lines.join(' | '));
     return Promise.resolve();
   }
 
@@ -154,7 +212,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     const definition=this.settingDefinition(key);if(!definition)throw new Error('Unknown setting: '+key);
     // A note is read, never written: its text is what the runtime found, not a
     // stored preference, so it never reaches the preference store or validate().
-    if(definition.type==='note')return key==='updateStatus'?this.updateSummary():this.journalFigureSummary();
+    if(definition.type==='note')return key==='updateStatus'?this.updateSummary():key==='bridgeSetupStatus'?this.bridgeSetupSummary():this.journalFigureSummary();
+    if(key==='aiServer')return this.aiServer();
     let value=this.pref(key,undefined);
     if(value===undefined){
       const reader=this.cache.readerSettings||{},margin=reader.marginOptions||{};
@@ -170,11 +229,68 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     this.timeFormatMemo = null;
     this.bumpState();
     this.settingWriteDepth=(this.settingWriteDepth||0)+1;
-    try{if(key==='customFields')this.setCustomFields(value);else if(key==='panelCSS')this.setPanelCSS(value);else this.Z.Prefs.set('extensions.style-custom.'+key,value,true);}finally{this.settingWriteDepth--; }
+    try{if(key==='customFields')this.setCustomFields(value);else if(key==='panelCSS')this.setPanelCSS(value);else if(key==='aiServer')this.writeAIServer(value);else this.Z.Prefs.set('extensions.style-custom.'+key,value,true);}finally{this.settingWriteDepth--; }
     // After the write: read before it, the language applied was the one being replaced.
     if (key === 'language') { this.applyLocale(); this.timeFormatMemo = null; this.bumpState(); this.relabelColumns(); this.rebuildMenus(); }
     if(key==='workbenchDensity'){this.cache.workbenchUI={...(this.cache.workbenchUI||{}),density:value};this.dirty=true;}
-    if(apply)await this.applySettings([key]);return this.getSetting(key);
+    if(apply)await this.applySettings(key==='aiServer'?[key,'aiEndpoint','aiKey']:[key]);return this.getSetting(key);
+  }
+  /* 'AI 서버' is read from the server address, which stays the one value requests follow (assist.js, the reader,
+     the workbench): no address is the AI bridge, the two fixed addresses are OpenAI and Ollama, any other is
+     '직접 입력'. Only '직접 입력' is remembered for itself, so it can be chosen before an address is typed. */
+  aiServer() {
+    const endpoint=String(this.pref('aiEndpoint','')||'').trim();
+    if(this.pref('aiServer','')==='custom')return 'custom';
+    if(!endpoint)return 'bridge';
+    for(const [id,url] of Object.entries(CustomStyleRuntime.AI_SERVERS))if(endpoint===url)return id;
+    return 'custom';
+  }
+  writeAIServer(value) {
+    const set=(key,next)=>this.Z.Prefs.set('extensions.style-custom.'+key,next,true),before=this.aiServer(),endpoint=String(this.pref('aiEndpoint','')||'').trim();
+    // The server already in use, chosen again (Enter, or 적용), changes nothing: an address just typed stays.
+    if(before===value){set('aiServer',value);return;}
+    // The address last used with '직접 입력' is kept while another server is chosen, and '직접 입력' brings it back.
+    if(before==='custom'&&endpoint)set('aiEndpointCustom',endpoint);
+    const kept=String(this.pref('aiEndpointCustom','')||'').trim();
+    // The API key belongs to the server it was entered for: it is put away with that server, and the chosen server's
+    // own comes back (none at first), so choosing another server never sends one server's key to another.
+    set('aiKey.'+before,String(this.pref('aiKey','')||''));
+    set('aiKey',String(this.pref('aiKey.'+value,'')||''));
+    set('aiEndpoint',value==='bridge'?'':CustomStyleRuntime.AI_SERVERS[value]||kept||endpoint);
+    set('aiServer',value);
+  }
+  /* Choices a select gains at run time. 로컬 AI 모델: the ChatGPT models the AI bridge (1.4.0 and later) names, as the
+     Codex on this computer lists them for its account. A model chosen earlier that the list no longer carries
+     stays, marked, so the pane never shows a choice the reader did not make. 'ChatGPT (Codex 기본 모델)'
+     is offered only while the bridge names none (one older than 1.4.0, or none running), or when it is the choice;
+     메뉴에 보일 모델 (a checklist) gains the same ChatGPT models. */
+  async settingOptions(key) {
+    if(key!=='aiLocalModel'&&key!=='aiMenuHidden')return [];
+    let models=[];try{models=await this.assist?.chatgptModels?.()||[];}catch(error){models=[];}
+    const options=models.map(model=>({value:model.id,label:'ChatGPT · '+(model.name||model.id)}));
+    if(key==='aiMenuHidden')return options;
+    const saved=this.getSetting('aiLocalModel'),definition=this.settingDefinition('aiLocalModel');
+    if(!models.length||saved==='chatgpt')options.unshift({value:'chatgpt',label:this.t('ChatGPT (Codex 기본 모델)')});
+    if(saved&&!definition.options.some(option=>option.value===saved)&&!options.some(option=>option.value===saved))
+      options.push({value:saved,label:models.length?this.t('{0} (이 컴퓨터의 Codex 목록에 없음)').replace('{0}','ChatGPT · '+saved):'ChatGPT · '+saved});
+    return options;
+  }
+  /* A line the pane shows under a row (spec.notice) when there is something to do, else ''. A newer plugin
+     leaves the AI bridge on the computer as it was, so the bridge's status says when this plugin carries a newer one,
+     and 로컬 AI 모델 says why it has no ChatGPT models while the bridge is older than 1.4.0. Each says how to update. */
+  async settingNotice(key) {
+    if(key!=='bridgeSetupStatus'&&key!=='aiLocalModel')return '';
+    let info=null;try{info=await this.assist?.bridgeInfo?.()||null;}catch(error){info=null;}
+    if(!info||(key==='aiLocalModel'?info.lists:!info.outdated))return '';
+    const t=text=>this.t(text);
+    const head=key==='aiLocalModel'?t('ChatGPT 모델 목록은 AI 브리지 {0}부터 나옵니다.').replace('{0}',info.listsFrom):t('AI 브리지 새 판({0})이 있습니다.').replace('{0}',info.latest);
+    const here=info.version?t('이 컴퓨터의 브리지는 {0}입니다.').replace('{0}',info.version):'';
+    let how;
+    // Where the pane installs the bridge (Windows and macOS) the update is a button in it, above 로컬 AI 모델
+    // and below the status line; elsewhere, install.sh again.
+    if(this.bridgeSetupHere())how=t(key==='aiLocalModel'?'위 ‘AI 브리지 설치·업데이트’를 누르세요.':'‘AI 브리지 설치·업데이트’를 누르세요.');
+    else{let command='';try{command=this.assist?.installCommand?.()||'';}catch(error){command='';}how=t('플러그인 폴더에서 다시 실행하세요: {0}').replace('{0}',command||'bridge/install.sh');}
+    return [head,here,how].filter(Boolean).join(' ');
   }
   async resetSettings(category) {
     if(!this.settingsSchema.categories.some(row=>row.id===category))throw new Error('Unknown category');
@@ -186,27 +302,42 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   async applySettings(keys=[]) {
     if(!this.active||this.stopping)return;
     this.syncFeatureColumns();
+    // A column's minimum is fixed when it is registered, so a new floor registers each again.
+    if(keys.includes('columnMinWidth'))this.relabelColumns();
     if(keys.includes('feature.styleEditor'))this.setPanelCSS(this.pref('panelCSS',''));
     if(!this.featureEnabled('citedCountColumn'))this.citationJob?.controller.abort();
     for(const [win,state]of this.windows){
-      if(win.closed)continue;
+      // A window that has gone (a dead object) is let go of, never read: reading it threw for every setting.
+      let closed=true;try{closed=win.closed;}catch(_){closed=true;}
+      if(closed)continue;
       this.timeFormatMemo = null; this.bumpState();
       if(keys.some(key=>['recordReading','recordIntervalMs','idleSeconds'].includes(key)))this.attachMotion(win,state,{marquee:false,reading:true});
       if(keys.includes('hoverColumn'))this.attachCells(win,state);
       if(keys.some(key=>['marquee','hoverDelay','scrollSpeed'].includes(key)))this.attachMotion(win,state,{marquee:true,reading:false});
-      if(keys.some(key=>key.startsWith('reader')||key.startsWith('margin')||key.startsWith('feature.')||key==='verticalTabs'))await this.readerTools.applyPreferences?.(win);
-      state.signature=null;await state.workbench?.applyPreferences?.();
+      try{
+        if(keys.some(key=>key.startsWith('reader')||key.startsWith('margin')||key.startsWith('feature.')||key==='verticalTabs'))await this.readerTools.applyPreferences?.(win);
+        state.signature=null;await state.workbench?.applyPreferences?.();
+      }catch(error){
+        // Something of this window that has already gone is no reason to refuse the setting: the window is let go of.
+        if(!/dead object/i.test(String(error?.message||error)))throw error;
+        this.Z.logError?.(error);this.removeWindow(win).catch(()=>{});
+      }
     }
-    await this.flush();await this.refreshWindows();
+    await this.flush();
+    // No column shows which server, model or wording the AI is asked with, so the list is left standing.
+    if(keys.length&&keys.every(key=>!key.startsWith('feature.')&&this.settingDefinition(key)?.category==='ai'))return;
+    await this.refreshWindows();
   }
-  async runSettingAction(action) {
-    // Revealing a folder is the one action with nothing to do with the library
-    // window, so it is answered before one is demanded.
+  async runSettingAction(action,options={}) {
+    // Revealing a folder and the AI bridge's buttons have nothing to do with the library
+    // window, so they are answered before one is demanded.
     if(action==='journalFolder')return this.revealJournalFolder();
+    if(CustomStyleRuntime.BRIDGE_ACTIONS.includes(action))return this.runBridgeAction(action,options);
     const win=this.Z.getMainWindow?.();if(!win)throw new Error('Zotero 문헌 창을 열어 주세요.');
     const selected=this.selected(win);
     if(action==='workbench')return this.openWorkbench(win);
     if(action==='columns')return this.useColumns(win);
+    if(action==='fitColumns')return this.fitAllColumns(win);
     if(action==='cancelCitations'){this.citationJob?.controller.abort();return;}
     if(action==='updates')return this.checkUpdatesNow();
     if(!selected.length)throw new Error('문헌 목록에서 대상 문헌을 선택하세요.');
@@ -215,6 +346,34 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     if(action==='ranks')return this.refreshPublicationRanks(selected);
     throw new Error('Unknown action');
   }
+  /* The AI bridge's buttons in Settings > Translate·AI (bridge-setup.js). progress(text) is the pane's line under
+     the button, rewritten as the installer moves from step to step. */
+  runBridgeAction(action,{progress=null}={}) {
+    const setup=this.bridgeSetup;if(!setup)throw new Error('AI 브리지 설치 기능을 불러오지 못했습니다. Zotero를 다시 시작한 뒤 다시 누르세요.');
+    const choice=this.getSetting('bridgeSetupTools'),tools=choice==='both'?['claude','codex']:choice==='claude'||choice==='codex'?[choice]:[];
+    if(action==='bridgeSetup')return setup.install({tools,voices:this.getSetting('bridgeSetupVoices')===true,progress});
+    if(action==='bridgeCheck')return setup.check({progress});
+    if(action==='bridgeRemove')return setup.remove({progress});
+    if(action==='bridgeLoginClaude')return setup.login('claude',{progress});
+    if(action==='bridgeLoginCodex')return setup.login('codex',{progress});
+    throw new Error('Unknown action');
+  }
+  bridgeSetupSummary() {
+    try { return this.bridgeSetup?.summary?.() || ''; } catch (error) { return ''; }
+  }
+  /* The system Zotero runs on: 'windows', 'mac', 'linux' or ''. Settings rows marked platform: [...] show only there
+     (the AI bridge's installer: install.ps1 on Windows, install.sh on macOS). */
+  platform() {
+    try {
+      if (this.Z.isWin === true) return 'windows';
+      if (this.Z.isMac === true) return 'mac';
+      if (this.Z.isLinux === true) return 'linux';
+    } catch (error) {}
+    return '';
+  }
+  isWindows() { return this.platform() === 'windows'; }
+  // The settings install the AI bridge here (bridge-setup.js).
+  bridgeSetupHere() { const name = this.platform(); return name === 'windows' || name === 'mac'; }
   /* Journal figures arrive in two layers. The archive carries only what may be
      passed on: OpenAlex, which is CC0. Figures an institution licenses to a
      reader -- a Journal Citation Reports export -- are never packaged and never
@@ -245,7 +404,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   async revealJournalFolder() {
     const dir=this.journalDir;
     if(!dir)throw new Error('지표 폴더 위치를 읽지 못했습니다. Zotero를 다시 시작하세요.');
-    try{await this.io?.makeDirectory?.(dir,{ignoreExisting:true,createAncestors:true});}catch(error){this.Z.debug?.('Style Custom: '+(error&&error.message));}
+    try{await this.io?.makeDirectory?.(dir,{ignoreExisting:true,createAncestors:true});}catch(error){this.Z.debug?.('Zotelier: '+(error&&error.message));}
     if(typeof this.Z.File?.reveal==='function')await this.Z.File.reveal(dir);
     else if(typeof this.Z.launchFile==='function')this.Z.launchFile(dir);
     else if(typeof this.Z.launchURL==='function')this.Z.launchURL('file://'+dir);
@@ -269,12 +428,12 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       compare: (a, b) => globalThis.Services?.vc ? globalThis.Services.vc.compare(a, b) : Updater.compareVersions(a, b),
       prefs: { get: name => this.pref(name, undefined), set: (name, value) => this.Z.Prefs.set('extensions.style-custom.' + name, value, true) },
       busy: () => !!this.citationJob || this.settingWriteDepth > 0,
-      log: message => this.Z.debug('Style Custom: ' + message)
+      log: message => this.Z.debug('Zotelier: ' + message)
     });
   }
   async installAddon(entry) {
     const { AddonManager } = ChromeUtils.importESModule('resource://gre/modules/AddonManager.sys.mjs');
-    const install = await AddonManager.getInstallForURL(entry.update_link, { hash: entry.update_hash, name: 'Style Custom', version: entry.version });
+    const install = await AddonManager.getInstallForURL(entry.update_link, { hash: entry.update_hash, name: 'Zotelier', version: entry.version });
     await new Promise((resolve, reject) => {
       const fail = what => () => reject(new Error(what + (install.error ? ' (' + install.error + ')' : '')));
       install.addListener({ onInstallEnded: () => resolve(), onInstallFailed: fail('install failed'), onDownloadFailed: fail('download failed'),
@@ -320,15 +479,327 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   }
   getSettingsStatus() {
     const win=this.Z.getMainWindow?.(),selected=win?this.selected(win):[];const reader=win?.Zotero_Tabs&&this.Z.Reader?.getByTabID?.(win.Zotero_Tabs.selectedID),attachment=reader&&this.Z.Items.get(reader.itemID),item=(attachment?.parentID&&this.Z.Items.get(attachment.parentID))||selected[0];
-    return {version:this.version||'',recordReading:this.getSetting('recordReading'),selectedTitle:item?String(item.getField('title')||''):'선택한 문헌 없음',readSeconds:item?this.state(item).seconds:0,citationStatus:this.citationJob?'조회 중':'대기',storagePath:this.Z.DataDirectory?.dir?this.Z.DataDirectory.dir+'/style-custom.json':'Zotero 데이터 폴더/style-custom.json'};
+    return {version:this.version||'',recordReading:this.getSetting('recordReading'),selectedTitle:item?String(item.getField('title')||''):'선택한 문헌 없음',readSeconds:item?this.state(item).seconds:0,citationStatus:this.citationJob?'조회 중':'대기',storagePath:(dir=>dir?String(dir).replace(/[\\/]+$/,'')+(String(dir).includes('\\')?'\\':'/')+'style-custom.json':'Zotero 데이터 폴더/style-custom.json')(this.Z.DataDirectory?.dir)};
   }
   columnFeature(key) {
     return {if:'IFColumn',oaCitedness:'IFColumn',citations:'citedCountColumn',status:'statusColumn',rating:'ratingColumn',time:'readTimeColumn',tags:'tagsColumn',progress:'readTimeColumn',remark:'remarkColumn',publication:'publicationTagsColumn',authors:'creatorColumn',added:'dateAddedColumn',modified:'dateAddedColumn',lastRead:'Recent',tagCount:'textTagsColumn',summary:'tldr',annotationCount:'annotationColumn',noteCount:'renderItemNotes',venue:'publicationColumn',collections:'collectionsColumn'}[key];
   }
   /* What is registered for one of the plugin's columns. Kept in one place so a change of
      language can register the same column again under its new title. */
+  /* The narrowest a column may be dragged or fitted to, before Zotero's 16 px of cell padding. The two
+     journal figures hold one short right-aligned number ("104.6" is about 35 px), so they may go much
+     narrower than a text column: at 56 the IF column could not be brought under 72 px, twice what its
+     figure needs. */
+  /* Every visible column of the item list fitted to its content at once; the title takes the
+     room that is left. The same thing Shift + double-click on a column edge does. */
+  fitAllColumns(win) {
+    const state=this.windows.get(win);
+    const done=state&&typeof state.fitAllColumns==='function'?state.fitAllColumns():null;
+    if(!done)throw new Error('문헌 목록을 찾지 못했습니다. Zotero 문헌 창에서 내 라이브러리를 연 뒤 다시 누르세요.');
+    return done;
+  }
+  /* The minimum a column of this plugin is registered with; Zotero adds the 16 px of cell
+     padding to it. The reader's own floor when one is set, else the 30 px Zotero draws every
+     cell at least: a status that says "읽는 중" or a row of stars can be made narrower than its
+     widest word. */
+  columnMinWidth(dataKey) {
+    return Math.max(14,(this.ownColumnFloor()||30)-16);
+  }
+  /* The reader's own floor for every column of the item list, in pixels as drawn (setting
+     columnMinWidth; 0 leaves Zotero's 30 px). Never under 30: Zotero's stylesheet draws no
+     cell narrower than that, whatever width it is given. */
+  ownColumnFloor() {
+    let value=0;try{value=Number(this.getSetting('columnMinWidth'))||0;}catch(_){value=0;}
+    return value>0?Math.max(30,Math.min(200,Math.round(value))):0;
+  }
+  /* The narrowest a column may be dragged or fitted to, as drawn: the reader's floor when one
+     is set (Zotero's own columns included, since the drag and the fit are this plugin's), else
+     30 px. What a narrow column leaves out -- the status word, the time of a date, the
+     citation bar -- is decided in tightColumns, so a column at its floor still shows the part
+     that matters. */
+  columnFloor(column) {
+    return this.ownColumnFloor()||30;
+  }
+  /* How wide a fit makes a column of long text (an institution, a journal name) the first
+     time: setting columnFitMax, 180 px unless changed, 0 for no limit. A second double-click
+     on the same edge opens the column to everything it holds. */
+  columnFitMax() {
+    let value=180;try{const own=Number(this.getSetting('columnFitMax'));if(Number.isFinite(own))value=own;}catch(_){value=180;}
+    return value>0?Math.max(60,Math.min(600,Math.round(value))):0;
+  }
+  /* The key of a column as this plugin names it (Zotero prefixes a plugin's columns with the
+     plugin's id), or Zotero's own key for one of its columns. */
+  ownColumnKey(column) {
+    const key=column&&column.dataKey;if(!key)return '';
+    for(const [own,namespaced]of this.featureColumns||[])if(namespaced===key)return own;
+    return key;
+  }
+  /* What a column can leave out when it is narrow. A date keeps the day and drops the time, a
+     status keeps its circle and drops the word, a citation count keeps the number and drops
+     its bar. Every such cell marks the part with the class sc-drop, and one rule for each
+     narrow column hides it for the whole column at once (tightColumns): a column never shows
+     the part on some rows and an ellipsis on the others. */
+  compactKind(column) {
+    const key=column&&column.dataKey;if(!key)return null;
+    const own=this.ownColumnKey(column);
+    if(own!==key){
+      if(own==='status'||own==='citations')return own;
+      if(own==='lastRead')return 'stamp';
+      // A figure to two places ("12.8" as "13"), a read time to its largest unit ("9m 38s" as "9m"),
+      // a lab as its tier and flag. Their columns are still fitted to what their rows hold (compactWidths).
+      if(own==='if'||own==='oaCitedness')return 'figure';
+      if(own==='time')return this.readTimeShape()?'time':null;
+      if(own==='firstInstitution'||own==='correspondingInstitution')return 'institution';
+      if(own==='added'||own==='modified'){let relative=false;try{relative=this.getSetting('dateDisplay')==='relative';}catch(_){relative=false;}return relative?null:'stamp';}
+      return null;
+    }
+    return ['dateAdded','dateModified','accessDate','lastRead'].includes(key)?'date':null;
+  }
+  /* A date and time as Zotero writes it in a list cell, cut where the time begins:
+     "2026. 12. 16. 오후 7:20:11" is "2026. 12. 16." and " 오후 7:20:11", "12/16/2026, 7:20:11 PM"
+     is "12/16/2026" and ", 7:20:11 PM". The two parts put together are the text again. Null
+     when there is no time in it. */
+  splitStamp(text) {
+    const value=String(text==null?'':text),tokens=value.split(' ');
+    let at=tokens.findIndex(token=>token.includes(':'));
+    if(at<1)return null;
+    // A word for morning or afternoon written before the time belongs to the time.
+    if(at>1&&!/\d/.test(tokens[at-1]))at--;
+    let keep=tokens.slice(0,at).join(' ');
+    if(!/\d/.test(keep))return null;
+    if(/[,،、]$/.test(keep))keep=keep.slice(0,-1);
+    return [keep,value.slice(keep.length)];
+  }
+  /* One of Zotero's own date cells, drawn again as the day and the time in two spans, so the
+     time can be left out when the column is narrow. The whole stamp stays in the tooltip. */
+  paintStamp(cell) {
+    if(!cell||!cell.childNodes||cell.childNodes.length!==1||cell.firstChild.nodeType!==3)return false;
+    const whole=cell.firstChild.textContent,parts=this.splitStamp(whole);
+    if(!parts)return false;
+    const doc=cell.ownerDocument,span=(name,text)=>{const node=doc.createElementNS('http://www.w3.org/1999/xhtml','span');node.className=name;node.textContent=text;return node;};
+    cell.textContent='';
+    cell.append(this.dayParts(doc,parts[0]),span('sc-drop',parts[1]));
+    cell.title=whole;
+    return true;
+  }
+  /* Where the year is in a day as a list writes it: "2026. " of "2026. 12. 16.", "2026-" of
+     "2026-12-16", "/2026" of "12/16/2026". A column too narrow for the day leaves the year out
+     (tightColumns), rather than cutting the day's last digit. Null when there is no year to leave out. */
+  splitYear(text) {
+    const value=String(text==null?'':text);
+    let m=/^(\d{4}[.\-/]\s?)(\d.*)$/.exec(value);
+    if(m)return {at:'start',year:m[1],rest:m[2]};
+    m=/^(.*\d)([.\-/]\s?\d{4}\.?)$/.exec(value);
+    return m?{at:'end',year:m[2],rest:m[1]}:null;
+  }
+  // The day a list cell keeps, with its year in a span of its own.
+  dayParts(doc,day) {
+    const span=(name,text)=>{const node=doc.createElementNS('http://www.w3.org/1999/xhtml','span');node.className=name;node.textContent=text;return node;};
+    const keep=span('sc-keep',''),cut=this.splitYear(day);
+    if(!cut){keep.textContent=day;return keep;}
+    const year=span('sc-year',cut.year),rest=doc.createTextNode(cut.rest);
+    if(cut.at==='start')keep.append(year,rest);else keep.append(rest,year);
+    return keep;
+  }
+  /* How wide a column of one of those kinds is with the part it can leave out (full) and
+     without it (compact), as drawn. Worked out from the widest text the kind can hold in the
+     list's own font rather than from the rows on screen: a width that suited the forty rows
+     in view clipped the next page of them. Null for any other column. */
+  compactWidths(win,state,tree,column) {
+    const kind=this.compactKind(column);
+    if(!kind||!tree||!tree.props||!tree.props.id)return null;
+    const doc=win.document,escape=value=>(win.CSS&&win.CSS.escape?win.CSS.escape(value):String(value));
+    let style=null;
+    try{const probe=doc.querySelector(`#${tree.props.id} .virtualized-table-body .cell.${escape(column.dataKey)}`)||doc.getElementById(tree.props.id);style=probe&&win.getComputedStyle?win.getComputedStyle(probe):null;}catch(_){style=null;}
+    const size=parseFloat(style&&style.fontSize)||13,family=(style&&style.fontFamily)||'sans-serif';
+    const words=kind==='status'?[this.t('읽는 중'),this.t('완료')]:[];
+    let sample=[];
+    if(kind==='date'){const D=typeof win.Date==='function'?win.Date:Date;for(const hour of [10,22]){try{sample.push(new D(2028,11,28,hour,58,58).toLocaleString());}catch(_){}}}
+    const shape=kind==='time'?this.readTimeShape():null;
+    if(kind==='time'&&!shape)return null;
+    const tilde=kind==='figure'&&this.ownColumnKey(column)==='oaCitedness'?'~':'';
+    const signature=[kind,size,family,words.join('/'),sample.join('/'),shape?shape.full:'',tilde].join('|');
+    const cache=state.compactCache||(state.compactCache=new Map()),known=cache.get(column.dataKey);
+    if(known&&known.signature===signature)return known;
+    let ctx=null;
+    try{ctx=doc.createElementNS('http://www.w3.org/1999/xhtml','canvas').getContext('2d');}catch(_){ctx=null;}
+    if(!ctx||typeof ctx.measureText!=='function')return null;
+    const text=(value,weight=400,px=size)=>{ctx.font=`${weight} ${px}px ${family}`;return ctx.measureText(String(value)).width||0;};
+    const PAD=16,GAP=5,wide=value=>String(value).replace(/\d/g,'8');
+    let compact=0,full=0,tiny=0;
+    if(kind==='status'){
+      const dot=Math.max(text('○',400,11),text('◐',400,11),text('●',400,11));
+      compact=dot+PAD;full=dot+GAP+Math.max(...words.map(word=>text(word,590)))+PAD;
+    }else if(kind==='citations'){
+      const number=Math.max(3.4*size,text('~88888'));
+      compact=number+PAD;full=number+GAP+14+PAD;
+    }else if(kind==='stamp'){
+      const day=text('8888-88-88');
+      compact=day+PAD;full=day+GAP+text('88:88')+PAD;tiny=text('88-88')+PAD;
+    }else if(kind==='figure'){
+      // paintJournal's figure, in its heaviest weight: "88.8", or "13" where it is ten or more.
+      compact=text(tilde+'8.8',640)+PAD;full=text(tilde+'88.8',640)+PAD;
+    }else if(kind==='time'){
+      compact=text(shape.keep,shape.weight)+PAD;full=text(shape.full,shape.weight)+PAD;
+    }else if(kind==='institution'){
+      // The tier and the flag, and room for a few letters of the lab's name after them.
+      compact=text('T4',600,11)+GAP+text('\u{1F1FA}\u{1F1F8}',400,11)+PAD;full=compact+3+text('Univers',400,11);
+    }else{
+      let day=0,whole=0,bare=0;
+      for(const one of sample){const parts=this.splitStamp(one);if(!parts)continue;day=Math.max(day,text(wide(parts[0])));whole=Math.max(whole,text(wide(one)));const cut=this.splitYear(parts[0]);if(cut)bare=Math.max(bare,text(wide(cut.rest)));}
+      if(!day)return null;
+      compact=day+PAD;full=whole+PAD;if(bare)tiny=bare+PAD;
+    }
+    const found={signature,kind,compact:Math.ceil(compact)+1,full:Math.ceil(full)+1};
+    // A day without its year: narrower than `compact`, a column leaves the year out too.
+    if(tiny)found.tiny=Math.ceil(tiny)+1;
+    // Narrow below `full`, but a fit measures the rows, as it did before these kinds had a narrow form.
+    if(kind==='figure'||kind==='time'||kind==='institution')found.measure=true;
+    cache.set(column.dataKey,found);
+    return found;
+  }
+  /* Every width this plugin gives a column goes through here. Zotero 10 draws a column at the
+     width it is handed and keeps that width less the 16 px of cell padding, and it builds its
+     columns again from what it kept whenever the list is sorted, a column is shown, hidden or
+     moved, or the app starts. So every column came back 16 px narrower than it had been drawn:
+     the widths that "changed when a header was clicked to sort". Stored once more with the
+     difference added, what Zotero keeps is what is on screen and a rebuild changes nothing.
+     Zotero 7 to 9 keep the width they are given; the difference there is zero and nothing
+     more is written. */
+  applyWidths(tree,widths,store=false) {
+    const columns=tree&&tree._columns;
+    if(!columns||typeof columns.onResize!=='function'||!widths||!Object.keys(widths).length)return false;
+    if(!store){columns.onResize(widths);return true;}
+    columns.onResize(widths,true);
+    const all=typeof columns.getAsArray==='function'?columns.getAsArray()||[]:[];
+    const again={};
+    for(const c of all){
+      if(!c||c.hidden||c.fixedWidth||c.staticWidth||!(c.dataKey in widths))continue;
+      const kept=Number(c.width),given=Number(widths[c.dataKey]);
+      if(!Number.isFinite(kept)||!Number.isFinite(given))continue;
+      const short=given-kept;
+      if(short>=0.5&&short<=40)again[c.dataKey]=given+short;
+    }
+    if(Object.keys(again).length){columns.onResize(again,true);columns.onResize(widths);}
+    return true;
+  }
+  /* Zotero fills a row by asking every registered column, the hidden ones too. A column hidden in every window, and not one
+     the list is sorted by, answers nothing: its cells are not drawn, and renderCell works a shown one out by itself. */
+  columnAsked(dataKey, item) {
+    const key = this.featureColumns?.get(dataKey);
+    let known = false;
+    if (key) for (const win of this.windows.keys()) {
+      let view = null, columns = null;
+      try { view = win.ZoteroPane?.itemsView; columns = view?.tree?._columns?._columns; } catch (_) { return true; }
+      if (!Array.isArray(columns)) continue;
+      const column = columns.find(c => c.dataKey === key);
+      if (!column || !column.hidden) return true;
+      known = true;
+      // The sort fields are read once for a row, not once for each of its columns.
+      let sorted = this._sortedBy;
+      if (!sorted || sorted.item !== item || sorted.view !== view || Date.now() - sorted.at > 50) {
+        let fields = null; try { fields = view.getSortFields(); } catch (_) {}
+        if (!Array.isArray(fields)) return true;
+        sorted = this._sortedBy = {item, view, at: Date.now(), fields};
+      }
+      if (sorted.fields.includes(key)) return true;
+    }
+    return !known;
+  }
   columnOptions(dataKey,label,width) {
-    return {pluginID:this.id,dataKey,label:this.t(label),width,minWidth:['if','oaCitedness'].includes(dataKey)?56:50,enabledTreeIDs:['main'],hidden:!['journalMark','if','citations','status','rating','time','more'].includes(dataKey),...(dataKey==='more'?{fixedWidth:true,noPadding:true,minWidth:28}:{}),zoteroPersist:['width','hidden','sortDirection','ordinal'],dataProvider:item=>this.isRegular(item)?this.value(dataKey,item):(['if','oaCitedness','citations','time','progress'].includes(dataKey)?this.sortKey(''):''),renderCell:(index,value,column,first,doc)=>this.renderCell(dataKey,index,value,column,doc)};
+    const head=this.columnHead(dataKey,this.t(label));
+    return {pluginID:this.id,dataKey,label:this.t(label),...(head?{htmlLabel:head}:{}),width,minWidth:this.columnMinWidth(dataKey),enabledTreeIDs:['main'],hidden:!['journalMark','if','citations','status','rating','time','more'].includes(dataKey),...(dataKey==='more'?{fixedWidth:true,noPadding:true,minWidth:28}:{}),zoteroPersist:['width','hidden','sortDirection','ordinal'],dataProvider:item=>this.isRegular(item)?(this.columnAsked(dataKey,item)?this.value(dataKey,item):''):(['if','oaCitedness','citations','time','progress'].includes(dataKey)?this.sortKey(''):''),renderCell:(index,value,column,first,doc)=>this.renderCell(dataKey,index,value,column,doc)};
+  }
+  /* The header of one of this plugin's columns, as Zotero draws it from this markup (htmlLabel): the
+     name, a shorter name and an icon, of which tightColumns shows the one that fits the column. The name is
+     what shows until then, and the whole name is the header's tooltip. */
+  columnHead(dataKey, label) {
+    const spec = CustomStyleRuntime.COLUMN_HEADS[dataKey];
+    if (!spec) return null;
+    const x = value => String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const full = String(label || ''), short = this.columnShortName(dataKey, full);
+    return `<span class="sc-hl" title="${x(full)}"><span class="sc-hl-full">${x(full)}</span>`
+      + (short ? `<span class="sc-hl-short" style="display:none">${x(short)}</span>` : '')
+      + (spec.icon ? `<span class="sc-hl-icon" data-icon="${spec.icon}" style="display:none"></span>` : '')
+      + '</span>';
+  }
+  // The short name in the list's language, or nothing where it would be the name itself.
+  columnShortName(dataKey, full) {
+    const spec = CustomStyleRuntime.COLUMN_HEADS[dataKey];
+    if (!spec) return '';
+    let korean = false;
+    try { korean = !!this.i18n?.isKorean?.(); } catch (_) { korean = false; }
+    const short = (korean ? spec.ko : spec.en) || '';
+    return short && short !== full ? short : '';
+  }
+  columnIconURL(name) {
+    const body = CustomStyleRuntime.COLUMN_ICONS[name];
+    if (!body) return '';
+    return 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' + body + '</svg>');
+  }
+  /* Which of the three the header of each of this plugin's columns shows at the width it has: 'short' or
+     'icon' where the name does not fit, nothing where it does. Measured in the header's own font, less the
+     16 px of the cell's padding and the 12 the sort arrow takes when the list is sorted by the column. */
+  columnHeadChoice(win, tree, visible, widths) {
+    const out = new Map(), doc = win.document;
+    let ctx = null;
+    try { ctx = doc.createElementNS('http://www.w3.org/1999/xhtml', 'canvas').getContext('2d'); } catch (_) { ctx = null; }
+    if (!ctx || typeof ctx.measureText !== 'function') return out;
+    let font = '';
+    try {
+      const probe = doc.querySelector(`#${tree.props.id} .virtualized-table-header .cell .label`) || doc.querySelector(`#${tree.props.id} .virtualized-table-header`) || doc.getElementById(tree.props.id);
+      const style = probe && win.getComputedStyle ? win.getComputedStyle(probe) : null;
+      if (style) font = style.font || `${style.fontStyle || 'normal'} ${style.fontWeight || 400} ${style.fontSize || '13px'} ${style.fontFamily || 'sans-serif'}`;
+    } catch (_) { font = ''; }
+    const measure = value => { ctx.font = font || '13px sans-serif'; return ctx.measureText(String(value)).width || 0; };
+    const labels = new Map((this.columnDefinitions || []).map(([key, label]) => [key, label]));
+    for (const c of visible) {
+      const own = this.ownColumnKey(c), spec = CustomStyleRuntime.COLUMN_HEADS[own];
+      const width = widths.get(c.dataKey) || 0;
+      if (own === c.dataKey || !spec || !labels.has(own) || !(width > 0)) continue;
+      const full = this.t(labels.get(own)), short = this.columnShortName(own, full);
+      const room = width - 16 - (c.sortDirection ? 12 : 0);
+      if (measure(full) <= room + 0.5) continue;
+      if (short && measure(short) <= room + 0.5) out.set(c.dataKey, {mode: 'short'});
+      else if (spec.icon) out.set(c.dataKey, {mode: 'icon', icon: spec.icon});
+      else if (short) out.set(c.dataKey, {mode: 'short'});
+    }
+    return out;
+  }
+  /* The longest read time in the library, as the shape its text takes ("8m 88s"), and the part a narrow
+     column keeps ("8m"): the width the column needs comes from the papers there are, not from the rows on
+     screen. Looked up again every ten seconds at most; null where a narrow column has nothing to leave out. */
+  readTimeShape() {
+    let format = '';
+    try { format = this.getSetting('timeFormat'); } catch (_) { format = ''; }
+    if (format === 'seconds') return null;
+    if (format === 'clock') return {full: '88:88:88', keep: '88:88', weight: 400};
+    const now = Date.now(), memo = this.readTimeMemo;
+    let most = memo && now - memo.at < 10000 ? memo.most : -1;
+    if (most < 0) {
+      most = 0;
+      for (const entry of Object.values(this.cache?.items || {})) { const seconds = Number(entry?.seconds) || 0; if (seconds > most) most = seconds; }
+      this.readTimeMemo = {at: now, most};
+    }
+    const h = Math.floor(most / 3600), m = Math.floor(most % 3600 / 60);
+    if (h >= 10) return {full: '88h 88m 88s', keep: '88h', weight: 590};
+    if (h >= 1) return {full: '8h 88m 88s', keep: '8h', weight: 590};
+    if (m >= 10) return {full: '88m 88s', keep: '88m', weight: 400};
+    if (m >= 1) return {full: '8m 88s', keep: '8m', weight: 400};
+    return null;
+  }
+  /* The read time in a list cell, cut where a narrow column leaves the rest out (tightColumns): "9m" and
+     " 38s", "1h" and " 5m 3s", "00:09" and ":38". The two parts put together are the text again. */
+  paintReadTime(cell, label) {
+    const text = String(label == null ? '' : label);
+    let at = text.indexOf(' ');
+    if (at < 0 && /^\d+:\d{2}:\d{2}$/.test(text)) at = text.lastIndexOf(':');
+    cell.textContent = '';
+    if (at > 0) {
+      const doc = cell.ownerDocument, part = (name, value) => { const node = doc.createElementNS('http://www.w3.org/1999/xhtml', 'span'); node.className = name; node.textContent = value; return node; };
+      cell.append(part('sc-keep', text.slice(0, at)), part('sc-drop', text.slice(at)));
+    } else cell.textContent = text;
+    return cell;
   }
   /* Item-tree column titles are fixed when a column is registered, and Zotero has no call to
      change one. After a language change each is registered again, immediately (so the tree
@@ -344,7 +815,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       try{
         manager.unregisterColumn(existing);
         const key=manager.registerColumn(this.columnOptions(dataKey,label,width));
-        if(!key)throw new Error('Could not register Custom column: '+dataKey);
+        if(!key)throw new Error('Could not register a Zotelier column: '+dataKey);
         this.columns=this.columns.map(entry=>entry===existing?key:entry);
         this.featureColumns.set(dataKey,key);done++;
       }catch(error){this.Z.logError(error);}
@@ -361,7 +832,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       }
       if(existing)continue;
       const key=this.Z.ItemTreeManager.registerColumn(this.columnOptions(dataKey,label,width));
-      if(!key)throw new Error('Could not register Custom column: '+dataKey);this.columns.push(key);this.featureColumns.set(dataKey,key);
+      if(!key)throw new Error('Could not register a Zotelier column: '+dataKey);this.columns.push(key);this.featureColumns.set(dataKey,key);
     }
   }
   /* A stored time as a Date: Zotero's "YYYY-MM-DD HH:MM:SS" is UTC with no
@@ -407,7 +878,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       const cells=win.document.querySelectorAll?.('[data-style-custom-reading]'+only)||[];
       if(cells.length){const P=this.palette(win.document);
       for(const cell of cells){const item=this.Z.Items?.get(Number(cell.dataset.itemId));if(!this.isRegular(item))continue;const value=this.state(item);
-        if(cell.dataset.styleCustomReading==='time'){cell.textContent=this.formatReadTime(value.seconds);cell.style.color=value.seconds<=0?P.faint:P.text;cell.style.fontWeight=value.seconds>=3600?'590':'';}
+        if(cell.dataset.styleCustomReading==='time'){this.paintReadTime(cell,this.formatReadTime(value.seconds));cell.style.color=value.seconds<=0?P.faint:P.text;cell.style.fontWeight=value.seconds>=3600?'590':'';}
         else if(cell.firstChild&&cell.lastChild){const own=this.statusTone(item,value.status,P),tone=own?own.mark:({unread:P.muted,reading:P.reading,done:P.done}[value.status]||P.muted);cell.firstChild.textContent={unread:'\u25cb',reading:'\u25d0',done:'\u25cf'}[value.status]||'\u25cb';cell.firstChild.style.color=tone;cell.lastChild.textContent=value.status==='unread'?'':this.t({reading:'읽는 중',done:'완료'}[value.status]||'');cell.lastChild.style.color=value.status==='unread'?P.muted:own?own.ink:tone;cell.lastChild.style.fontWeight=value.status==='unread'?'400':'590';}}}
       state.workbench?.refreshMetrics?.(itemID);
     }
@@ -415,26 +886,31 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   async start({ id, version, rootURI }) {
     this.id = id; this.version=version; this.rootURI = rootURI;
     const loaded = await this.storage.read();
+    if (this.stopping) return;
     if (!loaded || loaded.schema !== 1 || !loaded.items || typeof loaded.items !== "object" || Array.isArray(loaded.items)) {
-      throw new Error("Style Custom cache has an unsupported format; existing file was preserved");
+      throw new Error("Zotelier cache has an unsupported format; existing file was preserved");
     }
     this.cache = loaded; this.active = true;
+    // Layouts saved while the plugin was still Style Custom name its columns by the id it had then.
+    if (globalThis.StylePredecessor?.renameViews(loaded.viewGroups, id)) this.dirty = true;
     this.retireLooseMoves();
     try { this.dedupeStoredNews(); this.reclassifyStoredNews(); } catch (error) { this.Z.logError?.(error); }
     try { this.dedupePaperPeople(); } catch (error) { this.Z.logError?.(error); }
     try { if (this.recheckStoredLinks()) this.dirty = true; } catch (error) { this.Z.logError?.(error); }
     // The reading history the old plugin left in its notes is this plugin's own to keep. Brought
     // in once, well after the library has opened, so 읽은 시간, 쪽 and the phone all know what
-    // was read before this plugin arrived. Style Custom's own clock still wins every paper.
+    // was read before this plugin arrived. Zotelier's own clock still wins every paper.
     if (!this.cache.legacyReadingImported) this.adoptLegacyReading();
     for (const entry of Object.values(loaded.items)) {
-      if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw new Error("Invalid Style Custom item cache");
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw new Error("Invalid Zotelier item cache");
       if (entry.citationPending) { delete entry.citationPending; this.dirty=true; }
       // A promotion is in flight only while the process lives; an older build wrote this flag to disk.
       if ('promoting' in entry) { delete entry.promoting; this.dirty=true; }
     }
     this.applyLocale();
-    this.rebuildJournals();
+    await CustomStyleRuntime.inTurns(CustomStyleRuntime.journalSteps(this), () => this.Z.Promise?.delay?.(0));
+    // Switched off during one of those turns: nothing is registered with Zotero after its end.
+    if (this.stopping) return;
     this.labels = { unread: "unread", reading: "reading", done: "done" };
     this.columnDefinitions = [["journalMark","저널","110"], ["if","IF","90"], ["citations","피인용","120"],
       ["status","상태","100"], ["rating","별점","100"],
@@ -452,6 +928,9 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       // The same facts as Affiliation, one to a column, so each can be sorted and
       // read on its own: who did the work, who answers for it, and how their lab stands.
       ["firstInstitution","1저자 기관","170"],["correspondingInstitution","교신 기관","170"],["institutionTier","기관 등급","80"],
+      // The corresponding author by name: which group a paper came from, where the columns
+      // above say only which institution. Hidden until asked for, like them.
+      ["correspondingAuthor","교신 저자","150"],
       // Deep collection trees (Defense system › CRISPR-Cas › Type I Cas) made a
       // search result's folder invisible until the sidebar was clicked open.
       ["collections","컬렉션","160"],
@@ -459,7 +938,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       ["more","⋯","28"]];
     this.syncFeatureColumns();
     try{this.setCustomFields(this.pref('customFields',''),{persist:false});}catch(error){this.Z.logError(error);}
-    this.prefPane = await this.Z.PreferencePanes.register({ pluginID: id, src: rootURI + "content/preferences.xhtml", label: "Style Custom",image:rootURI+"content/icons/style-custom.svg",scripts:[rootURI+"src/settings.js"],stylesheets:[rootURI+"content/preferences.css"] });
+    this.prefPane = await this.Z.PreferencePanes.register({ pluginID: id, src: rootURI + "content/preferences.xhtml", label: "Zotelier",image:rootURI+"content/icons/style-custom.svg",scripts:[rootURI+"src/settings.js",rootURI+"src/select-menu.js"],stylesheets:[rootURI+"content/preferences.css"] });
     // A copy installed once keeps itself current from the GitHub feed. Not
     // during a self-check: its run must not be cut short by an upgrade.
     try { this.updater = await this.createUpdater(); if (this.updater && !this.Z.Prefs.get('extensions.style-custom.selfCheck', true)) this.updater.start(); }
@@ -508,7 +987,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
          papers it touched. */
       if((type==='collection'||type==='collection-item')&&this.collectionMemo?.size)this.collectionMemo.clear();
     }},["item","tab","collection","collection-item"],"style-custom-citations");
-    this.Z.debug("Style Custom " + version + " ready");
+    this.Z.debug("Zotelier " + version + " ready");
     // Off the start path: a library sweep must not delay a window opening.
     this.scheduleFlush(60000);
     Promise.resolve().then(() => this.pruneDeletedItems()).catch(error => this.Z.logError(error));
@@ -553,13 +1032,13 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         && String(item.getField("extra")||"").split(/\r?\n/).includes(old.citationExtra.line)) {
       live.citations=null;live.citationSource=null;
     }
-    if (!old.legacyCitationIdentity) { old.legacyCitationIdentity=cached.citationKey||citationKey; this.dirty=true; }
+    if (!old.legacyCitationIdentity) { old.legacyCitationIdentity=cached.citationKey||citationKey; this.quietDirty(); }
     // Adding a previously absent author is enrichment, not a conflicting paper
     // identity. Keep opaque legacy counts while the stricter title lookup runs.
-    try {
+    if (old.legacyCitationIdentity !== citationKey) try {
       const previous=JSON.parse(old.legacyCitationIdentity), current=JSON.parse(citationKey);
       if(previous.length===6 && !previous[0] && !previous[5] && current[5] && previous.slice(0,5).every((v,i)=>v===current[i])) {
-        old.legacyCitationIdentity=citationKey;this.dirty=true;
+        old.legacyCitationIdentity=citationKey;this.quietDirty();
       }
     } catch(_) {}
     const changedCitation = cached.citationKey && cached.citationKey !== citationKey;
@@ -618,7 +1097,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     const own = number(old.seconds) ? old.seconds : 0;
     const prior = number(cached.seconds) ? cached.seconds : 0;
     merged.seconds = Math.max(own, prior, number(live.seconds) ? live.seconds : 0);
-    if (JSON.stringify(cached) !== JSON.stringify(merged)) { old.metrics = merged; this.dirty = true; }
+    if (!this.constructor.sameFlat(cached, merged)) { old.metrics = merged; this.quietDirty(); }
     return merged;
   }
   /* One computation of a row's state per repaint, not one per column.
@@ -635,33 +1114,56 @@ var CustomStyleRuntime = class CustomStyleRuntime {
      written, and expires on its own after a fifth of a second. The counter is
      what makes it correct; the expiry is what keeps a missed bump from being
      visible for longer than a blink. */
+  /* Two records of plain values with the same keys and the same values; a value that is an object is compared as JSON. */
+  static sameFlat(a, b) {
+    if (a === b) return true;
+    if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+    const ka = Object.keys(a), kb = Object.keys(b);
+    if (ka.length !== kb.length) return false;
+    for (const k of ka) {
+      if (!Object.prototype.hasOwnProperty.call(b, k)) return false;
+      const x = a[k], y = b[k];
+      if (x === y || (x !== x && y !== y)) continue;
+      if (x && y && typeof x === 'object' && typeof y === 'object') { if (JSON.stringify(x) === JSON.stringify(y)) continue; }
+      return false;
+    }
+    return true;
+  }
+  /* When Zotero last changed a paper: a tag or a field edited in Zotero changes it. */
+  static editStamp(item) {
+    try { return String(item?.getField?.('dateModified') || '') + '|' + String(item?.version ?? ''); } catch (_) { return ''; }
+  }
   bumpState() { this.stateGeneration = (this.stateGeneration || 0) + 1; }
+  /* `dirty` says the store is waiting to be written. Marking it is a write, so it also moves the generation
+     on, and a remembered row is never older than the last write, saved or not. metrics() marks the store whenever it first
+     works out a paper, so were that a write like any other, scrolling to papers not seen yet would keep the memo off and
+     each of a row's columns would work the row out again by itself. It keeps its own record of what it worked out last;
+     that record changes no answer, and quietDirty() marks the store for it without moving the generation. */
+  get dirty() { return this._dirty === true; }
+  set dirty(value) { this._dirty = !!value; if (value) this.bumpState(); }
+  quietDirty() { this._dirty = true; }
 
   state(item) {
     const id = item && item.id != null ? String(item.libraryID) + ':' + item.id : null;
     const generation = this.stateGeneration || 0;
     const now = Date.now();
-    /* The memo is only consulted when nothing is waiting to be written.
-
-     `dirty` means the cache has been changed and not yet saved, which is
-     exactly the window in which a remembered answer is the old answer. Keying
-     on it makes this correct by construction rather than by remembering to
-     invalidate at each of the places that mutate: the live reading-time cell
-     reads state during the same tick that increments it, before any flush, and
-     a memo keyed only on a counter served it the previous second's figure. */
-    const settled = !this.dirty;
-    if (id != null && settled) {
+    /* The live reading-time cell reads state during the same tick that increments it, before any flush. The
+       increment marks the store dirty, and marking it moves the generation on (the dirty setter), so that cell gets
+       the new figure and the memo still holds while a write waits. A paper edited in Zotero (a tag, Extra) changes its dateModified, which the memo also keeps; the expiry
+       is the net under anything else, and a second is long enough for a row scrolled away and back. */
+    const edited = this.constructor.editStamp(item);
+    if (id != null) {
       if (!this.stateCache) this.stateCache = new Map();
       const hit = this.stateCache.get(id);
-      if (hit && hit.generation === generation && now - hit.at < 200) return hit.value;
+      if (hit && hit.generation === generation && hit.edited === edited && now - hit.at < 1000) return hit.value;
     }
     const value = this.computeState(item);
-    if (id != null && settled) {
-      if (!this.stateCache) this.stateCache = new Map();
+    if (id != null) {
       // A viewport is tens of rows; the cap is there so a sweep over a whole
       // library cannot grow this without bound.
       if (this.stateCache.size > 600) this.stateCache.clear();
-      this.stateCache.set(id, {generation, at: now, value});
+      // computeState() can move the generation on (a write it made); the answer is remembered under the new one.
+      this.stateCache.set(id, {generation: this.stateGeneration || 0, edited, at: now, value});
     }
     return value;
   }
@@ -676,16 +1178,15 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   }
   value(key, item) {
     try {
-      const state = this.state(item);
       /* A sort key, not the figure: see sortKey. The cell draws the figure
          from displayValue. The IF column is Clarivate's JIF alone; OpenAlex's
          two-year citedness, a different scale, has its own column. */
-      if (key === "citations" && state.citationLegacy) return this.sortKey("");
+      if (key === "citations" && this.state(item).citationLegacy) return this.sortKey("");
       if (key === "if" || key === "oaCitedness" || key === "citations") return this.sortKey(this.displayValue(key, item));
       if (key === "journalMark") return this.journalAbbreviationOf(item);
 
-      if (key === "status") return String({unread:0,reading:1,done:2}[state.status]);
-      if (key === "rating") return String(state.rating);
+      if (key === "status") return String({unread:0,reading:1,done:2}[this.state(item).status]);
+      if (key === "rating") return String(this.state(item).rating);
       /* Sort keys like IF's (see sortKey): Zotero compares text, so "12.25" came
          after "12.5" and a paper with no reading record sat on top of 0% and
          50% whenever the list ran highest first. The cell draws displayValue. */
@@ -714,6 +1215,13 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         const where = this.affiliationOf(item);
         const h = where?.hIndex ?? Math.max(where?.first?.hIndex || 0, where?.corresponding?.hIndex || 0);
         return h > 0 ? String(h).padStart(5, "0") : "";
+      }
+      if (key === "correspondingAuthor") {
+        // The name alone, so a sort stands one person's papers together. The first author
+        // stands in when nobody else answers for the paper, as in the institution column.
+        const where = this.affiliationOf(item);
+        const row = where?.corresponding || where?.first;
+        return row ? row.name : "";
       }
       if (key === "publication") return this.publicationTags(item).join(' · ');
       if (key === "venue") return ['publicationTitle','proceedingsTitle','university','publisher'].map(field=>item.getField(field)).find(Boolean)||'';
@@ -1189,6 +1697,21 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     entry = { byIssn, byTitle }; CustomStyleRuntime._jcrCatalogIndex.set(catalog, entry);
     return entry;
   }
+  /* Whether the catalog names a quartile or a rank for any journal at all. The shipped OpenAlex
+     table names none, and asking it about one journal meant indexing its ninety thousand titles
+     during the first paint of the item list (about 0.3 s with nothing drawn) for an answer that
+     was always "no standing". One pass over the catalog, once, settles it. */
+  static _jcrCatalogStanding = new WeakMap();
+  _jcrHasStanding(catalog) {
+    if (!catalog || typeof catalog !== 'object') return false;
+    let known = CustomStyleRuntime._jcrCatalogStanding.get(catalog);
+    if (known === undefined) {
+      known = (catalog.journals || []).some(journal => Array.isArray(journal.categoryMetrics)
+        && journal.categoryMetrics.some(m => m.quartile != null || m.rank != null));
+      CustomStyleRuntime._jcrCatalogStanding.set(catalog, known);
+    }
+    return known;
+  }
   _jcrMatch(catalog, venue, issns) {
     if (!catalog || !venue) return null;
     const { byIssn, byTitle } = this._jcrIndex(catalog);
@@ -1217,7 +1740,15 @@ var CustomStyleRuntime = class CustomStyleRuntime {
        in four different places, so the eye could not run down it. Every
        figure now reads to a tenth, in tabular digits, right-aligned, so the
        points line up and the column can be scanned. */
-    number.textContent = figure == null ? '—' : (estimate || successor ? '~' : '') + (Number.isFinite(value) ? value.toFixed(1) : String(figure));
+    const figureText = figure == null ? '—' : (estimate || successor ? '~' : '') + (Number.isFinite(value) ? value.toFixed(1) : String(figure));
+    /* A column too narrow for "12.8" shows "13" (tightColumns): ten or more to the nearest whole
+       number, written after the part it leaves out, so the cell's text is still the whole figure. */
+    const shortFigure = figure != null && Number.isFinite(value) && value >= 9.95 ? (estimate || successor ? '~' : '') + String(Math.round(value)) : '';
+    if (shortFigure && shortFigure !== figureText) {
+      const whole = doc.createElementNS('http://www.w3.org/1999/xhtml', 'span');
+      whole.className = 'sc-drop'; whole.textContent = figureText;
+      number.appendChild(whole); number.setAttribute('data-short', shortFigure);
+    } else number.textContent = figureText;
     number.style.cssText = `font-variant-numeric:tabular-nums;margin-inline-start:auto;text-align:right;flex:none;`
       // Only how high the figure is, and only in weight. The tier used to be
       // said twice: once by a colour and once by the number right beside it.
@@ -1229,7 +1760,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
        Q1 8/140 says more, field-by-field, than a tier name derived only from
        the raw number. Nothing invented -- no catalog, no match or no
        quartile recorded all leave this off, the same as before. */
-    const journal = (!estimate && figure != null && this.jcrCatalog)
+    const journal = (!estimate && figure != null && this.jcrCatalog && this._jcrHasStanding(this.jcrCatalog))
       ? this._jcrMatch(this.jcrCatalog, title, [...(identityInfo?.identity?.issns || []), ...(String(this.isRegular(item) ? item.getField('ISSN') || '' : '').match(/\d{4}-?\d{3}[\dXx]/g) || [])]) : null;
     const standing = journal ? this._jcrBestStanding(journal) : null;
     const standingText = standing && standing.quartile != null
@@ -1269,6 +1800,23 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   citationShare(count) {
     if (!(count > 0)) return 0;
     return Math.min(1, Math.log10(count + 1) / Math.log10(1001));
+  }
+  /* A count as the citation column draws it: as it is under a thousand, then in thousands with one decimal
+     (2153 → 2.2k), whole thousands from ten thousand (12,480 → 12k) and millions past that (1.2M). The cell's
+     tooltip and the sort keep the whole count. */
+  compactCount(count) {
+    const n = Math.round(Number(count));
+    if (!Number.isFinite(n)) return "";
+    if (Math.abs(n) < 1000) return String(n);
+    const unit = (value, suffix, decimals) => {
+      const shown = value.toFixed(decimals).replace(/\.0$/, "");
+      return shown + suffix;
+    };
+    const k = Math.abs(n) / 1000;
+    if (k < 9.95) return (n < 0 ? "-" : "") + unit(k, "k", 1);
+    if (k < 999.5) return (n < 0 ? "-" : "") + unit(k, "k", 0);
+    const m = Math.abs(n) / 1e6;
+    return (n < 0 ? "-" : "") + unit(m, "M", m < 9.95 ? 1 : 0);
   }
   // One person's lab as a row reads it: the flag, then the name of the institution.
   affiliationLine(doc, row, role, P) {
@@ -1319,6 +1867,17 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       where.correspondingKnown ? null : this.t("교신저자 표시가 없어 마지막 저자를 교신저자로 간주했습니다."),
       where.firstIsCorresponding ? this.t("1저자가 교신저자를 겸합니다.") : null,
       where.extraCorresponding ? this.t(`교신저자가 ${where.extraCorresponding + 1}명입니다.`) : null,
+      where.international ? this.t("국제 공동연구") : null
+    ].filter(Boolean).join("\n");
+  }
+  /* The tooltip of the name column: everyone who answers for the paper, one to a line (the
+     institution columns name only the one they draw), and how that was decided. */
+  correspondingNote(where) {
+    const rows = where.correspondingAll && where.correspondingAll.length ? where.correspondingAll : [where.corresponding || where.first].filter(Boolean);
+    return [
+      ...rows.map(row => `${this.t("교신저자")} ${row.name} · ${row.institution || this.t("소속 미상")}` + (row.country ? ` (${row.country})` : "")),
+      where.correspondingKnown ? null : this.t("교신저자 표시가 없어 마지막 저자를 교신저자로 간주했습니다."),
+      where.firstIsCorresponding ? this.t("1저자가 교신저자를 겸합니다.") : null,
       where.international ? this.t("국제 공동연구") : null
     ].filter(Boolean).join("\n");
   }
@@ -1374,11 +1933,11 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       }
       // "Not looked up" and "no lab" are different answers, and a single-author
       // paper has a first author but nobody else to answer for it.
-      if (["affiliation", "firstInstitution", "correspondingInstitution", "institutionTier"].includes(key) && this.isRegular(item)) {
+      if (["affiliation", "firstInstitution", "correspondingInstitution", "institutionTier", "correspondingAuthor"].includes(key) && this.isRegular(item)) {
         const where = this.affiliationOf(item);
         cell.textContent = "—";
         cell.style.color = P.faint;
-        cell.title = where ? this.affiliationNote(where) : this.t("아직 조회하지 않았습니다. 연구 작업 패널 → 정리 › 관계 그래프 → 인용 목록 가져오기");
+        cell.title = where ? this.affiliationNote(where) : this.t("아직 조회하지 않았습니다. 이 칸을 오른쪽 클릭 → 소속 조회, 또는 Zotelier → 빈 칸 채우기");
       }
       // Blank on purpose: an unfiled paper is not an error, so it says nothing
       // in the cell and only names itself in the tooltip.
@@ -1405,6 +1964,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       // 완료, not 읽음: the panel's own status word, so a paper marked done reads the same everywhere.
       text.textContent = label === "unread" ? "" : this.t({unread: "안 읽음", reading: "읽는 중", done: "완료"}[label]);
       text.style.cssText = `color:${label === "unread" ? P.muted : own ? own.ink : tone};font-weight:${label === "unread" ? 400 : 590};`;
+      // The circle says the status alone; a narrow column keeps it and leaves the word out (tightColumns).
+      dot.style.flex = "none"; text.className = "sc-drop";
       cell.append(dot, text);
       if (this.isRegular(item)) {
         cell.title = this.t({unread: "안 읽음", reading: "읽는 중", done: "완료"}[label]) + "\n" + this.t("선택한 행에서 클릭하면 상태를 고릅니다 (여러 행을 선택했으면 모두 바뀝니다)");
@@ -1459,12 +2020,18 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       const when=this.localStamp(value),timestamp=when?when.getTime():NaN,age=Math.max(0,Date.now()-timestamp),minutes=Math.floor(age/60000),hours=Math.floor(minutes/60),days=Math.floor(hours/24);
       cell.textContent=Number.isFinite(timestamp)?days?this.t(`${days}일 전`):hours?this.t(`${hours}시간 전`):minutes?this.t(`${minutes}분 전`):this.t('방금'):value;
     } else if(['added','modified','lastRead'].includes(key)) {
-      const when=this.localStamp(value);
-      cell.textContent=when?this.formatStamp(when):String(value||'');
+      const when=this.localStamp(value),stamp=when?this.formatStamp(when):String(value||'');
+      /* The day and the time in two spans: a narrow column keeps the day and leaves the time
+         out (tightColumns) instead of ending every row in an ellipsis. */
+      if(when&&stamp.length>11){
+        const part=(name,text)=>{const node=doc.createElementNS('http://www.w3.org/1999/xhtml','span');node.className=name;node.textContent=text;return node;};
+        cell.append(this.dayParts(doc,stamp.slice(0,10)),part('sc-drop',stamp.slice(10)));
+        cell.title=stamp;
+      }else cell.textContent=stamp;
     } else if (key === "time") {
       const seconds = Number(value);
       label = this.formatReadTime(seconds);
-      cell.textContent = label;
+      this.paintReadTime(cell, label);
       // Untouched papers recede; the longer the session, the more present the number.
       cell.style.color = seconds <= 0 ? P.faint : P.text;
       if (seconds >= 3600) cell.style.fontWeight = "590";
@@ -1567,7 +2134,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       if (!where) {
         cell.textContent = "—";
         cell.style.color = P.faint;
-        cell.title = this.t("아직 조회하지 않았습니다. 연구 작업 패널 → 정리 › 관계 그래프 → 인용 목록 가져오기");
+        cell.title = this.t("아직 조회하지 않았습니다. 이 칸을 오른쪽 클릭 → 소속 조회, 또는 Zotelier → 빈 칸 채우기");
         return cell;
       }
       if (key === "institutionTier") {
@@ -1592,15 +2159,41 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         if (pill) cell.appendChild(pill);
       }
       const line = this.affiliationLine(doc, row, "first", P);
-      if (line) cell.appendChild(line);
+      if (line) {
+        /* A narrow column keeps the tier and the flag and leaves the name out (tightColumns); a lab
+           nobody named is a dash there, not the first letter of "소속 미상". */
+        if (line.lastChild) line.lastChild.className = 'sc-drop';
+        if (!row.institution) { line.setAttribute('data-short', '—'); line.style.color = P.faint; }
+        cell.appendChild(line);
+      }
       cell.title = this.affiliationNote(where);
+      return cell;
+    } else if (key === "correspondingAuthor" && this.isRegular(item)) {
+      /* Who answers for the paper, by name. A name nobody flagged -- the last author, by the
+         convention of the field -- is drawn muted, and the tooltip says which rule was used.
+         The figure after it counts the other corresponding authors when there are several.
+         Muted is the row's own ink made lighter, not a fixed grey: a selected row turns its
+         text white, and a grey name on its blue could not be read. */
+      const where = this.affiliationOf(item);
+      const name = doc.createElementNS("http://www.w3.org/1999/xhtml", "span");
+      name.textContent = label;
+      name.style.cssText = "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;"
+        + (where && !where.correspondingKnown ? "opacity:.72;" : "");
+      cell.appendChild(name);
+      if (where?.extraCorresponding) {
+        const more = doc.createElementNS("http://www.w3.org/1999/xhtml", "span");
+        more.textContent = `+${where.extraCorresponding}`;
+        more.style.cssText = "flex:none;font-size:11px;font-variant-numeric:tabular-nums;opacity:.72;";
+        cell.appendChild(more);
+      }
+      cell.title = where ? this.correspondingNote(where) : label;
       return cell;
     } else if (key === "affiliation" && this.isRegular(item)) {
       const where = this.affiliationOf(item);
       if (!where) {
         cell.textContent = "—";
         cell.style.color = P.faint;
-        cell.title = this.t("아직 조회하지 않았습니다. 연구 작업 패널 → 정리 › 관계 그래프 → 인용 목록 가져오기");
+        cell.title = this.t("아직 조회하지 않았습니다. 이 칸을 오른쪽 클릭 → 소속 조회, 또는 Zotelier → 빈 칸 채우기");
         return cell;
       }
       const line = (row, role) => this.affiliationLine(doc, row, role, P);
@@ -1627,7 +2220,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       cell.title = mark?.title || "";
       return cell;
     } else if (key === "if") {
-      this.paintJournal(cell, item, doc, P, {figure: label, estimate: false, successor: this.isRegular(item) ? this.metrics(item).impactSuccessor || '' : ''});
+      this.paintJournal(cell, item, doc, P, {figure: label, estimate: false, successor: this.isRegular(item) ? this.state(item).impactSuccessor || '' : ''});
     } else if (key === "oaCitedness") {
       const estimate = this.isRegular(item) ? this.journalCitedness(item) : null;
       this.paintJournal(cell, item, doc, P, {figure: label, estimate: true, name: estimate?.name});
@@ -1635,8 +2228,9 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       const count = Number(value);
       const number = doc.createElementNS("http://www.w3.org/1999/xhtml", "span");
       // A legacy count (no provider, no date) is drawn "~" and grey: a figure of unknown age, not a current one.
-      const legacy = this.isRegular(item) && !!this.metrics(item).citationLegacy;
-      number.textContent = legacy ? "~" + label : label;
+      const legacy = this.isRegular(item) && !!this.state(item).citationLegacy;
+      const shown = Number.isFinite(count) ? this.compactCount(count) : label;
+      number.textContent = legacy ? "~" + shown : shown;
       // A fixed, right-aligned number column so every bar starts at one x.
       number.style.cssText = `font-variant-numeric:tabular-nums;min-width:3.4em;text-align:right;`
         + `flex:none;font-weight:${count >= 100 && !legacy ? 590 : 400};color:${count > 0 && !legacy ? P.text : P.muted};`;
@@ -1656,6 +2250,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       const fill = doc.createElementNS("http://www.w3.org/1999/xhtml", "span");
       fill.style.cssText = `display:block;height:100%;border-radius:100px;width:${(this.citationShare(count) * 100).toFixed(1)}%;background:${this.tint(young ? P.gray : P.blue, young ? 0.7 : 0.9)};`;
       track.title = young ? this.t(`출판 3년 이내 (${year}) — 아직 인용이 쌓이는 중이라 회색 · 길이는 로그 눈금`) : this.t('피인용 수 · 길이는 로그 눈금');
+      track.className = "sc-drop";
       track.appendChild(fill); cell.appendChild(track);
     } else if (key === "collections" && this.isRegular(item)) {
       // The cell keeps only the last two levels of a tree that can run five
@@ -1675,9 +2270,11 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       cell.style.cursor = "pointer";
       const armed = this.guardClick(cell, doc, index);
       cell.addEventListener("click", () => { if (!armed()) return; const win = doc.defaultView; this.windows.get(win)?.workbench?.show(key === "citations" ? "related" : "journals"); });
-      const metrics = this.metrics(item);
+      const metrics = this.state(item);
       const source = metrics[key === "if" ? "impactSource" : "citationSource"] || this.t("저장된 메타데이터");
-      if (key === "if" && cell.title) cell.title += ` · ${source}`; else cell.title = `${label} · ${source}`;
+      // The citation count in full, grouped, where the cell shows it in thousands.
+      const whole = key === "citations" && Number(label) >= 1000 ? Number(label).toLocaleString("en-US") : label;
+      if (key === "if" && cell.title) cell.title += ` · ${source}`; else cell.title = `${whole} · ${source}`;
       if (key === "citations" && metrics.citationCheckedAt) cell.title += ` · ${metrics.citationCheckedAt}`;
       if (key === "citations" && metrics.citationLegacy) cell.title += "\n" + this.t("옛 캐시의 값으로 날짜와 출처를 알 수 없습니다(legacy · unverified). 정렬과 합계에는 넣지 않습니다. 우클릭 → 인용 수 새로고침으로 제목·연도·1저자가 정확히 일치하는 논문을 찾아 바꿉니다.");
       if (key === "citations" && this.entry(item).citationAttempt?.status === "error") cell.title += " · " + this.t("최근 조회 실패, 마지막 확인값 유지");
@@ -1783,22 +2380,22 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     await this.flush();await this.refreshWindows();return result;
   }
   pageProgress(item,attachmentID) {
-    // Memoised on the same terms as state(): only while nothing is waiting to
-    // be written, so a page turn is never served the previous page's figure.
-    // The Pages column asks through both the sort value and the cell.
+    // Memoised on the same terms as state(): a page turn marks the store dirty,
+    // which moves the generation on, so it is never served the previous page's
+    // figure. The Pages column asks through both the sort value and the cell.
     const memoKey = attachmentID == null && item && item.id != null
       ? String(item.libraryID) + ':' + item.id : null;
     const generation = this.stateGeneration || 0;
-    const settled = !this.dirty;
-    if (memoKey != null && settled) {
+    const edited = memoKey != null ? this.constructor.editStamp(item) : '';
+    if (memoKey != null) {
       if (!this.progressCache) this.progressCache = new Map();
       const hit = this.progressCache.get(memoKey);
-      if (hit && hit.generation === generation && Date.now() - hit.at < 200) return hit.value;
+      if (hit && hit.generation === generation && hit.edited === edited && Date.now() - hit.at < 1000) return hit.value;
     }
     const computed = this.computePageProgress(item, attachmentID);
-    if (memoKey != null && settled) {
+    if (memoKey != null) {
       if (this.progressCache.size > 600) this.progressCache.clear();
-      this.progressCache.set(memoKey, {generation, at: Date.now(), value: computed});
+      this.progressCache.set(memoKey, {generation: this.stateGeneration || 0, edited, at: Date.now(), value: computed});
     }
     return computed;
   }
@@ -1823,18 +2420,18 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     if(css.replace(/([^{}]+)\{([^{}]*)\}/g,'').trim())throw new Error('CSS 규칙의 중괄호를 확인하세요.');
     const scoped=blocks.map(([,selectors,body])=>selectors.split(',').map(s=>'#style-custom-workbench '+s.trim()).join(',')+'{'+body+'}').join('\n');
     this.Z.Prefs.set('extensions.style-custom.panelCSS',css,true);
-    for(const [win,state]of this.windows){if(!state.panelStyle){state.panelStyle=win.document.createElementNS('http://www.w3.org/1999/xhtml','style');win.document.documentElement.appendChild(state.panelStyle);state.nodes.push(state.panelStyle);}state.panelStyle.textContent=this.featureEnabled('styleEditor')?scoped:'';}
+    for(const [win,state]of this.windows){if(!state.panelStyle){state.panelStyle=win.document.createElementNS('http://www.w3.org/1999/xhtml','style');win.document.documentElement.appendChild(state.panelStyle);state.nodes.push(state.panelStyle);}state.panelStyle.textContent=this.featureEnabled('styleEditor')?scoped:'';try{state.workbench?.panelCSS?.(state.panelStyle.textContent);}catch(error){this.Z.logError?.(error);}}
     return scoped;
   }
   // A "\u2605\u2605\u2605" tag is a real Zotero tag, so Zotero prints it in front of the
   // title. For most items it is also the only place the rating is stored, so it
-  // cannot simply be deleted: the rating moves to the hidden tag first.
+  // cannot simply be deleted: the rating moves to Extra first. One \u2605 by itself
+  // is another plugin's favourite (see starRating in data.js) and is passed by.
   async starTagItems(libraryID) {
     const found = [];
     for (const item of await this.libraryItems(libraryID)) {
       if (!this.isRegular(item)) continue;
-      const tags = (item.getTags?.() || []).map(tag => tag.tag);
-      if (tags.some(tag => /^[\u2605\u2b50]+$/.test(String(tag).replace(/\ufe0f/g, '')))) found.push(item);
+      if ((item.getTags?.() || []).some(tag => this.model.starRating(tag) !== null)) found.push(item);
     }
     return found;
   }
@@ -1964,7 +2561,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       if (key === null) delete entry.highlight; else entry.highlight = key;
       changed++;
     }
-    if (changed) { this.dirty = true; await this.flush(); await this.refreshWindows(); }
+    if (changed) { this.dirty = true; await this.refreshWindows(); await this.frame(); await this.flush(); }
     return changed;
   }
 
@@ -3073,7 +3670,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       // The phone's copy of the library is a minute stale at most; this is worth not waiting for.
       this.factsAt = 0;
       await this.flush();
-      if (result.imported) this.Z.debug?.(`Style Custom: brought in reading history for ${result.imported} papers (${Math.round(result.seconds / 3600)}h)`);
+      if (result.imported) this.Z.debug?.(`Zotelier: brought in reading history for ${result.imported} papers (${Math.round(result.seconds / 3600)}h)`);
       return result;
     }).catch(error => { this.Z.logError?.(error); return null; });
     return this.legacyReadingAdoption;
@@ -3081,7 +3678,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
 
 
   // The only copy of this history is in another plugin's notes, so it has to be
-  // read out before that plugin goes. Style Custom's own tracking always wins:
+  // read out before that plugin goes. Zotelier's own tracking always wins:
   // a longer total here means it has been counting since, and must not be lost.
   async importLegacyReading({dryRun = false} = {}) {
     const notes = await this.libraryItems(this.Z.Libraries.userLibraryID);
@@ -3783,13 +4380,29 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     return moved;
   }
 
-  // Pacing, without reaching for a global the rest of this class does not use:
-  // Zotero.Promise is a bootstrap-scope global here and absent under test.
+  /* Pacing between requests, by Zotero's own delay. A timer of the main window dies with that window, and on a Mac
+     Zotero goes on with it closed: the job waiting on one never went on, and every later press of its button was
+     handed that same job. A window's timer is only for where Zotero has no delay (under test). */
   pause(ms) {
+    if (typeof this.Z.Promise?.delay === 'function') return this.Z.Promise.delay(ms);
     const win = this.Z.getMainWindow?.();
     if (win?.setTimeout) return new Promise(resolve => win.setTimeout(resolve, ms));
-    if (this.Z.Promise?.delay) return this.Z.Promise.delay(ms);
     return new Promise(resolve => setTimeout(resolve, ms));
+  }
+  /* Until what was just drawn is on the screen: work that holds Zotero's thread comes after it. A window that is hidden
+     draws no frame, so it waits a tenth of a second at the most, by Zotero's own delay; without a window, not at all. */
+  frame() {
+    const win = this.Z.getMainWindow?.(), promise = this.Z.Promise;
+    if (typeof win?.requestAnimationFrame !== 'function' || typeof promise?.delay !== 'function') return Promise.resolve();
+    return Promise.race([promise.delay(100), new Promise(resolve => win.requestAnimationFrame(() => win.setTimeout(resolve, 0)))]);
+  }
+  /* A way to stop a job. The plugin's own scope has no AbortController, so a window's is used: the main one, or with
+     that closed (a Mac) any other the plugin is in, or the one Gecko keeps hidden. */
+  abortController() {
+    for (const from of [() => this.Z.getMainWindow?.(), () => globalThis, () => [...this.windows.keys()].find(win => !win.closed), () => Services.wm.getMostRecentWindow(null), () => Services.appShell.hiddenDOMWindow]) {
+      try { const Controller = from()?.AbortController; if (typeof Controller === 'function') return new Controller(); } catch (_) {}
+    }
+    throw new Error('Zotero 문헌 창을 연 뒤 다시 시도하세요.');
   }
 
   // Moves recorded by the earlier rules -- read off the papers, first from
@@ -4505,7 +5118,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   async wikidataJSON(url, {signal} = {}) {
     for (let attempt = 0; attempt < 2; attempt++) {
       const response = await this.Z.HTTP.request('GET', url, {responseType: 'json', timeout: 20000, successCodes: false,
-        headers: {'Api-User-Agent': `StyleCustomZoteroPlugin/${this.version || 'dev'} (Zotero plugin; author portraits)`}});
+        headers: {'Api-User-Agent': `ZotelierPlugin/${this.version || 'dev'} (Zotero plugin; author portraits)`}});
       signal?.throwIfAborted?.();
       if (response?.status === 200) return response.response;
       if (response?.status === 429 && attempt === 0) {
@@ -5992,8 +6605,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
        closed panel neither pages on nor leaves a half-grown cache behind. */
     let entry = !refresh && this.authorWorksPending.get(key);
     if (!entry) {
-      const Controller = this.Z.getMainWindow?.()?.AbortController || globalThis.AbortController;
-      const controller = new Controller();
+      const controller = this.abortController();
       const check = () => { if (controller.signal.aborted || !this.active || this.stopping) { const error = new Error('Author works fetch aborted'); error.name = 'AbortError'; throw error; } };
       entry = {controller, holders: 0};
       entry.job = (async () => {
@@ -6509,7 +7121,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     };
     return this._attention = this.attentionTools.create({
       fetch, store,
-      userAgent: `StyleCustomZoteroPlugin/${this.version || 'dev'} (Zotero plugin; paper attention)`,
+      userAgent: `ZotelierPlugin/${this.version || 'dev'} (Zotero plugin; paper attention)`,
       altmetricKey: () => this.pref('altmetricKey', ''),
       openAlexKey: () => this.openAlexKey(),
       openAlexHeld: () => !!(this.openAlexSpentUntil && Date.now() < this.openAlexSpentUntil)
@@ -6612,9 +7224,27 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   // One run at a time, cancellable, and never two windows racing the same sweep.
   // Not async: a second caller must get back the very promise already in
   // flight, not a fresh wrapper around it.
+  /* The lab of the first and the corresponding author, asked again for the papers given
+     (not only the ones never asked): a reader who sees "—" in the institution column wants
+     these rows looked up now, whatever an earlier answer said. One line says what came back. */
+  async lookupAffiliations(win, items) {
+    const papers = (items || []).filter(item => this.isRegular(item));
+    if (!papers.length) throw new Error("문헌을 먼저 선택하세요.");
+    const report = await this.sweepPaperWorks(papers, {refetch: true,
+      onProgress: (done, total) => this.showBackfillProgress(win, 'works', done, total)});
+    // Each part is put into the reader's language on its own: the line as a whole is in no table.
+    const lines = [this.t(`소속 조회: ${report.found}편 확인 · 기관 ${report.institutions}곳`)
+      + (report.missing ? this.t(` · OpenAlex에 없음 ${report.missing}`) : '')
+      + (report.noDOI ? this.t(` · DOI 없음 ${report.noDOI}`) : '')
+      + (report.errors ? this.t(` · 조회 실패 ${report.errors}`) : '')];
+    if (report.noDOI && !report.found) lines.push('소속은 DOI로 찾습니다. 문헌의 DOI 칸을 채운 뒤 다시 조회하세요.');
+    this.say(win, lines.join('\n'), {error: !!report.errors && !report.found});
+    return report;
+  }
+
   runBackfill(options = {}) {
     if (this.backfilling) return this.backfilling;
-    const controller = new (this.Z.getMainWindow?.()?.AbortController || globalThis.AbortController)();
+    const controller = this.abortController();
     this.backfillController = controller;
     this.backfilling = this.backfill({...options, signal: controller.signal})
       .finally(() => { this.backfilling = null; this.backfillController = null; });
@@ -6708,22 +7338,37 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   // What the panel needs to say there is work to do, counted without asking
   // the network anything.
   async backfillPending(libraryID) {
-    let signals = 0, files = 0;
+    let signals = 0, files = 0, works = 0;
     const journals = new Set();
+    let store = null;
+    try { store = this.paperWorks(); } catch (_) { store = null; }
     for (const item of await this.libraryItems(libraryID)) {
       if (!this.isRegular(item)) continue;
+      /* A paper with a DOI that the fill would ask about, by the same test the fill itself
+         uses (sweepPaperWorks): never asked, asked for a DOI it no longer has, or answered
+         before the corresponding author was kept (v 2). Those last ones are the rows whose
+         corresponding institution is blank. */
+      if (store) {
+        try {
+          const doi = this.discoverTools.bareDOI(this.bibliographyRecord(item).DOI), known = store[this.identity(item)];
+          if (doi && !(known && (known.doi || '') === doi && (known.missing || known.v >= 2))) works++;
+        } catch (_) {}
+      }
       if (this.attachmentKinds(item).some(kind => !kind.read)) files++;
       const known = this.entry(item).signals;
       if (this.signalsStale(known) && this.signalTools.bareDOI(this.citationRecord(item).doi)) signals++;
       const record = this.journalRecord(item);
       if (!record.name && !record.issn) continue;
-      // Only journals the curated catalogue does not already answer.
-      if (this.displayValue('if', item) !== '' || this.displayValue('oaCitedness', item) !== '') continue;
       const key = this.journalTools2.cacheKey(record);
-      if (!this.journalCache()[key]) journals.add(key);
+      if (journals.has(key) || this.journalCache()[key]) continue;
+      // Only journals the curated catalogue does not already answer. The figure metrics() last worked out for the paper is on its record; state() is asked only where that has none.
+      const kept = this.entry(item).metrics?.impactFactor;
+      if (typeof kept === 'number' && Number.isFinite(kept)) continue;
+      if (this.displayValue('if', item) !== '' || this.displayValue('oaCitedness', item) !== '') continue;
+      journals.add(key);
     }
     const authors = this.watchedAuthors().filter(row => !row.sweptAt).length;
-    return {signals, journals: journals.size, authors, files};
+    return {signals, journals: journals.size, authors, files, works};
   }
 
   async backfill({libraryID, signal, onProgress, pace = 250} = {}) {
@@ -7200,11 +7845,11 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     const selection=[...new Set(items)].filter(item=>this.isRegular(item)&&this.citationDue(item,options));
     const summary={ok:0,"not-found":0,error:0,unsupported:0,skipped:items.length-selection.length};
     if(!selection.length)return summary;
-    const Controller=this.Z.getMainWindow?.()?.AbortController||globalThis.AbortController;
-    const job={controller:new Controller(),background:!!options.background};this.citationJob=job;
+    const job={controller:this.abortController(),background:!!options.background};this.citationJob=job;
     const records=selection.map(item=>this.citationRecord(item)),byKey=new Map(selection.map(item=>[this.identity(item),item]));
     for(const record of records)this.entry(byKey.get(record.key)).citationPending=this.citationTools.identity(record);
-    let lastPaint=0;const okRows=[];
+    // The papers whose cell is not what it should be: all of them as they begin to wait ("…"), then each as it is answered.
+    let lastPaint=0;const okRows=[],stale=new Set(selection);
     const ctx={signal:job.controller.signal,email:this.contactEmail(),openalexApiKey:this.openAlexKey(),
       onProgress:progress=>{this.citationProgress=progress;options.onProgress?.(progress);},
       onResult:async result=>{
@@ -7213,7 +7858,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         const entry=this.entry(item);entry.citationAttempt=result;
         if(result.status==="ok"){entry.citationLookup=result;if(["OpenAlex","Crossref"].includes(result.source))okRows.push({item,count:result.count,checkedAt:result.checkedAt});}
         delete entry.citationPending;summary[result.status]++;this.dirty=true;
-        if(Date.now()-lastPaint>1000){lastPaint=Date.now();await this.flush();await this.refreshWindows();}
+        stale.add(item);
+        if(Date.now()-lastPaint>1000){lastPaint=Date.now();this.scheduleFlush(30000);const rows=[...stale];stale.clear();await this.refreshRows(rows);}
       }};
     // Zotero's app-owned delay remains alive when a main window closes.
     const timerWindow=this.Z.getMainWindow?.();
@@ -7236,31 +7882,61 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         return summary;
       }).catch(error=>{if(error.name!=="AbortError")throw error;return {...summary,cancelled:true};})
       .finally(async()=>{
-        for(const item of selection)delete this.entry(item).citationPending;
+        for(const item of selection){const entry=this.entry(item);if(entry.citationPending)stale.add(item);delete entry.citationPending;}
         if(this.citationJob===job)this.citationJob=null;
-        this.dirty=true;await this.flush();await this.refreshWindows();
+        this.dirty=true;await this.flush();await this.refreshRows([...stale]);
       });
     return job.promise;
   }
-  rebuildJournals() {
-    /* One record per title, but a JCR record is never displaced by a publisher-page
-       record, whichever comes later in the catalog or the cache. */
-    const records = new Map();
-    // Two journals can share a title (Microbiology: the Russian one and the Society's):
-    // the ISSNs are part of the identity, so they are kept apart and journals.lookup decides.
-    const keyOf = r => this.journalTools.name(r.title) + '|' + (r.issns || []).map(i => this.journalTools.issn(i)).filter(Boolean).sort().join(',');
-    const offer = r => {
-      const key = keyOf(r), previous = records.get(key);
-      if (previous && previous.authority === 'jcr' && r.authority !== 'jcr') return;
-      records.set(key, r);
-    };
-    for (const r of this.catalog) offer(r);
-    for (const r of Object.values(this.cache.journals || {})) {
-      if (!this.journalTools.valid(r)) continue;
-      const previous = records.get(keyOf(r));
-      if (!previous || (r.year || 0) >= (previous.year || 0) && r.checkedAt >= previous.checkedAt) offer(r);
+  /* Work written as a generator, done a few milliseconds at a time: Zotero gets a turn between, so a table of ninety
+     thousand journals is read at its start without holding its window. Gives what the last step returns. */
+  static async inTurns(work, turn, budget = 8) {
+    for (let from = Date.now();;) {
+      const step = work.next();
+      if (step.done) return step.value;
+      if (Date.now() - from >= budget) { await turn(); from = Date.now(); }
     }
-    this.journals = this.journalTools.create([...records.values()]);
+  }
+  /* Every journal in one order, and its place in each of its subjects: what the OpenAlex view of the journals page
+     stands on. Made in turns when that view is first opened; null when it is there already. */
+  rankJournals() {
+    const tools = this.journalIdentity;
+    if (typeof tools?.rankSteps !== 'function' || tools.registryRanksReady()) return null;
+    return CustomStyleRuntime.inTurns(tools.rankSteps(), () => this.Z.Promise?.delay?.(0));
+  }
+  rebuildJournals() { for (const work = CustomStyleRuntime.journalSteps(this); !work.next().done;); }
+  static * journalSteps(runtime) {
+    // One pass normalises each title once, for the comparison here and for the index after it.
+    const tools = runtime.journalTools, work = CustomStyleRuntime.journalMerge(runtime, tools);
+    yield* typeof tools.memoizedSteps === 'function' ? tools.memoizedSteps(work) : work;
+  }
+  static * journalMerge(runtime, tools) {
+    /* One record per title, but a JCR record is never displaced by a publisher-page
+       record, whichever comes later in the catalog or the cache. Two journals can share
+       a title (Microbiology: the Russian one and the Society's): the ISSNs are part of the
+       identity, so they are kept apart and journals.lookup decides. Only titles that do
+       meet are told apart by them; a key of title and ISSNs for every row was most of the work. */
+    const rows = [], places = new Map();
+    const codes = r => (r.issns || []).map(i => tools.issn(i)).filter(Boolean).sort().join(',');
+    const placeOf = (name, r) => {
+      const held = places.get(name);
+      if (held === undefined) return -1;
+      const mine = codes(r);
+      return (Array.isArray(held) ? held : [held]).find(i => codes(rows[i]) === mine) ?? -1;
+    };
+    const offer = (r, name = tools.name(r.title), at = placeOf(name, r)) => {
+      if (at >= 0) { if (rows[at].authority !== 'jcr' || r.authority === 'jcr') rows[at] = r; return; }
+      const held = places.get(name), next = rows.push(r) - 1;
+      places.set(name, held === undefined ? next : Array.isArray(held) ? [...held, next] : [held, next]);
+    };
+    let n = 0;
+    for (const r of runtime.catalog) { offer(r); if (++n % 200 === 0) yield; }
+    for (const r of Object.values(runtime.cache.journals || {})) {
+      if (!tools.valid(r)) continue;
+      const name = tools.name(r.title), at = placeOf(name, r), previous = at < 0 ? null : rows[at];
+      if (!previous || (r.year || 0) >= (previous.year || 0) && r.checkedAt >= previous.checkedAt) offer(r, name, at);
+    }
+    runtime.journals = typeof tools.building === 'function' ? yield* tools.building(rows) : tools.create(rows);
   }
   async refreshJournalMetrics(items, DOMParser) {
     const rows = new Map(), unknown = new Set();
@@ -7314,23 +7990,21 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   /* A write that can wait. Anything that must be on disk now calls flush(). */
   scheduleFlush(delay = 30000) {
     if (this.flushTimer || this.stopping) return;
-    // A window supplies the clock; during startup there may not be one yet, and
-    // the plugin's own sandbox has no timers at all. Then the write simply waits
-    // for the next explicit flush.
-    const host = this.Z.getMainWindow?.() || (typeof globalThis.setTimeout === 'function' ? globalThis : null);
+    // The plugin's own clock (Zotero gives a plugin's scope its timers), and a window's where there is none: a
+    // window's timer is gone when that window closes, and nothing after it was ever saved on a Mac.
+    const host = typeof globalThis.setTimeout === 'function' ? globalThis : this.Z.getMainWindow?.();
     if (typeof host?.setTimeout !== 'function') return;
     const timer = host.setTimeout(() => {
       this.flushTimer = null;
       if (this.dirty) this.flush().catch(error => this.Z.logError(error));
     }, delay);
     if (typeof timer === 'object' && typeof timer.unref === 'function') timer.unref();
-    this.flushTimer = timer;
+    this.flushTimer = timer;this.flushHost = host;
   }
   cancelScheduledFlush() {
     if (!this.flushTimer) return;
-    const host = this.Z.getMainWindow?.() || (typeof globalThis.clearTimeout === 'function' ? globalThis : null);
-    if (typeof host?.clearTimeout === 'function') host.clearTimeout(this.flushTimer);
-    this.flushTimer = null;
+    try { this.flushHost?.clearTimeout?.(this.flushTimer); } catch (_) { /* its window is gone, and the timer with it */ }
+    this.flushTimer = null;this.flushHost = null;
   }
   flush() {
     this.cancelScheduledFlush();
@@ -7338,9 +8012,11 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     this.bumpState();
     const work = this.writeQueue.then(async () => {
       if (!this.dirty) return;
-      const snapshot = JSON.parse(JSON.stringify(this.cache));
+      /* The text is the snapshot. It was made, read back and made again, a tenth of a second each on a large
+         library. Storage that takes text (bootstrap.js) gets it as it is; any other, a copy read from it. */
+      const text = JSON.stringify(this.cache);
       this.dirty = false;
-      try { await this.storage.write(snapshot); this.writeFailed = false; this.shareFacts(snapshot); }
+      try { await this.storage.write(this.storage.takesText ? text : JSON.parse(text)); this.writeFailed = false; this.shareFacts(() => JSON.parse(text)); }
       catch (error) {
         this.dirty = true;
         /* A disk that will not take the file loses reading time, ratings and
@@ -7361,17 +8037,19 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   /* What the phone cannot work out for itself — the impact factor, the citation count, where the
      work was done — put beside the baked audio in the sync folder, so the app in a pocket can show
      what the panel on this Mac shows. Written after a successful save, at most once a minute,
-     and never on the path of anything the reader is waiting for. */
+     and never on the path of anything the reader is waiting for. `snapshot`: the store as it was
+     saved, or a function that reads it back from the text, called only when a file is to be written. */
   shareFacts(snapshot) {
     if (this.getSetting?.('shareLibraryFacts') === false) return;
     const now = Date.now();
     if (this.factsAt && now - this.factsAt < 60000) return;
     this.factsAt = now;
     Promise.resolve().then(async () => {
+      if (typeof snapshot === 'function') snapshot = snapshot();
       const reading = await this.readingFacts(snapshot && snapshot.items);
       const facts = this.factTools.libraryFacts({...snapshot, reading}, {inkOf: name => this.journalInk(name)});
       if (!Object.keys(facts.papers).length) return;
-      const folder = this.audioFolder();
+      const folder = await this.audioFolder();
       if (!folder) return;
       const io = this.io || (typeof IOUtils !== 'undefined' ? IOUtils : null);
       const paths = this.paths || (typeof PathUtils !== 'undefined' ? PathUtils : null);
@@ -7463,8 +8141,12 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     }).catch(error => { this.Z.logError?.(error); return {}; });
   }
 
-  /* Where the bridge leaves the baked audio, and where the phone looks for both. */
-  audioFolder() {
+  /* Where the bridge leaves the baked audio, and where the phone looks for both. Left empty, it is the
+     folder the bridge picks for itself (bridge/ai-bridge.mjs audioOut): 논문 음성 in the first sync
+     folder this computer has, Dropbox and then iCloud Drive on macOS, Dropbox and then OneDrive or
+     iCloud Drive on Windows, else in Music. Only a sync folder that is already there counts: one made here would be a
+     Dropbox that nothing syncs, and the bridge, which looks for Dropbox first, would bake into it. */
+  async audioFolder() {
     /* A settings store that does not know this key must not take the folder down with it: this
        is asked for on the save path, and a throw here once stopped the phone's copy of the
        library being written at all. */
@@ -7472,25 +8154,90 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     try { asked = String(this.getSetting?.('audioFolder') || '').trim(); } catch (error) { asked = ''; }
     if (asked) return asked;
     const paths = this.paths || (typeof PathUtils !== 'undefined' ? PathUtils : null);
+    const io = this.io || (typeof IOUtils !== 'undefined' ? IOUtils : null);
     let home = '';
     try { home = paths && paths.homeDir ? paths.homeDir : ''; } catch (ignored) {}
     if (!home || !paths) return '';
-    return paths.join(home, 'Dropbox', '논문 음성');
+    let mac = true, oneDrive = '';
+    try { if (this.Z.isWin === true || this.Z.isLinux === true || this.Z.isMac === false) mac = false; } catch (ignored) {}
+    if (!mac) { try { const S = this.Services || globalThis.Services; oneDrive = String(S?.env?.get?.('OneDrive') || ''); } catch (ignored) {} }
+    /* On macOS only Dropbox: Zotero does not look into iCloud Drive, where macOS can ask for permission in a window.
+       The bridge, a program of its own, still bakes there when Dropbox is missing, and the setting says so. */
+    const synced = mac ? [paths.join(home, 'Dropbox')]
+      : [paths.join(home, 'Dropbox'), oneDrive, paths.join(home, 'OneDrive'), paths.join(home, 'iCloudDrive')].filter(Boolean);
+    for (const base of synced) {
+      let there = false;
+      try { there = !!(io && io.exists && await io.exists(base)); } catch (ignored) {}
+      if (there) return paths.join(base, '논문 음성');
+    }
+    return paths.join(home, 'Music', '논문 음성');
+  }
+  /* The rows of these papers alone, drawn again where they stand. */
+  async refreshRows(items) {
+    this.bumpState();
+    for (const [win, state] of this.windows) {
+      let closed = true; try { closed = win.closed; } catch (_) { closed = true; }
+      if (closed) continue;
+      const view = win.ZoteroPane?.itemsView;
+      if (view?.collectionTreeRow) {
+        if (typeof view.invalidateRowCache === 'function' && typeof view.getRowIndexByID === 'function' && typeof view.tree?.invalidateRow === 'function') {
+          view.invalidateRowCache(items.map(item => item.id));
+          for (const item of items) { const row = view.getRowIndexByID(item.id); if (Number.isInteger(row)) view.tree.invalidateRow(row); }
+        }
+        else if (!this.repaintView(view)) await view.refreshAndMaintainSelection();
+      }
+      state.workbench?.refreshReading?.();
+    }
   }
   async refreshWindows() {
     // Anything worth repainting for is worth recomputing for.
     this.bumpState();
     for (const [win, state] of this.windows) {
-      if (!win.closed && !state.refreshing) {
+      let closed = true; try { closed = win.closed; } catch (_) { closed = true; }
+      if (!closed && !state.refreshing) {
         state.refreshing = true;
         try {
           const view = win.ZoteroPane?.itemsView;
-          if (view?.collectionTreeRow) await view.refreshAndMaintainSelection();
+          if (view?.collectionTreeRow && !this.repaintView(view)) await view.refreshAndMaintainSelection();
           state.workbench?.refreshReading?.();
         }
         finally { state.refreshing = false; }
       }
     }
+  }
+  /* The rows drawn again where they stand. refreshAndMaintainSelection searches the library again and
+     scrolls the list back to the selected paper; a list someone was scrolling jumped back to that paper whenever a
+     value of ours changed, which the background citation lookup does every second while it runs. Our values are
+     not what Zotero searches or keeps, so dropping its row cache and drawing the rows again shows them and moves
+     nothing (Zotero does the same when its own showAttachmentFilenames changes). False where the list cannot. */
+  repaintView(view) {
+    try {
+      if (!view || typeof view.tree?.invalidate !== 'function') return false;
+      if (typeof view.invalidateRowCache === 'function') view.invalidateRowCache(true);
+      else if (view._rowCache && typeof view._rowCache === 'object') view._rowCache = {};
+      else return false;
+      view.tree.invalidate();
+      return true;
+    } catch (error) { this.Z.logError(error); return false; }
+  }
+  /* Zotero's list draws two rows past the edge it scrolls toward. A fast scroll reaches rows that are not
+     drawn yet and shows white until they are; LIST_OVERSCAN rows are drawn ahead instead, and Zotero's own number
+     comes back when the window lets the plugin go. Checked on every poll: the list can be made anew. */
+  widenOverscan(win, state) {
+    try {
+      const list = win.ZoteroPane?.itemsView?.tree?._jsWindow;
+      if (!list || typeof list.overscanCount !== 'number') return false;
+      if (state.overscan && state.overscan.list === list) return true;
+      this.restoreOverscan(state);
+      state.overscan = {list, was: list.overscanCount};
+      if (list.overscanCount < this.constructor.LIST_OVERSCAN) list.overscanCount = this.constructor.LIST_OVERSCAN;
+      return true;
+    } catch (error) { this.Z.logError(error); return false; }
+  }
+  restoreOverscan(state) {
+    const held = state && state.overscan; if (!held) return;
+    state.overscan = null;
+    try { if (held.list.overscanCount === this.constructor.LIST_OVERSCAN) held.list.overscanCount = held.was; } catch (_) {}
   }
   /* Double-clicking a column's resizer fits the column to its content.
 
@@ -7607,29 +8354,96 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     state.columnFit = { seen: 0, fitted: 0, last: '' };
     const onDouble = event => { try { fit(event); } catch (error) { state.columnFit.last = 'error: ' + (error.message || error); this.Z.logError(error); } if (state.columnFit.last && !state.columnFit.last.includes(' → ')) { try { this.Z.Prefs.set('extensions.style-custom.columnFitLast', new Date().toISOString() + ' ' + state.columnFit.last, true); } catch (ignored) {} } };
     const fit = event => {
-      const resizer = event.target?.closest?.('.virtualized-table-header .resizer');
-      if (!resizer) return;
-      state.columnFit.seen++;
       const tree = win.ZoteroPane?.itemsView?.tree;
+      const resizer = event.target?.closest?.('.virtualized-table-header .resizer');
+      // The last column has no handle on its right: a double-click on that edge itself counts.
+      const end = resizer ? -1 : this.trailingEdge(win, tree, event);
+      if (!resizer && end < 0) return;
+      state.columnFit.seen++;
       if (!tree?._columns?.onResize || !tree.props?.id) { state.columnFit.last = 'no tree: ' + [!!tree, !!tree?._columns?.onResize, tree?.props?.id].join(','); return; }
-      const edgeKey = [...resizer.classList].find(name => !['resizer', 'draggable', 'react-draggable'].includes(name) && !name.startsWith('react-draggable-'));
-      if (!edgeKey) { state.columnFit.last = 'no key in ' + resizer.className; return; }
       const visible = tree._getVisibleColumns?.() || [];
-      /* Zotero draws each column's resizer at that column's LEFT edge and
-         names it after that column, so the edge the user sees at the right of
-         "Publication" is the resizer of the column after it. A double-click
-         there fits the column to the LEFT of the edge, as a spreadsheet does;
-         fitting the resizer's own column squeezed Publication instead, since
-         the room came out of its neighbours. */
-      const index = visible.findIndex(column => column.dataKey === edgeKey) - 1;
-      const column = visible[index], neighbour = visible[index + 1];
-      if (!column || !neighbour) { state.columnFit.last = 'no pair at ' + edgeKey; return; }
-      const dataKey = column.dataKey;
+      let index = end;
+      if (resizer) {
+        const edgeKey = [...resizer.classList].find(name => !['resizer', 'draggable', 'react-draggable'].includes(name) && !name.startsWith('react-draggable-'));
+        if (!edgeKey) { state.columnFit.last = 'no key in ' + resizer.className; return; }
+        /* Zotero draws each column's resizer at that column's LEFT edge and
+           names it after that column, so the edge the user sees at the right of
+           "Publication" is the resizer of the column after it. A double-click
+           there fits the column to the LEFT of the edge, as a spreadsheet does;
+           fitting the resizer's own column squeezed Publication instead, since
+           the room came out of its neighbours. */
+        index = visible.findIndex(column => column.dataKey === edgeKey) - 1;
+        if (!visible[index] || !visible[index + 1]) { state.columnFit.last = 'no pair at ' + edgeKey; return; }
+      }
+      if (!visible[index]) return;
       event.stopPropagation(); event.preventDefault();
+      // Shift held: every column at once, as "fit all columns" in the settings does.
+      if (event.shiftKey) { fitAll(tree, visible, 0); return; }
+      fitAt(tree, visible, index);
+    };
+    /* Every column to what it holds, and the title given the room that is left. A window with
+       many columns keeps the widths each was once dragged to, and most are wider than their
+       content: fitted together, the same columns take far less of a narrow window. Each goes
+       to its tidy width (a date without its time, a long name no wider than columnFitMax). The
+       title is not fitted to its longest line (that would be the whole window); it takes what
+       the others leave, and never less than TITLE_MIN, at which point the list rolls sideways. */
+    const TITLE_MIN = 220;
+    const fitAll = (tree, visible, pass) => {
+      // A column of fixed width is Zotero's; so is a narrow icon column that only keeps its place.
+      const flexible = c => !c.fixedWidth && !(c.staticWidth && c.iconLabel);
+      const main = this.mainColumn(visible);
+      let fitted = 0;
+      visible.forEach((c, index) => {
+        if (!flexible(c) || c === main) return;
+        try { fitAt(tree, visible, index, { defer: false, tidy: true }); fitted++; } catch (error) { this.Z.logError(error); }
+      });
+      let title = '';
+      if (main) {
+        const stored = this.storedWidths(win, tree);
+        const body = doc.querySelector(`#${tree.props.id} .virtualized-table-body`);
+        const viewport = (body && body.clientWidth > 16) ? body.clientWidth - 16 : 0;
+        let others = 0;
+        for (const c of visible) if (c !== main) others += stored.get(c.dataKey) || 0;
+        const width = Math.floor(Math.max(this.columnFloor(main), TITLE_MIN, viewport - others));
+        const changes = {};
+        for (const c of visible) { const w = Math.round(stored.get(c.dataKey) || 0); if (!c.fixedWidth && !c.staticWidth && w > 0) changes[c.dataKey] = w; }
+        changes[main.dataKey] = width;
+        this.applyWidths(tree, changes, true);
+        this.rollTable(win, state, { own: true });
+        title = `, ${main.dataKey} ${width}`;
+      }
+      state.columnFit.all = (state.columnFit.all || 0) + (pass ? 0 : 1);
+      state.columnFit.last = `all: ${fitted} columns fitted${title} (${state.tableRoll?.rolling ? 'list rolls to ' + Math.round(state.tableRoll.wanted) : 'fits the list'})`;
+      try { this.Z.Prefs.set('extensions.style-custom.columnFitLast', new Date().toISOString() + ' ' + state.columnFit.last, true); } catch (ignored) {}
+      // Once more when the fitted columns are drawn, as a single fit settles: a clipped cell and an
+      // unclipped one are measured a few pixels apart.
+      if (!pass && typeof win.setTimeout === 'function') {
+        const later = fn => (typeof win.requestAnimationFrame === 'function' ? win.requestAnimationFrame(() => win.setTimeout(fn, 0)) : win.setTimeout(fn, 16));
+        later(() => { try { fitAll(tree, tree._getVisibleColumns?.() || visible, 1); } catch (error) { this.Z.logError(error); } });
+      }
+      return { fitted, rolling: !!state.tableRoll?.rolling };
+    };
+    // For the settings button and the self-check: the same fit, without a double-click.
+    state.fitAllColumns = () => {
+      const tree = win.ZoteroPane?.itemsView?.tree;
+      if (!tree?._columns?.onResize || !tree.props?.id) return null;
+      return fitAll(tree, tree._getVisibleColumns?.() || [], 0);
+    };
+    /* One column to what it holds. The first fit is the tidy one: a date without its time, a
+       status as its circle, a long name no wider than columnFitMax. The same double-click on a
+       column already there opens it to everything it holds, and the next one tidies it again.
+       A column whose content is short has one width, and a second double-click changes nothing. */
+    const fitAt = (tree, visible, index, { defer = true, tidy = false } = {}) => {
+      const column = visible[index], neighbour = visible[index + 1] || null;
+      const dataKey = column.dataKey;
       const escape = win.CSS.escape(dataKey);
       const head = doc.querySelector(`#${tree.props.id} .virtualized-table-header .cell.${escape}`);
-      const next = doc.querySelector(`#${tree.props.id} .virtualized-table-header .cell.${win.CSS.escape(neighbour.dataKey)}`);
-      if (!head || !next) { state.columnFit.last = 'no header cells for ' + dataKey; return; }
+      const next = neighbour ? doc.querySelector(`#${tree.props.id} .virtualized-table-header .cell.${win.CSS.escape(neighbour.dataKey)}`) : null;
+      if (!head || (neighbour && !next)) { state.columnFit.last = 'no header cells for ' + dataKey; return; }
+      // A column with a part it can leave out has two widths of its own, and its rows are not measured.
+      const found = this.compactWidths(win, state, tree, column), parts = found && !found.measure ? found : null;
+      const main = this.mainColumn(visible);
+      let mode = tidy ? 'tidy' : '';
       /* What the cells hold. scrollWidth is the floor, but a cell that clips
          its text behind an ellipsis can report the clipped width, and then
          the fit finds nothing to do. So the text is also measured with the
@@ -7655,6 +8469,15 @@ var CustomStyleRuntime = class CustomStyleRuntime {
           }
           else if (node.nodeType === 1) {
             const inner = styleOf(node);
+            /* The part a narrow column leaves out (tightColumns) is hidden, and it is still what
+               the column holds: measured by its text, so a fit opens the column to show it again. */
+            if (inner && inner.display === 'none') {
+              if (ctx && node.classList?.contains('sc-drop') && node.textContent.trim()) {
+                ctx.font = inner.font || `${inner.fontStyle} ${inner.fontWeight} ${inner.fontSize} ${inner.fontFamily}`;
+                sum += ctx.measureText(node.textContent).width;
+              }
+              continue;
+            }
             const box = typeof node.getBoundingClientRect === 'function' ? node.getBoundingClientRect().width : 0;
             /* A box stretched across its cell (a right-aligned figure is a
                block as wide as the column) says how wide the column is, not
@@ -7666,7 +8489,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
                to the cell's free space: counted, each fit added that space and
                the column grew by the same amount at every double-click. */
             const margin = side => (/auto/.test(node.style?.[side] || '') || /auto/.test(node.style?.[side === 'marginLeft' ? 'marginInlineStart' : 'marginInlineEnd'] || '')) ? 0 : px(inner?.[side]);
-            sum += (inner && (inner.overflow === 'hidden' || stretched) ? contentWidth(node) : Math.max(box, overflow(node)))
+            const held = typeof node.querySelector === 'function' && !!node.querySelector('.sc-drop');
+            sum += (inner && (inner.overflow === 'hidden' || stretched || held) ? contentWidth(node) : Math.max(box, overflow(node)))
               + (inner ? margin('marginLeft') + margin('marginRight') : 0);
           }
         }
@@ -7686,26 +8510,31 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       const settle = pass => {
         const hd = pass ? doc.querySelector(`#${tree.props.id} .virtualized-table-header .cell.${escape}`) || head : head;
         let widest = 0, byScroll = 0, cells = 0, widestText = '';
-        for (const cell of doc.querySelectorAll(`#${tree.props.id} .virtualized-table-body .cell.${escape}`)) {
+        if (!parts) for (const cell of doc.querySelectorAll(`#${tree.props.id} .virtualized-table-body .cell.${escape}`)) {
           cells++;
           byScroll = Math.max(byScroll, overflow(cell));
           const width = contentWidth(cell);
           if (width > widest) { widest = width; widestText = String(cell.textContent || '').trim().slice(0, 60); }
         }
-        // The header's own word, measured the same way (its label box grows
-        // with the column, so its scrollWidth would only echo the width back).
+        /* The header's own word, measured the same way (its label box grows
+           with the column, so its scrollWidth would only echo the width back),
+           and the 12 px its sort arrow takes when the list is sorted by it. */
+        const ARROW = 12;
+        let named = 0;
         const label = hd.querySelector('.cell-text, span');
         if (label) {
           let labelWidth = overflow(label);
           const style = styleOf(label);
-          if (ctx && style && label.textContent.trim()) { ctx.font = style.font || `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`; labelWidth = Math.max(labelWidth, ctx.measureText(label.textContent).width); }
-          widest = Math.max(widest, labelWidth ? labelWidth + 22 : 0);
+          // One of this plugin's headers holds its short name and icon too (columnHead): its name is measured.
+          const words = (typeof label.querySelector === 'function' && label.querySelector('.sc-hl-full') || label).textContent;
+          if (ctx && style && words.trim()) { ctx.font = style.font || `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`; labelWidth = Math.max(labelWidth, ctx.measureText(words).width); }
+          named = labelWidth ? labelWidth + ARROW : 0;
         }
-        const PAD = 16, MIN = 20, SHARE = 0.6, ALWAYS = 320;
+        const PAD = 16, SHARE = 0.6, ALWAYS = 320;
         const cellFor = key => doc.querySelector(`#${tree.props.id} .virtualized-table-header .cell.${win.CSS.escape(key)}`);
         const widths = new Map();
-        for (const c of visible) { const cell = c.dataKey === dataKey ? hd : cellFor(c.dataKey) || (c.dataKey === neighbour.dataKey ? next : null); if (cell) widths.set(c.dataKey, cell.getBoundingClientRect().width); }
-        const floor = c => (c.minWidth || MIN) + PAD;
+        for (const c of visible) { const cell = c.dataKey === dataKey ? hd : cellFor(c.dataKey) || (neighbour && c.dataKey === neighbour.dataKey ? next : null); if (cell) widths.set(c.dataKey, cell.getBoundingClientRect().width); }
+        const floor = this.columnFloor(column);
         /* A fit changes this one column and nothing else. When the columns no
            longer fit the list, the list rolls sideways (rollTable) instead of
            squeezing the others, as a spreadsheet would. A column still takes
@@ -7713,14 +8542,23 @@ var CustomStyleRuntime = class CustomStyleRuntime {
            the rolled list grows, and may always reach ALWAYS pixels. */
         const body = doc.querySelector(`#${tree.props.id} .virtualized-table-body`);
         const viewport = (body && body.clientWidth > 16) ? body.clientWidth - 16 : [...widths.values()].reduce((a, b) => a + b, 0);
-        const cap = viewport ? Math.max(floor(column), ALWAYS, Math.round(viewport * SHARE)) : Infinity;
-        const want = Math.round(Math.min(Math.max(floor(column), widest + PAD), cap));
+        const cap = viewport ? Math.max(floor, ALWAYS, Math.round(viewport * SHARE)) : Infinity;
+        let open, neat;
+        if (parts) { neat = Math.max(floor, named + PAD, parts.compact); open = Math.max(neat, parts.full); }
+        else {
+          open = Math.min(Math.max(floor, Math.max(widest, named) + PAD), cap);
+          // The title is the list's main column and is never held to the tidy width.
+          const limit = column === main ? 0 : this.columnFitMax();
+          neat = limit ? Math.min(open, Math.max(floor, named + PAD, Math.min(open, limit))) : open;
+        }
+        open = Math.round(open); neat = Math.round(neat);
         const current = widths.get(dataKey);
-        /* Compared with the width the column was given, not the one drawn: a
-           list that fits shares its spare room out, so the drawn width is wider
-           than the fit and a second double-click would move it again. */
         const stored = this.storedWidths(win, tree);
-        const delta = want - (stored.get(dataKey) || current);
+        const given = stored.get(dataKey) || current;
+        // Decided once, at the first pass: already at the tidy width and there is more to show.
+        if (!mode) mode = (open - neat >= 1 && Math.abs(given - neat) < 1) ? 'open' : 'tidy';
+        const want = mode === 'open' ? open : neat;
+        const delta = want - given;
         // Already the right width: the same double-click must leave it alone.
         if (Math.abs(delta) < 1) { if (pass) return; state.columnFit.fitted++; state.columnFit.last = `${dataKey}: ${Math.round(current)} already fits (content ${Math.round(widest)})`; return; }
         /* Every flexible column is stored together with the fitted one, at the
@@ -7731,13 +8569,13 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         for (const c of visible) if (!c.fixedWidth && !c.staticWidth) changes[c.dataKey] = Math.round(stored.get(c.dataKey) || widths.get(c.dataKey) || 0);
         const width = want;
         changes[dataKey] = width;
-        tree._columns.onResize(changes, true);
-        this.rollTable(win, state);
+        this.applyWidths(tree, changes, true);
+        this.rollTable(win, state, { own: true });
         if (pass) { state.columnFit.last += ` · settled ${Math.round(current)} → ${Math.round(width)}`; return; }
-        state.columnFit.fitted++; state.columnFit.last = `${dataKey}: ${Math.round(current)} → ${Math.round(width)} (content ${Math.round(widest)} by text, ${Math.round(byScroll)} by scrollWidth, ${cells} cells, widest "${widestText}", ${state.tableRoll?.rolling ? 'list rolls to ' + Math.round(state.tableRoll.wanted) : 'fits the list'})`;
+        state.columnFit.fitted++; state.columnFit.last = `${dataKey}: ${Math.round(current)} → ${Math.round(width)} (${mode}, content ${Math.round(widest)} by text, ${Math.round(byScroll)} by scrollWidth, ${cells} cells, widest "${widestText}", ${state.tableRoll?.rolling ? 'list rolls to ' + Math.round(state.tableRoll.wanted) : 'fits the list'})`;
         // Left where it can be read without a window, for the next report of a fit that did nothing.
         try { this.Z.Prefs.set('extensions.style-custom.columnFitLast', new Date().toISOString() + ' ' + state.columnFit.last, true); } catch (ignored) {}
-        if (!pass && typeof win.setTimeout === 'function') {
+        if (!pass && defer && typeof win.setTimeout === 'function') {
           const later = fn => (typeof win.requestAnimationFrame === 'function' ? win.requestAnimationFrame(() => win.setTimeout(fn, 0)) : win.setTimeout(fn, 16));
           later(() => { try { settle(1); } catch (error) { this.Z.logError(error); } });
         }
@@ -7750,28 +8588,62 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     this.attachColumnDrag(win, state);
   }
 
+  /* The list's main column: the one Zotero marks primary, which is the title. */
+  mainColumn(visible) {
+    return (visible || []).find(c => c.primary) || (visible || []).find(c => c.dataKey === 'title') || null;
+  }
+
+  /* The right edge of the last column. Zotero draws a column's handle at its left edge, so the
+     last column has none on its right; with every column held at its own width there is room
+     after it, and that edge is where a reader reaches to change it. The index of that column
+     when the pointer is within a few pixels of the edge, else -1 (also when the last column is
+     one of fixed width, which no edge changes). */
+  trailingEdge(win, tree, event) {
+    try {
+      if (!tree?.props?.id) return -1;
+      const header = event.target?.closest?.('.virtualized-table-header');
+      const root = win.document.getElementById(tree.props.id);
+      if (!header || !root || !root.contains(header)) return -1;
+      const visible = tree._getVisibleColumns?.() || [], last = visible[visible.length - 1];
+      if (!last || last.fixedWidth) return -1;
+      const cell = header.querySelector(`.cell.${win.CSS?.escape ? win.CSS.escape(last.dataKey) : last.dataKey}`);
+      const right = cell?.getBoundingClientRect?.().right;
+      return Number.isFinite(right) && Math.abs(event.clientX - right) <= 5 ? visible.length - 1 : -1;
+    }
+    catch (ignored) { return -1; }
+  }
+
   /* Dragging a column edge. Zotero trades width between the two columns at
-     the edge, so the columns further right stay where they are; with a list
-     that rolls sideways the user expects a spreadsheet: the column to the
-     left of the edge changes and everything after it follows. The drag is
-     taken over at the document, before Zotero's own handler sees the
-     mousedown; the mouseup is swallowed too, or the header would sort. */
+     the edge and shares any spare room among all of them, so a drag moved
+     every column a little. Here the column to the left of the edge changes
+     and nothing else does: the columns after it follow as they are, the ones
+     before it stay where they are, and what is left over is room at the right
+     (or a list that rolls sideways). The drag is taken over at the document,
+     before Zotero's own handler sees the mousedown; the mouseup is swallowed
+     too, or the header would sort. */
   attachColumnDrag(win, state) {
     const doc = win.document;
     if (typeof doc?.addEventListener !== 'function') return;
     state.columnDrag = { drags: 0, last: '' };
-    let drag = null;
+    let drag = null, hinted = null;
     const treeOf = () => win.ZoteroPane?.itemsView?.tree;
     const onDown = event => {
       try {
         if (event.button !== 0 || drag) return;
         const resizer = event.target?.closest?.('.virtualized-table-header .resizer');
         const tree = treeOf();
-        if (!resizer || !tree?.props?.id || !tree._columns?.onResize || !resizer.closest(`#${tree.props.id}`)) return;
-        const edgeKey = [...resizer.classList].find(name => !['resizer', 'draggable', 'react-draggable'].includes(name) && !name.startsWith('react-draggable-'));
+        if (!tree?.props?.id || !tree._columns?.onResize) return;
         const visible = tree._getVisibleColumns?.() || [];
-        let index = visible.findIndex(c => c.dataKey === edgeKey) - 1;
-        while (index >= 0 && (visible[index].fixedWidth || visible[index].staticWidth)) index--;
+        let index;
+        if (resizer) {
+          if (!resizer.closest(`#${tree.props.id}`)) return;
+          const edgeKey = [...resizer.classList].find(name => !['resizer', 'draggable', 'react-draggable'].includes(name) && !name.startsWith('react-draggable-'));
+          index = visible.findIndex(c => c.dataKey === edgeKey) - 1;
+        }
+        // The last column has no handle on its right: its edge itself is one.
+        else index = this.trailingEdge(win, tree, event);
+        // A column of fixed width cannot change; the edge belongs to the nearest one before it that can.
+        while (index >= 0 && visible[index].fixedWidth) index--;
         const column = visible[index];
         if (!column) return;
         const root = doc.getElementById(tree.props.id);
@@ -7780,22 +8652,36 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         // shows, so nothing jumps when the drag begins.
         const rects = {};
         for (const c of visible) { const cell = cellFor(c.dataKey); if (cell && !c.fixedWidth) rects[c.dataKey] = cell.getBoundingClientRect().width; }
-        tree._columns.onResize(rects);
+        this.applyWidths(tree, rects);
         const start = rects[column.dataKey];
         if (!(start > 0)) return;
         event.stopPropagation(); event.preventDefault();
-        drag = { tree, column, visible, startX: event.clientX, start, width: start, min: (column.minWidth || 20) + 16, root };
+        // A column already narrower than the floor is not thrown wide by the first move.
+        drag = { tree, column, visible, startX: event.clientX, start, width: start, min: Math.min(start, this.columnFloor(column)), root };
         root?.classList.add('resizing');
       }
       catch (error) { this.Z.logError(error); }
     };
     const onMove = event => {
-      if (!drag) return;
+      if (!drag) {
+        // Over the right edge of the last column the pointer says it can be dragged, as it does over a handle.
+        try {
+          const header = event.target?.closest?.('.virtualized-table-header');
+          if (!header && !hinted) return;
+          const tree = treeOf();
+          const near = !!header && !!tree && this.trailingEdge(win, tree, event) >= 0;
+          const root = near ? doc.getElementById(tree.props.id) : null;
+          if (root && hinted !== root) { hinted?.classList.remove('sc-edge-end'); root.classList.add('sc-edge-end'); hinted = root; }
+          else if (!root && hinted) { hinted.classList.remove('sc-edge-end'); hinted = null; }
+        }
+        catch (error) { this.Z.logError(error); }
+        return;
+      }
       event.stopPropagation(); event.preventDefault();
       const width = Math.round(Math.max(drag.min, drag.start + (event.clientX - drag.startX)));
       if (width === drag.width) return;
       drag.width = width;
-      try { drag.tree._columns.onResize({ [drag.column.dataKey]: width }); this.rollTable(win, state); }
+      try { this.applyWidths(drag.tree, { [drag.column.dataKey]: width }); this.rollTable(win, state, { own: true }); }
       catch (error) { this.Z.logError(error); }
     };
     const onUp = event => {
@@ -7804,12 +8690,12 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       const done = drag; drag = null;
       done.root?.classList.remove('resizing');
       try {
-        // Stored with every flexible column, so the layout on disk is the one on screen.
+        // Stored with every column that can change, so the layout on disk is the one on screen.
         const stored = this.storedWidths(win, done.tree), changes = {};
         for (const c of done.visible) if (!c.fixedWidth && !c.staticWidth && stored.has(c.dataKey)) changes[c.dataKey] = Math.round(stored.get(c.dataKey));
         changes[done.column.dataKey] = done.width;
-        done.tree._columns.onResize(changes, true);
-        this.rollTable(win, state);
+        this.applyWidths(done.tree, changes, true);
+        this.rollTable(win, state, { own: true });
         state.columnDrag.drags++; state.columnDrag.last = `${done.column.dataKey}: ${Math.round(done.start)} → ${done.width}`;
       }
       catch (error) { this.Z.logError(error); }
@@ -7839,7 +8725,9 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       const rule = sheet?.cssRules?.[map[win.CSS.escape(c.dataKey)]]?.style;
       const room = c === visible[0] ? extra : 0;
       let width;
-      if (c.fixedWidth || c.staticWidth) width = parseFloat(rule?.minWidth) || parseFloat(c.width) || 0;
+      // A static column (the year) is held by min-width, written as the same calc in Zotero 10:
+      // read from the rule, so a drag of it is seen while it is still under way.
+      if (c.fixedWidth || c.staticWidth) width = (calc(rule?.minWidth) >= 0 ? calc(rule.minWidth) + room : parseFloat(rule?.minWidth)) || parseFloat(c.width) || 0;
       else if (calc(rule?.flexBasis) >= 0) width = calc(rule.flexBasis) + room;
       else if (rule && parseFloat(rule.flexBasis) >= 0) width = parseFloat(rule.flexBasis) + 16;
       else width = parseFloat(c.width) || 0;
@@ -7853,13 +8741,109 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     return widths;
   }
 
+  /* What is on screen, written to Zotero's own column settings: every visible column that can
+     change, at the width its rule gives it. */
+  storeColumns(win, tree) {
+    const stored = this.storedWidths(win, tree), changes = {};
+    for (const c of tree._getVisibleColumns?.() || []) if (!c.fixedWidth && !c.staticWidth && stored.get(c.dataKey) > 0) changes[c.dataKey] = Math.round(stored.get(c.dataKey));
+    return this.applyWidths(tree, changes, true);
+  }
+
+  /* The title is the one column that gives and takes. A drag or a fit changes the column it
+     was aimed at and nothing else; but when the list itself gets narrower or wider (the
+     window, a pane beside it, a scrollbar, a column shown or hidden), something has to, and
+     it is the title, as far as its minimum. Less room: the title gives up what the list would
+     otherwise roll by, and no more than the room that was lost. More room: a list that filled
+     its width keeps filling it; one the reader left short of the edge stays as it is.
+     Returns how much the title changed. */
+  flexTitle(win, state, tree, visible, widths, wanted, available, own) {
+    const main = this.mainColumn(visible);
+    if (!main || main.fixedWidth || main.staticWidth || !(available > 0) || !widths.has(main.dataKey)) return 0;
+    const title = widths.get(main.dataKey) || 0, room = available - (wanted - title);
+    const layout = state.columnLayout || (state.columnLayout = {});
+    const before = layout.room;
+    layout.room = room;
+    if (own || typeof before !== 'number' || Math.abs(room - before) < 1) return 0;
+    const delta = room - before, slack = room - title;
+    const least = Math.min(title, Math.max(this.columnFloor(main), 220));
+    let next = title;
+    if (delta < 0 && slack < 0) next = Math.max(least, title - Math.min(-slack, -delta));
+    else if (delta > 0 && slack > 0 && slack - delta <= 2) next = room;
+    next = Math.floor(next);
+    if (!(next > 0) || Math.abs(next - title) < 1) return 0;
+    this.applyWidths(tree, { [main.dataKey]: next });
+    widths.set(main.dataKey, next);
+    /* Kept, a moment after the last change: a list sorted before its title was stored would be
+       built again from the old width. */
+    const keep = () => { layout.timer = 0; try { const now = win.ZoteroPane?.itemsView?.tree; if (now?._columns?.onResize) this.storeColumns(win, now); } catch (error) { this.Z.logError(error); } };
+    if (typeof win.setTimeout === 'function') { if (layout.timer) win.clearTimeout(layout.timer); layout.timer = win.setTimeout(keep, 300); }
+    else keep();
+    return next - title;
+  }
+
+  /* The rules that hold the list as it was laid out. One keeps every column at the width it
+     was given: Zotero lets its cells grow into spare room, each by the same amount, so a drag
+     of one edge moved every column. One for each narrow column hides the part its cells can
+     leave out (compactKind). Written again only when the set of narrow columns changes. */
+  tightColumns(win, state, tree, visible, widths) {
+    const doc = win.document, id = tree.props.id;
+    const escape = value => (win.CSS?.escape ? win.CSS.escape(value) : String(value));
+    const tight = [], bare = [];
+    for (const c of visible) {
+      const parts = this.compactWidths(win, state, tree, c);
+      /* A column fitted to its rows (parts.measure) is as wide as its widest figure, rounded, where `full` is
+         that figure's width rounded up, and one to spare: a pixel more of slack, or a fit would leave "13". */
+      if (parts && (widths.get(c.dataKey) || 0) < parts.full - (parts.measure ? 1.5 : 0.5)) tight.push(c.dataKey);
+      if (parts && parts.tiny && (widths.get(c.dataKey) || 0) < parts.compact - 0.5) bare.push(c.dataKey);
+    }
+    let css = `#${id} .cell[class*="-${id}"]{flex-grow:0!important}`
+      + `#${id}.sc-edge-end .virtualized-table-header,#${id}.sc-edge-end .virtualized-table-header .cell{cursor:col-resize!important}`
+      + `#${id} .virtualized-table-body .cell>.sc-keep{flex:none}`;
+    // A narrow column hides what it can leave out, and says what it has in its place ("13" for "12.8").
+    for (const key of tight) css += `#${id} .virtualized-table-body .cell.${escape(key)} .sc-drop{display:none!important}`
+      + `#${id} .virtualized-table-body .cell.${escape(key)} [data-short]::after{content:attr(data-short)}`;
+    // Narrower than the day: the day without its year ("12-16"), never "2026-12-1".
+    for (const key of bare) css += `#${id} .virtualized-table-body .cell.${escape(key)} .sc-year{display:none!important}`;
+    /* A header too narrow for its name shows a shorter one, or an icon, never a cut name ("교…",
+       "읽…", or the first letter of 상태). The whole name is its tooltip (columnHead). */
+    let heads = new Map();
+    try { heads = this.columnHeadChoice(win, tree, visible, widths); } catch (error) { this.Z.logError(error); }
+    const icons = new Set();
+    for (const [key, head] of heads) {
+      const at = `#${id} .virtualized-table-header .cell.${escape(key)}`;
+      css += `${at} .sc-hl-full{display:none!important}`;
+      if (head.mode === 'short') { css += `${at} .sc-hl-short{display:inline!important}`; continue; }
+      css += `${at} .sc-hl-icon{display:inline-block!important}${at}{padding-inline:0!important}${at} .label{display:flex;align-items:center;justify-content:center}`;
+      icons.add(head.icon);
+    }
+    if (icons.size) {
+      css += `#${id} .sc-hl-icon{width:12px;height:12px;flex:none;background-color:currentColor;mask-repeat:no-repeat;mask-position:center;mask-size:12px 12px}`;
+      for (const name of icons) css += `#${id} .sc-hl-icon[data-icon="${name}"]{mask-image:url("${this.columnIconURL(name)}")}`;
+    }
+    let style = state.columnStyle;
+    if (!style || !style.parentNode) {
+      style = state.columnStyle = doc.createElementNS('http://www.w3.org/1999/xhtml', 'style');
+      style.id = 'style-custom-columns';
+      (doc.head || doc.documentElement).appendChild(style);
+      (state.nodes || (state.nodes = [])).push(style);
+    }
+    if (style.textContent !== css) style.textContent = css;
+    const layout = state.columnLayout || (state.columnLayout = {});
+    layout.tight = tight;
+    layout.bare = bare;
+    layout.heads = Object.fromEntries([...heads].map(([key, head]) => [key, head.mode]));
+    return tight;
+  }
+
   /* Zotero's item list has no sideways scroll: columns that do not fit are
      squeezed until nothing in them reads, and a fit had to be paid for by
      another column. When the widths the columns were given add up to more
      than the list, the rows and the header are made that wide, the list
      scrolls sideways and the header follows it. Nothing is squeezed; a
-     narrower window shows a scrollbar instead. */
-  rollTable(win, state) {
+     narrower window shows a scrollbar instead. `own` says the widths were
+     just set on purpose (a drag, a fit), so the title is not moved to make up
+     for them. */
+  rollTable(win, state, { own = false } = {}) {
     const doc = win.document, tree = win.ZoteroPane?.itemsView?.tree;
     if (!tree?.props?.id || !tree._columns) return null;
     const root = doc.getElementById(tree.props.id);
@@ -7868,10 +8852,13 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     const header = root?.querySelector('.virtualized-table-header');
     const body = root?.querySelector('.virtualized-table-body'), list = body?.querySelector('.windowed-list');
     if (!table || !header || !body || !list) { state.tableRoll = { error: 'missing ' + [!table && 'table', !header && 'header', !body && 'body', !list && 'list'].filter(Boolean).join(', ') }; return null; }
+    const visible = tree._getVisibleColumns?.() || [];
+    const widths = this.storedWidths(win, tree);
     let wanted = 0;
-    for (const width of this.storedWidths(win, tree).values()) wanted += width;
+    for (const width of widths.values()) wanted += width;
     const PADDING = 16; // the body's own inline padding
     const available = body.clientWidth - PADDING;
+    try { wanted += this.flexTitle(win, state, tree, visible, widths, wanted, available, own); } catch (error) { this.Z.logError(error); }
     const rolling = wanted > 0 && available > 0 && wanted > available + 1;
     if (rolling) {
       const scrollbar = parseFloat(header.style.getPropertyValue('--scrollbar-width')) || Math.max(0, (body.offsetWidth || 0) - (body.clientWidth || 0));
@@ -7884,6 +8871,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       list.style.removeProperty('min-width'); header.style.removeProperty('width'); header.style.removeProperty('transform'); table.style.removeProperty('overflow');
       if (body.scrollLeft) body.scrollLeft = 0;
     }
+    try { this.tightColumns(win, state, tree, visible, widths); } catch (error) { this.Z.logError(error); }
     const flipped = !!state.tableRoll && state.tableRoll.rolling !== rolling;
     state.tableRoll = { wanted: Math.round(wanted), available: Math.round(available), rolling };
     if (flipped) { try { tree._debouncedRerender?.(); } catch (ignored) {} }
@@ -7896,14 +8884,31 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     let timer = null;
     const schedule = () => { if (timer) return; timer = win.setTimeout(() => { timer = null; try { this.rollTable(win, state); } catch (error) { this.Z.logError(error); } }, 50); };
     const follow = event => { const header = event.target?.parentNode?.querySelector?.('.virtualized-table-header'); if (header && header.style.width) header.style.transform = `translateX(${-(event.target.scrollLeft || 0)}px)`; };
+    /* Zotero's own date cells ("2026. 12. 16. 오후 7:20:11") are one piece of text. Each is drawn
+       again as the day and the time (paintStamp) as its row is filled, so a narrow column can
+       leave the time out. Rows are refilled whenever the list scrolls or redraws; the cells
+       that arrive are the only ones looked at. */
+    const DATES = ['dateAdded', 'dateModified', 'accessDate', 'lastRead'];
+    const stamp = node => {
+      if (node?.nodeType !== 1 || !node.classList) return;
+      if (node.classList.contains('cell')) { if (DATES.some(key => node.classList.contains(key))) this.paintStamp(node); return; }
+      if (node.classList.contains('row') || node.classList.contains('windowed-list')) for (const cell of node.querySelectorAll(DATES.map(key => '.cell.' + key).join(','))) this.paintStamp(cell);
+    };
+    const stampAll = records => { try { for (const record of records) for (const node of record.addedNodes || []) stamp(node); } catch (error) { this.Z.logError(error); } };
     // The list is built after the window: watch for it, then for its columns.
-    let observer = null;
+    let observer = null, rows = null, sized = null;
     const watch = () => {
       const tree = win.ZoteroPane?.itemsView?.tree, root = tree?.props?.id && doc.getElementById(tree.props.id);
       const body = root?.querySelector('.virtualized-table-body'), header = root?.querySelector('.virtualized-table-header');
       if (!body || !header) return false;
       body.addEventListener('scroll', follow); state.listeners.push([body, 'scroll', follow]);
-      if (typeof win.MutationObserver === 'function') { observer = new win.MutationObserver(schedule); observer.observe(header, { childList: true }); }
+      if (typeof win.MutationObserver === 'function') {
+        observer = new win.MutationObserver(schedule); observer.observe(header, { childList: true });
+        rows = new win.MutationObserver(stampAll); rows.observe(body, { childList: true, subtree: true });
+        try { stamp(body.querySelector('.windowed-list')); } catch (error) { this.Z.logError(error); }
+      }
+      // A pane beside the list dragged wider or narrower changes the list without resizing the window.
+      if (typeof win.ResizeObserver === 'function') { try { sized = new win.ResizeObserver(schedule); sized.observe(body); } catch (ignored) { sized = null; } }
       schedule();
       return true;
     };
@@ -7913,7 +8918,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     const onUp = () => schedule();
     doc.addEventListener('mouseup', onUp); state.listeners.push([doc, 'mouseup', onUp]);
     win.addEventListener('resize', schedule); state.listeners.push([win, 'resize', schedule]);
-    state.rollCleanup = () => { observer?.disconnect(); if (timer) win.clearTimeout(timer); const tree = win.ZoteroPane?.itemsView?.tree, root = tree?.props?.id && doc.getElementById(tree.props.id); for (const [node, prop] of [[root?.querySelector('.windowed-list'), 'min-width'], [root?.querySelector('.virtualized-table-header'), 'width'], [root?.querySelector('.virtualized-table-header'), 'transform'], [root?.classList?.contains('virtualized-table') ? root : root?.querySelector('.virtualized-table'), 'overflow']]) node?.style.removeProperty(prop); };
+    state.rollCleanup = () => { observer?.disconnect(); rows?.disconnect(); sized?.disconnect(); if (timer) win.clearTimeout(timer); if (state.columnLayout?.timer) { win.clearTimeout(state.columnLayout.timer); state.columnLayout.timer = 0; } const tree = win.ZoteroPane?.itemsView?.tree, root = tree?.props?.id && doc.getElementById(tree.props.id); root?.classList?.remove('sc-edge-end'); for (const [node, prop] of [[root?.querySelector('.windowed-list'), 'min-width'], [root?.querySelector('.virtualized-table-header'), 'width'], [root?.querySelector('.virtualized-table-header'), 'transform'], [root?.classList?.contains('virtualized-table') ? root : root?.querySelector('.virtualized-table'), 'overflow']]) node?.style.removeProperty(prop); };
   }
 
   attachMotion(win, state, {marquee=true,reading=true}={}) {
@@ -7935,29 +8940,35 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     if (popup) {
       // Menu labels pass through the dictionary like everything the panel writes.
       const make = (tag,label,parent) => { const node=doc.createXULElement(tag); if(label)node.setAttribute("label",this.t(label));parent?.appendChild(node);return node; };
-      const menu=make("menu","Style Custom",popup);menu.id="style-custom-itemmenu";state.nodes.push(menu);(state.menuNodes ||= []).push(menu);
+      const menu=make("menu","Zotelier",popup);menu.id="style-custom-itemmenu";state.nodes.push(menu);(state.menuNodes ||= []).push(menu);
       // A door that needs no paper selected: the Tools menu, beside ZotPoP's.
       const tools=doc.getElementById("menu_ToolsPopup");
       if(tools&&!doc.getElementById("style-custom-tools-item")){
-        const entry=make("menu","Style Custom",tools);entry.id="style-custom-tools-item";state.nodes.push(entry);(state.menuNodes ||= []).push(entry);
+        const entry=make("menu","Zotelier",tools);entry.id="style-custom-tools-item";state.nodes.push(entry);(state.menuNodes ||= []).push(entry);
         const sub=make("menupopup",null,entry);
         const door=(label,fn)=>{const node=make("menuitem",label,sub);node.addEventListener("command",()=>Promise.resolve().then(fn).catch(e=>{this.Z.logError(e);this.say(win,e.message);}));return node;};
         door("연구 작업 패널",()=>state.workbench?.toggle(true));
-        door("설정…",()=>{const id=this.prefPane&&(this.prefPane.id||this.prefPane);if(typeof this.Z.Utilities?.Internal?.openPreferences==="function")this.Z.Utilities.Internal.openPreferences(id);else throw new Error("설정 창을 열 수 없습니다. Zotero 설정에서 Style Custom을 여세요.");});
+        door("설정…",()=>{const id=this.prefPane&&(this.prefPane.id||this.prefPane);if(typeof this.Z.Utilities?.Internal?.openPreferences==="function")this.Z.Utilities.Internal.openPreferences(id);else throw new Error("설정 창을 열 수 없습니다. Zotero 설정에서 Zotelier를 여세요.");});
       }
       const body=make("menupopup",null,menu);
       /* Every entry carries a small drawn sign, so a list of twenty verbs
          can be scanned by shape; the signs are the same strokes the panel's
          sidebar uses, inlined as data URIs because a menuitem takes an image
          URL and nothing else. */
-      const ink=this.palette(doc).text||'#1c1c1e';
-      const glyph=name=>{const shapes=this.MENU_ICONS[name];if(!shapes)return '';const body=shapes.map(([tag,attrs])=>`<${tag} ${Object.entries(attrs).map(([k,v])=>`${k}="${v}"`).join(' ')}/>`).join('');return 'data:image/svg+xml;utf8,'+encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="${ink}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`);};
+      let ink=this.palette(doc).text||'#1c1c1e';const drawn=[];
+      const glyph=name=>{const shapes=this.MENU_ICONS[name];if(!shapes)return '';const body=shapes.map(([tag,attrs])=>`<${tag} ${Object.entries(attrs).map(([k,v])=>`${k}="${v}"`).join(' ')}/>`).join('');return 'data:image/svg+xml;utf8,'+encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" fill="none" color="${ink}" stroke="${ink}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`);};
       /* A menu entry is a verb, not a sentence. What each one covers moves to
          the tooltip, so the menu stays the width of its longest verb. */
-      const action=(label,callback,parent=body,icon='',hint='')=>{ const node=make("menuitem",label,parent);if(hint)node.setAttribute("tooltiptext",this.t(hint));if(icon&&this.MENU_ICONS[icon]){node.classList.add("menuitem-iconic");node.setAttribute("image",glyph(icon));}node.addEventListener("command",()=>Promise.resolve().then(callback).catch(e=>{this.Z.logError(e);this.say(win,e.message);}));return node; };
-      const iconic=(node,icon)=>{if(node&&this.MENU_ICONS[icon]){node.classList.add(node.localName==="menu"?"menu-iconic":"menuitem-iconic");node.setAttribute("image",glyph(icon));}return node;};
+      const action=(label,callback,parent=body,icon='',hint='')=>{ const node=make("menuitem",label,parent);if(hint)node.setAttribute("tooltiptext",this.t(hint));if(icon&&this.MENU_ICONS[icon]){node.classList.add("menuitem-iconic");node.setAttribute("image",glyph(icon));drawn.push([node,icon]);}node.addEventListener("command",()=>Promise.resolve().then(callback).catch(e=>{this.Z.logError(e);this.say(win,e.message);}));return node; };
+      const iconic=(node,icon)=>{if(node&&this.MENU_ICONS[icon]){node.classList.add(node.localName==="menu"?"menu-iconic":"menuitem-iconic");node.setAttribute("image",glyph(icon));drawn.push([node,icon]);}return node;};
+      /* A sign is a picture and keeps the ink it was drawn with: with Zotero gone dark (or light) since, they are drawn
+         anew as the menu opens. */
+      const freshen=()=>{const now=this.palette(doc).text||'#1c1c1e';if(now===ink)return;ink=now;for(const [node,icon] of drawn)node.setAttribute("image",glyph(icon));};
+      for(const holder of [popup,tools])if(typeof holder?.addEventListener==='function'){
+        holder.addEventListener("popupshowing",freshen);const held=[holder,"popupshowing",freshen];(state.listeners ||= []).push(held);(state.menuListeners ||= []).push(held);
+      }
       /* The parent entry sits among other plugins' entries, which carry signs;
-         without one, Style Custom is the only unmarked line in the menu. */
+         without one, Zotelier is the only unmarked line in the menu. */
       iconic(menu,"panel");iconic(doc.getElementById("style-custom-tools-item"),"panel");
       const statusItems={};
       for(const status of ["unread","reading","done"]) statusItems[status]=action(({unread:"안 읽음",reading:"읽는 중",done:"완료"})[status],()=>this.edit(this.selected(win),{status}),body,{unread:"circle",reading:"half",done:"disc"}[status]);
@@ -7968,7 +8979,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         const items=this.selected(win);
         if(!items.length)throw new Error("문헌을 먼저 선택하세요.");
         const zotpop=this.Z.ZotPoP;
-        if(!zotpop||typeof zotpop.openSearch!=='function')throw new Error("ZotPoP이 설치되어 있지 않습니다. 도구 → 부가 기능에서 설치한 뒤 다시 시도하세요.");
+        if(!zotpop||typeof zotpop.openSearch!=='function')throw new Error("ZotPoP이 설치되어 있지 않습니다. 도구 → Plugins에서 설치한 뒤 다시 시도하세요.");
         const item=items[0], record=this.bibliographyRecord(item);
         const authors=(record.creators||[]).slice(0,2).map(c=>c.lastName||c.name).filter(Boolean).join(' ');
         zotpop.openSearch(win,{title:record.title||'',authors,year:record.year||'',doi:record.DOI||''});
@@ -8046,7 +9057,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         if(!found.length){this.say(win,"정리할 별 태그가 없습니다.");return;}
         const {moved,skipped}=await this.migrateStarTags(found);
         this.say(win,`${moved}개 항목의 별 태그를 정리했습니다. 평점은 그대로 유지됩니다.`+(skipped?` · 편집할 수 없어 건너뜀 ${skipped}개`:""));
-      },upkeep,"star","이 라이브러리 전체에서 ★ 태그를 별점으로 옮기고 태그를 지웁니다.");
+      },upkeep,"star","이 라이브러리 전체에서 ★★처럼 별점으로 쓰인 태그를 별점으로 옮기고 태그를 지웁니다. 즐겨찾기로 쓰는 ★ 하나는 그대로 둡니다.");
       action("평점 태그를 Extra로 옮기기",async()=>{
         const found=await this.visibleRatingTagItems(win.ZoteroPane?.getSelectedLibraryID?.());
         if(!found.length){this.say(win,"태그로 남은 평점이 없습니다.");return;}
@@ -8107,7 +9118,17 @@ var CustomStyleRuntime = class CustomStyleRuntime {
           }
         }catch(error){this.Z.logError(error);}
       });
-      action("지표·읽기 기록 새로고침",async()=>{state.signature=null;await this.refreshWindows();await this.flush();},body,"refresh","저장된 값을 다시 읽어 열을 새로 그립니다. 네트워크는 쓰지 않습니다.");
+      /* Asked for by name and not found: it sat one level down, under 라이브러리 정리. The
+         fill for the whole library and the lookup for the rows selected both stand here. */
+      const fillAll=async()=>{
+        if(this.backfilling){this.stopBackfill();this.say(win,"채우기를 중지했습니다. 지금까지 받은 값은 저장했습니다.");return;}
+        const report=await this.runBackfill({libraryID:win.ZoteroPane?.getSelectedLibraryID?.(),
+          onProgress:({stage,done,total})=>this.showBackfillProgress(win,stage,done,total)});
+        this.say(win,this.backfillSummary(report));
+      };
+      action("빈 칸 채우기",fillAll,body,"fill","라이브러리 전체의 소속·교신 기관, 철회 신호, 저널 지표, 관심 저자의 새 논문을 한 번에 채웁니다. 다시 누르면 중지합니다.");
+      action("소속·교신 기관 조회",()=>this.lookupAffiliations(win,this.selected(win)),body,"authors","선택한 문헌의 1저자·교신저자 소속을 OpenAlex에서 다시 가져옵니다. DOI가 있는 문헌만 찾을 수 있습니다.");
+      action("지표·읽기 기록 새로고침",async()=>{state.signature=null;state.seen=null;await this.refreshWindows();await this.flush();},body,"refresh","저장된 값을 다시 읽어 열을 새로 그립니다. 네트워크는 쓰지 않습니다.");
       action("선택한 문헌 인용 수 새로고침",async()=>{
         const result=await this.refreshCitations(this.selected(win),{force:true});
         this.say(win,`인용 수 확인 ${result.ok}개 · 미확인 ${result["not-found"]}개 · 식별자 부족 ${result.unsupported}개 · 조회 오류 ${result.error}개${result.cancelled?" · 중지됨":""}`);
@@ -8125,12 +9146,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
           +(result.indexed?`\n본문이 없던 ${result.indexed}개는 Zotero가 먼저 본문을 읽어 두었습니다.`:"")
           +(result.unread?`\n${result.unread}개는 색인을 만든 뒤에도 본문을 읽지 못했습니다(스캔 PDF일 수 있습니다).`:""));
       },body,"attachments","선택한 문헌(선택이 없으면 라이브러리 전체)의 PDF를 첫 페이지로 읽어 본문·보충자료·중복·다른 논문으로 나눕니다.");
-      action("빈 칸 채우기",async()=>{
-        if(this.backfilling){this.stopBackfill();this.say(win,"채우기를 중지했습니다. 지금까지 받은 값은 저장했습니다.");return;}
-        const report=await this.runBackfill({libraryID:win.ZoteroPane?.getSelectedLibraryID?.(),
-          onProgress:({stage,done,total})=>this.showBackfillProgress(win,stage,done,total)});
-        this.say(win,this.backfillSummary(report));
-      },upkeep,"fill","철회 신호·저널 지표·관심 저자의 새 논문을 한 번에 채웁니다.");
+      action("라이브러리 빈 칸 채우기",fillAll,upkeep,"fill","라이브러리 전체의 소속·교신 기관, 철회 신호, 저널 지표, 관심 저자의 새 논문을 한 번에 채웁니다.");
       action("철회·공개접근 확인",async()=>{
         const result=await this.refreshPaperSignals(this.selected(win));
         this.say(win,`신호 확인 ${result.ok}개 · 미확인 ${result["not-found"]}개 · DOI 없음 ${result.unsupported}개 · 조회 오류 ${result.error}개`);
@@ -8147,6 +9163,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       if (win.closed) continue;
       try {
         for (const node of (state.menuNodes || []).splice(0)) { try { node.remove(); } catch (_) {} state.nodes = state.nodes.filter(entry => entry !== node); }
+        for (const held of (state.menuListeners || []).splice(0)) { try { held[0].removeEventListener(held[1], held[2]); } catch (_) {} state.listeners = state.listeners.filter(entry => entry !== held); }
         this.buildMenus(win, state);
       } catch (error) { this.Z.logError(error); }
     }
@@ -8177,10 +9194,24 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         /* Reading time and the last-read stamp change every second a paper is
            open; their cells are repainted in place (refreshReadingDisplays).
            Counted here, they rebuilt the whole list every five seconds, and the
-           flush beside them rewrote the store as often. */
-        const signature=JSON.stringify(records.map(item=>{const {seconds,lastRead,...rest}=this.state(item);return [this.identity(item),rest];}));
-        if(state.signature!==null && signature!==state.signature) await view?.refreshAndMaintainSelection();
-        state.signature=signature;this.enhanceTitles(win,state,records); if(this.dirty)this.scheduleFlush(30000);
+           flush beside them rewrote the store as often.
+           Each paper is compared with itself as it was last seen. A row
+           scrolled into view is new, and Zotero draws it with what it holds now;
+           comparing the whole visible list called every scroll a change, and the
+           rebuild sent the list back to the selected paper. A paper seen before
+           whose state changed has its row drawn again where it stands. */
+        this.widenOverscan(win,state);
+        const seen=state.seen||(state.seen=new Map());let changed=false;
+        for(const item of records){
+          const {seconds,lastRead,...rest}=this.state(item);
+          const id=this.identity(item),now=JSON.stringify(rest),was=seen.get(id);
+          if(was!==undefined&&was!==now)changed=true;
+          seen.delete(id);seen.set(id,now);
+        }
+        // The oldest go first once a long scroll has seen thousands.
+        if(seen.size>4000)for(const id of [...seen.keys()].slice(0,seen.size-3000))seen.delete(id);
+        if(changed&&view&&!this.repaintView(view))await view.refreshAndMaintainSelection();
+        state.signature=seen.size;this.enhanceTitles(win,state,records); if(this.dirty)this.scheduleFlush(30000);
         if(this.featureEnabled("citedCountColumn")&&this.pref("autoCitations",true)&&!this.citationJob&&!this.stopping) {
           // Without a key, OpenAlex list requests come out of a budget of about
           // ten a day shared with ZotPoP's searches; the background job waits
@@ -8196,7 +9227,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   }
   async useColumns(win) {
     const manager=win.ZoteroPane?.itemsView?.tree?._columns;
-    if (!manager?.toggleHidden || !Array.isArray(manager._columns)) throw new Error("Column layout unavailable; right-click a column heading to select Custom columns.");
+    if (!manager?.toggleHidden || !Array.isArray(manager._columns)) throw new Error("Column layout unavailable; right-click a column heading to select Zotelier columns.");
     for(let i=0;i<manager._columns.length;i++) {
       const column=manager._columns[i], key=column.dataKey;
       const old=/^zoterostyle-(IF|citedCount|status|rating|readTime|tags|textTags)$/.test(key);
@@ -8213,7 +9244,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     catch (error) { return Promise.reject(error); }
     const change = { ...patch };
     const work = this.queue.then(async () => {
-      if (!this.active) throw new Error(this.text("Plugin is disabled.", "플러그인이 꺼져 있습니다. 도구 → 부가 기능에서 Style Custom을 켜세요."));
+      if (!this.active) throw new Error(this.text("Plugin is disabled.", "플러그인이 꺼져 있습니다. 도구 → Plugins에서 Zotelier를 켜세요."));
       if (!selection.length) throw new Error(this.text("Select a reference first.", "먼저 문헌을 선택하세요."));
       if (selection.some(item => !this.canEdit(item))) throw new Error(this.text("This selection is not editable.", "선택한 문헌을 편집할 수 없습니다."));
       if (selection.some(item => item.hasChanged?.())) throw new Error(this.text("Wait for pending item changes to save, then try again.", "문헌의 다른 변경 사항이 저장된 뒤 다시 시도하세요."));
@@ -8276,8 +9307,10 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     const completed = work.then(async () => {
       if (change.status) for (const item of selection) this.entry(item).unreadOverride = change.status === "unread";
       this.dirty = true;
+      // What was pressed is seen first, on its own rows; writing the store (megabytes in a well-used library) comes after.
+      await this.refreshRows(selection);
+      await this.frame();
       await this.flush();
-      await this.refreshWindows();
     });
     this.queue = completed.catch(() => {});
     return completed;
@@ -8289,6 +9322,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     const errors=[],pending=[];
     const cleanup=fn=>{try{pending.push(Promise.resolve(fn()).catch(error=>errors.push(error)));}catch(error){errors.push(error);}};
     cleanup(()=>win.clearInterval(state.timer));cleanup(()=>state.marqueeCleanup?.());
+    cleanup(()=>this.restoreOverscan(state));
     cleanup(()=>state.workbench?.destroy());cleanup(()=>state.readerCleanup?.());
     cleanup(()=>state.itemPaneObserver?.disconnect());
     cleanup(()=>state.rollCleanup?.());cleanup(()=>state.cellsCleanup?.());
@@ -8310,7 +9344,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     this.stopPromise=(async()=>{
       const errors=[];
       const attempt=async fn=>{try{await fn();}catch(error){errors.push(error);}};
-      await attempt(()=>this.assist.stop());await attempt(()=>this.readerAssist.stop());await attempt(()=>this.readerTools.stop());
+      await attempt(()=>this.assist.stop());await attempt(()=>this.bridgeSetup?.stop?.());await attempt(()=>this.readerAssist.stop());await attempt(()=>this.readerTools.stop());
       if(this.itemObserver!=null){const observer=this.itemObserver;this.itemObserver=null;await attempt(()=>this.Z.Notifier.unregisterObserver(observer));}
       if(this.metadataTimer!=null){const timer=this.metadataTimer;this.metadataTimer=null;await attempt(()=>this.metadataTimerWindow.clearTimeout(timer));}
       this.metadataIDs.clear();

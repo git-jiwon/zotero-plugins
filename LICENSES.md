@@ -1,4 +1,4 @@
-# Third-party assets shipped with Style Custom
+# Third-party assets shipped with ZotPoP
 
 ## Academicons 1.9.4 — brand marks in `content/brand-icons.js`
 

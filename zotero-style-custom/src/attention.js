@@ -61,7 +61,7 @@
 
   function create({fetch, store, now = () => Date.now(), sleep, userAgent, altmetricKey, openAlexKey, openAlexHeld} = {}) {
     if (typeof fetch !== 'function') throw new TypeError('attention: a fetch function is required');
-    const ua = userAgent || 'StyleCustomZoteroPlugin (Zotero plugin; paper attention)';
+    const ua = userAgent || 'ZotelierPlugin (Zotero plugin; paper attention)';
     const wait = sleep || (ms => new Promise(resolve => setTimeout(resolve, ms)));
     const memory = {};
     const db = store || {get: key => memory[key] || null, set: (key, value) => { memory[key] = value; }};

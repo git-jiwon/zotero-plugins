@@ -5,18 +5,102 @@
  /* Seconds without a byte before a paper request is given up. Not a total: a slow local model that keeps
     streaming is never cut off mid-answer, and one that is still thinking about a long prompt gets minutes. */
  const QUIET_STREAM_MS=180000,QUIET_WHOLE_MS=300000;
+ /* One picture of a page region, as a data: URL. The bridge takes 8 MiB of base64; this stays well inside it. */
+ const MAX_IMAGE_CHARS=6000000;
  /* The local AI bridge (bridge/ai-bridge.mjs): with no address in settings, the plugin looks for
     ~/Library/Application Support/StyleCustomBridge/bridge.json and talks to 127.0.0.1:<port> with the
     token kept there. The bridge answers with the Claude account first and the ChatGPT account when Claude
     cannot, and says which one answered in the x-bridge-provider header. An address in settings always wins. */
- const BRIDGE_LABEL={claude:'Claude 계정 (이 Mac)',codex:'ChatGPT 계정 (이 Mac)'};
- const BRIDGE_MODELS=/^(?:claude|sonnet|opus|haiku|fable|chatgpt)$/i;
+ const BRIDGE_LABEL={claude:'Claude 계정 (이 컴퓨터)',codex:'ChatGPT 계정 (이 컴퓨터)'};
+/* The command a message gives for installing the bridge (and its voices) again, for the computer it is read on, run in
+   the plugin folder: on Windows install.ps1 through PowerShell, since a bare .ps1 stops on the default execution policy
+   (install.ps1's own usage line says so); elsewhere install.sh. A sentence keeps it out of its Korean key as {0}, so one
+   key, and one English line, serve both. */
+const INSTALL_COMMAND={windows:'powershell -ExecutionPolicy Bypass -File bridge\\install.ps1',other:'bridge/install.sh'};
+function installCommand(Z){let windows=false;try{windows=!!Z&&Z.isWin===true;}catch(_){}return windows?INSTALL_COMMAND.windows:INSTALL_COMMAND.other;}
+// Still Korean: the panel translates the whole sentence, command and all, on its way to the screen.
+const withCommand=(sentence,command)=>sentence.replace('{0}',command);
+/* What a message tells someone to do about the bridge. Where the settings install it, on Windows and
+   macOS (Zotero settings > Zotelier > Translate·AI > 'AI 브리지 설치·업데이트', bridge-setup.js), the
+   button comes first and the command follows for a copy of the repository; elsewhere the installer is run in the
+   plugin folder. Whole sentences, one key each: [elsewhere, where the settings install it]. */
+const ADVICE={
+ noAI:['설정에서 AI 서버 주소와 모델을 먼저 입력하세요. 이 컴퓨터의 Claude·ChatGPT 계정을 쓰려면 AI 브리지를 설치하세요. 플러그인 폴더에서 실행: {0}',
+  '설정에서 AI 서버 주소와 모델을 먼저 입력하세요. 이 컴퓨터의 Claude·ChatGPT 계정을 쓰려면 Zotero 설정 → Zotelier → 번역·AI에서 ‘AI 브리지 설치·업데이트’를 누르세요. 직접 설치하려면: {0}'],
+ refused:['AI 브리지가 요청을 거절했습니다. 플러그인 폴더에서 설치 명령을 다시 실행하세요: {0}',
+  'AI 브리지가 요청을 거절했습니다. Zotero 설정 → Zotelier → 번역·AI에서 ‘AI 브리지 설치·업데이트’를 다시 누르세요. 직접 설치하려면: {0}'],
+ silent:['이 컴퓨터의 AI 브리지가 응답하지 않습니다. 플러그인 폴더에서 설치 명령을 다시 실행하세요: {0}',
+  '이 컴퓨터의 AI 브리지가 응답하지 않습니다. Zotero 설정 → Zotelier → 번역·AI에서 ‘AI 브리지 설치·업데이트’를 다시 누르세요. 직접 설치하려면: {0}'],
+ picture:['그림을 보내려면 AI 브리지 1.3.0 이상이 필요합니다. 플러그인 폴더에서 설치 명령을 다시 실행하세요: {0}',
+  '그림을 보내려면 AI 브리지 1.3.0 이상이 필요합니다. Zotero 설정 → Zotelier → 번역·AI에서 ‘AI 브리지 설치·업데이트’를 다시 누르세요. 직접 설치하려면: {0}']
+};
+function isWindows(Z){try{return !!Z&&Z.isWin===true;}catch(_){return false;}}
+// The settings install the bridge here: Windows and macOS.
+function setupHere(Z){try{return !!Z&&(Z.isWin===true||Z.isMac===true);}catch(_){return false;}}
+// The sentence for this computer, still Korean, with the command in it.
+function installAdvice(kind,Z){const pair=ADVICE[kind];return pair?withCommand(pair[setupHere(Z)?1:0],installCommand(Z)):'';}
+ const BRIDGE_MODELS=/^(?:claude|sonnet|opus|haiku|fable|chatgpt|codex)$/i;
+ /* A model named in full, for "직접 입력": a Claude id goes to claude --model, a GPT, o-series or codex name to codex -m. */
+ const BRIDGE_NAMED=/^(?:claude-[a-z0-9.-]{1,60}|gpt-[a-z0-9._-]{1,60}|o\d[a-z0-9._-]{0,40}|codex-[a-z0-9._-]{1,60})$/i;
+ const EFFORTS=['low','medium','high','xhigh','max'];
+ /* What the bridge is asked for. The model is the one chosen in 설정 → 번역·AI → 로컬 AI 모델; on "자동" an alias
+    typed in the model box still counts, as it did before that setting existed, and "직접 입력" takes the name in
+    the box as written. The reasoning level is null on "자동": the bridge then gives Claude none (Claude Code's own
+    level for the model) and, from bridge 1.5.0, Codex none either (the model's own level, as Codex's list gives it).
+    Bridges 1.3.0 and 1.4.0 give Codex low there (STYLE_CUSTOM_BRIDGE_CODEX_EFFORT unset). */
+ function bridgeChoice(pref){
+  const read=(key,fallback)=>{try{const v=pref(key,fallback);return v===undefined||v===null?fallback:v;}catch(_){return fallback;}};
+  const local=String(read('aiLocalModel','auto')||'auto').trim().toLowerCase(),typed=String(read('aiModel','')||'').trim();
+  let model='claude';
+  if(local==='custom'){if(BRIDGE_MODELS.test(typed)||BRIDGE_NAMED.test(typed))model=typed.toLowerCase();}
+  // A ChatGPT model chosen from the list the bridge gave is a full name, as "직접 입력" would take it.
+  else if(local&&local!=='auto'){if(BRIDGE_MODELS.test(local)||BRIDGE_NAMED.test(local))model=local;}
+  else if(BRIDGE_MODELS.test(typed))model=typed.toLowerCase();
+  const effort=String(read('aiEffort','auto')||'auto').trim().toLowerCase();
+  return {model,effort:EFFORTS.includes(effort)?effort:null};
+ }
+ /* 1.3.0 is the first bridge that reads reasoning_effort, a named Codex model and images. An older one takes the
+    request and ignores them without a word, so the panel has to know which one is running. */
+ const BRIDGE_FEATURES_FROM='1.3.0';
+ // 1.4.0 is the first bridge that lists the ChatGPT models Codex itself offers (GET /v1/models).
+ const BRIDGE_MODELS_FROM='1.4.0';
+ // 1.5.0 is the first bridge that leaves ChatGPT's level to each model on 자동 (Claude's has been its own since 1.3.0).
+ const BRIDGE_OWN_LEVEL_FROM='1.5.0';
+ /* The bridge this plugin carries: VERSION in bridge/ai-bridge.mjs, which a test keeps the same. Installing a newer
+    plugin leaves the bridge on the computer as it was, so the settings say when that one is older. */
+ const BRIDGE_LATEST='1.6.0';
+ /* The ChatGPT models a bridge lists, in its order: {id, name, efforts, defaultEffort}. Only names that can be asked
+    for again the way "직접 입력" takes a Codex model, each once, at most 40. defaultEffort (bridge 1.5.0): the level the
+    model thinks at on 자동, null when the bridge does not say. */
+ function chatgptModelsOf(json){
+  const data=json&&Array.isArray(json.data)?json.data:[],out=[];
+  for(const entry of data){
+   if(!entry||typeof entry!=='object'||entry.owned_by!=='chatgpt-account')continue;
+   const id=String(entry.id||'').trim().toLowerCase();
+   if(id==='chatgpt'||/^claude-/.test(id)||!BRIDGE_NAMED.test(id)||out.some(model=>model.id===id))continue;
+   const shown=typeof entry.name==='string'?entry.name.trim():'';
+   const name=shown&&shown.length<=80&&!/[\u0000-\u001f\u007f]/.test(shown)?shown:id;
+   const own=String(entry.default_reasoning_effort||'').trim().toLowerCase();
+   out.push({id,name,efforts:Array.isArray(entry.reasoning_efforts)?EFFORTS.filter(level=>entry.reasoning_efforts.includes(level)):[],defaultEffort:EFFORTS.includes(own)?own:null});
+   if(out.length>=40)break;
+  }
+  return out;
+ }
+ const MODEL_LIST_MS=60000;
+ function versionAtLeast(version,want){
+  const a=String(version||'').split('.').map(n=>parseInt(n,10)||0),b=String(want).split('.').map(n=>parseInt(n,10)||0);
+  for(let i=0;i<3;i++){if((a[i]||0)!==(b[i]||0))return (a[i]||0)>(b[i]||0);}
+  return true;
+ }
  const BRIDGE_RECHECK_MS=30000;
  function bridgeConfig(text){
   let json;try{json=JSON.parse(String(text||''));}catch(_){return null;}
   const port=Number(json&&json.port),token=json&&json.token;
   if(!Number.isInteger(port)||port<1024||port>65535||typeof token!=='string'||!/^[A-Za-z0-9_-]{32,256}$/.test(token))return null;
-  return {port,token,url:`http://127.0.0.1:${port}/v1/chat/completions`};
+  const config={port,token,url:`http://127.0.0.1:${port}/v1/chat/completions`};
+  // Not enumerable: what the address and token are does not change with it, and nothing that lists a config needs it.
+  Object.defineProperty(config,'version',{value:typeof json.version==='string'&&/^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(json.version)?json.version:'',enumerable:false});
+  return config;
  }
  function providerOf(response){
   try{const value=String(response&&response.getResponseHeader&&response.getResponseHeader('x-bridge-provider')||'').trim().toLowerCase();return value==='codex'||value==='claude'?value:null;}catch(_){return null;}
@@ -35,9 +119,12 @@
       never found), so the directory service's "Home" is the fallback, then $HOME. */
    let home=null;try{home=p.homeDir;}catch(_){}
    if(!home){try{const S=runtime.Services||(typeof Services!=='undefined'?Services:null),C=typeof Ci!=='undefined'?Ci:(typeof Components!=='undefined'?Components.interfaces:null);if(S&&C)home=S.dirsvc.get('Home',C.nsIFile).path;}catch(_){}}
-   if(!home){try{const S=runtime.Services||(typeof Services!=='undefined'?Services:null);home=S?.env?.get?.('HOME')||null;}catch(_){}}
+   if(!home){try{const S=runtime.Services||(typeof Services!=='undefined'?Services:null);home=S?.env?.get?.('HOME')||S?.env?.get?.('USERPROFILE')||null;}catch(_){}}
    if(!home)return null;
-   return p.join(home,'Library','Application Support','StyleCustomBridge','bridge.json');
+   /* macOS keeps its Application Support folder. On Windows and Linux the bridge lives in the home folder
+      (~/.style-custom-bridge, see bridge/ai-bridge.mjs supportDir), the one place both sides agree on. */
+   let mac=true;try{if(Zotero&&(Zotero.isWin===true||Zotero.isLinux===true||Zotero.isMac===false))mac=false;}catch(_){}
+   return mac?p.join(home,'Library','Application Support','StyleCustomBridge','bridge.json'):p.join(home,'.style-custom-bridge','bridge.json');
   }
   function detectBridge(){
    if(bridgeState.loading)return bridgeState.loading;
@@ -56,7 +143,7 @@
   // Look once at start, so the panel knows before the first request; failures stay silent.
   try{if(!explicitEndpoint())detectBridge().catch(()=>{});}catch(_){}
   async function run(task,item,{language='Korean'}={}){
-   if(!active)throw new Error('플러그인이 꺼져 있습니다. 도구 → 부가 기능에서 Style Custom을 켜세요.');
+   if(!active)throw new Error('플러그인이 꺼져 있습니다. 도구 → Plugins에서 Zotelier를 켜세요.');
    if(task==='paperSummary')return paperSummary(item,{language});
    const prompts={translate:`Translate the supplied title into ${language}. Preserve scientific names, identifiers, negation and numbers. Return only the translation.`,summary:`Summarize only the supplied abstract in ${language}, up to 5 short bullet points. Preserve uncertainty and do not invent findings.`,tags:'Suggest 3 to 8 concise topical tags for this abstract. Return only a JSON array of strings.',remark:`Write a concise research reading remark in ${language}, based solely on the provided title and abstract. Separate findings from limitations.`};
    /* Several papers side by side: what each one claims, how it gets there,
@@ -81,7 +168,7 @@ Do not invent findings; where the abstracts are silent, say so. Preserve numbers
    if(task==='tags')prompts.tags=String(runtime.pref('aiTagsPrompt',prompts.tags)||prompts.tags);
    if(task==='remark')prompts.remark=String(runtime.pref('aiRemarkPrompt',prompts.remark)||prompts.remark)+'\nOutput language: '+language;
    let target=resolve();if(typeof target.then==='function')target=await target;
-   const {model,url,headers,bridge}=target;
+   const {model,url,headers,bridge,effort}=target;
    if(task==='compare'){
     const list=Array.isArray(item)?item:[];
     if(list.length<2)throw new Error('비교하려면 문헌을 둘 이상 선택하세요.');
@@ -102,7 +189,7 @@ Do not invent findings; where the abstracts are silent, say so. Preserve numbers
      const finish=(fn,value)=>{if(settled)return;settled=true;fn(value);};
      job.abort=()=>{job.cancelled=true;cancelTransport();finish(reject,new Error('요청이 중지되었습니다.'));};
      try{
-      Promise.resolve(Zotero.HTTP.request('POST',url,{headers,body:JSON.stringify({model,messages:[{role:'system',content:prompts[task]},{role:'user',content}],store:false}),responseType:'json',timeout:60000,successCodes:false,errorDelayMax:0,cancellerReceiver:fn=>{job.cancel=fn;if(!active||job.cancelled)cancelTransport();}}))
+      Promise.resolve(Zotero.HTTP.request('POST',url,{headers,body:JSON.stringify({model,messages:[{role:'system',content:prompts[task]},{role:'user',content}],store:false,...(bridge&&effort?{reasoning_effort:effort}:{})}),responseType:'json',timeout:60000,successCodes:false,errorDelayMax:0,cancellerReceiver:fn=>{job.cancel=fn;if(!active||job.cancelled)cancelTransport();}}))
        .then(value=>finish(resolve,value),error=>finish(reject,error));
      }catch(error){finish(reject,error);}
     });
@@ -131,14 +218,15 @@ Do not invent findings; where the abstracts are silent, say so. Preserve numbers
    const headers={'Content-Type':'application/json'},key=runtime.pref('aiKey','');if(key)headers.Authorization='Bearer '+key;
    return {model,url,headers,bridge:false};
   }
+  const choice=()=>bridgeChoice((key,fallback)=>runtime.pref(key,fallback));
   function bridgeRequest(config){
-   const chosen=String(runtime.pref('aiModel','')||'').trim();
-   return {model:BRIDGE_MODELS.test(chosen)?chosen.toLowerCase():'claude',url:config.url,headers:{'Content-Type':'application/json',Authorization:'Bearer '+config.token},bridge:true};
+   const chosen=choice();
+   return {model:chosen.model,effort:chosen.effort,version:config.version||'',url:config.url,headers:{'Content-Type':'application/json',Authorization:'Bearer '+config.token},bridge:true};
   }
   /* Synchronous for an address in settings, so a request starts in the same tick as the call (cancel() right
      after run() must find it). The bridge needs one file read; a cancel() during that read still counts. */
   function resolve(){
-   if(!active)throw new Error('플러그인이 꺼져 있습니다. 도구 → 부가 기능에서 Style Custom을 켜세요.');
+   if(!active)throw new Error('플러그인이 꺼져 있습니다. 도구 → Plugins에서 Zotelier를 켜세요.');
    if(explicitEndpoint())return explicitConfig();
    return resolveBridge();
   }
@@ -146,18 +234,18 @@ Do not invent findings; where the abstracts are silent, say so. Preserve numbers
    const epoch=cancelEpoch;
    const config=await detectBridge();
    if(epoch!==cancelEpoch||!active)throw new Error('요청이 중지되었습니다.');
-   if(!config)throw new Error('설정에서 AI 서버 주소와 모델을 먼저 입력하세요. 이 Mac의 Claude·ChatGPT 계정을 쓰려면 bridge/install.sh로 AI 브리지를 설치하세요.');
+   if(!config)throw new Error(installAdvice('noAI',Zotero));
    return bridgeRequest(config);
   }
   function noteProvider(response){const provider=providerOf(response);if(provider)bridgeState.provider=provider;}
   function statusError(code,bridge){
-   if(bridge&&code===429){const e=new Error('이 Mac의 Claude·ChatGPT 계정 모두 사용 한도에 도달했습니다. 한도가 풀린 뒤 다시 시도하세요.');e.own=true;return e;}
-   if(bridge&&(code===401||code===403)){bridgeState.checkedAt=0;const e=new Error('AI 브리지가 요청을 거절했습니다. 터미널에서 bridge/install.sh를 다시 실행하세요.');e.own=true;return e;}
-   if(bridge&&code===502){const e=new Error('이 Mac의 Claude·ChatGPT 계정이 모두 답하지 못했습니다. 터미널에서 claude와 codex에 로그인되어 있는지 확인하세요.');e.own=true;return e;}
+   if(bridge&&code===429){const e=new Error('이 컴퓨터의 Claude·ChatGPT 계정 모두 사용 한도에 도달했습니다. 한도가 풀린 뒤 다시 시도하세요.');e.own=true;return e;}
+   if(bridge&&(code===401||code===403)){bridgeState.checkedAt=0;const e=new Error(installAdvice('refused',Zotero));e.own=true;return e;}
+   if(bridge&&code===502){const e=new Error('이 컴퓨터의 Claude·ChatGPT 계정이 모두 답하지 못했습니다. 터미널에서 claude와 codex에 로그인되어 있는지 확인하세요.');e.own=true;return e;}
    return new Error('AI 서비스 응답 오류: HTTP '+code);
   }
   function unreachable(bridge){
-   if(bridge){const e=new Error('이 Mac의 AI 브리지가 응답하지 않습니다. 터미널에서 bridge/install.sh를 다시 실행하세요.');e.own=true;return e;}
+   if(bridge){const e=new Error(installAdvice('silent',Zotero));e.own=true;return e;}
    return new Error('AI 요청을 완료하지 못했습니다. 연결 설정을 확인하세요.');
   }
   /* Synchronous, for the panels: an address in settings, or a bridge seen by the last look (refreshed in
@@ -174,15 +262,65 @@ Do not invent findings; where the abstracts are silent, say so. Preserve numbers
    const provider=bridgeState.provider||'claude';
    return {available:true,source:'bridge',provider,label:BRIDGE_LABEL[provider]};
   }
+  /* The ChatGPT models the running bridge lists, for 설정 → 번역·AI → 로컬 AI 모델. An answer is kept for a
+     minute; a bridge that did not answer (just restarted by an update) is asked again next time. [] with an address
+     in the settings, without a bridge, or with one older than 1.4.0 (it lists none). */
+  const modelList={key:'',at:0,models:[],loading:null};
+  async function chatgptModels(){
+   if(!active||explicitEndpoint())return [];
+   const config=await detectBridge().catch(()=>null);
+   if(!config||!versionAtLeast(config.version||'0',BRIDGE_MODELS_FROM))return [];
+   const key=config.port+'|'+config.version;
+   if(modelList.key===key&&Date.now()-modelList.at<MODEL_LIST_MS)return modelList.models;
+   if(modelList.loading)return modelList.loading;
+   modelList.loading=(async()=>{
+    try{
+     const result=await Zotero.HTTP.request('GET',`http://127.0.0.1:${config.port}/v1/models`,{headers:{Authorization:'Bearer '+config.token},responseType:'json',timeout:5000,successCodes:false,errorDelayMax:0});
+     if(!result||result.status!==200)return [];
+     const models=chatgptModelsOf(result.response);
+     Object.assign(modelList,{key,at:Date.now(),models});
+     return models;
+    }catch(_){return [];}
+   })().finally(()=>{modelList.loading=null;});
+   return modelList.loading;
+  }
+  /* The bridge on this computer against the one this plugin carries, from its bridge.json read now:
+     {version, latest, outdated, lists, listsFrom}, or null when there is none. version is '' when bridge.json names
+     none; lists: it names Codex's ChatGPT models (from listsFrom). Read whatever the AI server, for the bridge also
+     reads papers aloud. */
+  async function bridgeInfo(){
+   if(!active)return null;
+   const config=await detectBridge().catch(()=>null);
+   if(!config)return null;
+   const version=config.version||'';
+   return {version,latest:BRIDGE_LATEST,outdated:!versionAtLeast(version||'0',BRIDGE_LATEST),lists:versionAtLeast(version||'0',BRIDGE_MODELS_FROM),listsFrom:BRIDGE_MODELS_FROM};
+  }
+  /* What the local bridge will be asked for, and whether the one running can do it: {model, effort, version, current,
+     ownLevel}. ownLevel: on 자동 every model thinks at its own level (bridge 1.5.0; before it Codex was asked at low).
+     null when requests go to an address in the settings (the model box alone decides there). */
+  function local(){
+   if(!active||explicitEndpoint()||!bridgeState.config)return null;
+   const chosen=choice(),version=bridgeState.config.version||'';
+   return {model:chosen.model,effort:chosen.effort,version,current:versionAtLeast(version,BRIDGE_FEATURES_FROM),ownLevel:versionAtLeast(version,BRIDGE_OWN_LEVEL_FROM)};
+  }
   /* `signal` is the caller's own cancel token ({cancelled, onCancel(fn)}): Stop on one chat cancels that request
      only, not a summary or a translation running beside it. `quietMs` is the inactivity limit (see QUIET_*). */
   /* onFinish({incomplete}) is told, before the text is returned, whether the answer is whole: 'error' (the server
      said it stopped), 'length' (the model hit its output limit), 'cut' (the stream ended without its end), or null. */
   async function transport(messages,{stream=false,onDelta=null,signal=null,onFinish=null,quietMs=stream?QUIET_STREAM_MS:QUIET_WHOLE_MS}={}){
    let target=resolve();if(typeof target.then==='function')target=await target;
-   const {model,url,headers,bridge}=target;
-   const total=messages.reduce((n,m)=>n+String(m.content||'').length,0);
+   const {model,url,headers,bridge,effort,version}=target;
+   /* A message is text, or (a region of a page) a list of parts: text and image_url with a data: URL. The length
+      limit is on the words; a picture has its own. */
+   const partsOf=m=>Array.isArray(m&&m.content)?m.content:null;
+   const total=messages.reduce((n,m)=>{const parts=partsOf(m);return n+(parts?parts.reduce((k,part)=>k+(part&&part.type==='text'?String(part.text||'').length:0),0):String(m.content||'').length);},0);
    if(total>120000)throw new Error('선택한 텍스트가 너무 깁니다. 50,000자 이하로 줄이세요.');
+   const pictures=messages.flatMap(m=>(partsOf(m)||[]).filter(part=>part&&part.type==='image_url'));
+   if(pictures.length){
+    if(pictures.some(part=>String(part.image_url&&part.image_url.url||'').length>MAX_IMAGE_CHARS)){const e=new Error('고른 영역의 그림이 너무 큽니다. 더 작게 고르거나 화면을 축소한 뒤 다시 고르세요.');e.own=true;throw e;}
+    // An older bridge drops the picture and answers anyway, about a figure it never saw.
+    if(bridge&&!versionAtLeast(version,BRIDGE_FEATURES_FROM)){const e=new Error(installAdvice('picture',Zotero));e.own=true;throw e;}
+   }
    if(signal&&signal.cancelled)throw new Error('요청이 중지되었습니다.');
    const job={cancel:null,cancelled:false,transportCancelled:false,quiet:null,timedOut:false};jobs.add(job);
    const cancelTransport=()=>{if(job.cancel&&!job.transportCancelled){job.transportCancelled=true;try{job.cancel();}catch(_){}}};
@@ -197,7 +335,7 @@ Do not invent findings; where the abstracts are silent, say so. Preserve numbers
       const e=new Error('AI 서버가 한동안 아무것도 보내지 않아 중단했습니다. 서버가 켜져 있는지, 모델이 너무 크지 않은지 확인하세요.');e.own=true;finish(reject,e);},quietMs);};
      if(signal)off=signal.onCancel(()=>job.abort());
      // timeout 0: no limit on the whole request; the quiet timer above is the limit, reset by every byte that arrives.
-     const options={headers,body:JSON.stringify({model,messages,store:false,...(stream?{stream:true}:{})}),timeout:0,successCodes:false,errorDelayMax:0,
+     const options={headers,body:JSON.stringify({model,messages,store:false,...(stream?{stream:true}:{}),...(bridge&&effort?{reasoning_effort:effort}:{})}),timeout:0,successCodes:false,errorDelayMax:0,
       cancellerReceiver:fn=>{job.cancel=fn;if(!active||job.cancelled)cancelTransport();}};
      options.requestObserver=xhr=>{
       const read=()=>{
@@ -246,12 +384,21 @@ Do not invent findings; where the abstracts are silent, say so. Preserve numbers
    const text=String(input&&input.text||'').trim();
    if(!text||!String(input.abstract||input.title||'').trim())throw new Error('먼저 논문의 제목과 초록을 가져오세요.');
    const user=text+(String(input.library||'').trim()?'\n\n'+String(input.library).trim():'');
-   return transport([{role:'system',content:chatTools().summaryPrompt(language)},{role:'user',content:user}],{signal,stream:typeof onDelta==='function',onDelta,onFinish});
+   return transport(withOwnRules([{role:'system',content:chatTools().summaryPrompt(language)},{role:'user',content:user}]),{signal,stream:typeof onDelta==='function',onDelta,onFinish});
+  }
+  /* The reader's own standing instructions (설정 → 번역·AI → AI 공통 지시문) go after the rules a summary or a
+     conversation already carries, and never before them: the page citations and the "do not invent" stay first. */
+  function withOwnRules(messages){
+   const own=String(runtime.pref('aiSystemPrompt','')||'').trim().slice(0,2000);if(!own)return messages;
+   const extra='ADDITIONAL INSTRUCTIONS FROM THE READER (follow them where they do not conflict with the rules above):\n'+own;
+   const at=messages.findIndex(m=>m&&m.role==='system'&&typeof m.content==='string');
+   if(at<0)return [{role:'system',content:extra},...messages];
+   return messages.map((m,i)=>i===at?{...m,content:m.content+'\n\n'+extra}:m);
   }
   /* `messages` come from paper-chat.chatMessages(); onDelta(piece, all) is called as text arrives. */
   async function chat(messages,{onDelta=null,stream=true,signal=null,onFinish=null}={}){
    if(!Array.isArray(messages)||!messages.length)throw new Error('질문을 입력하세요.');
-   return transport(messages,{stream,onDelta,signal,onFinish});
+   return transport(withOwnRules(messages),{stream,onDelta,signal,onFinish});
   }
   function parseTranslations(output,count){
    let parsed;try{parsed=JSON.parse(String(output).replace(/^```(?:json)?\s*|\s*```$/g,''));}catch(_){return null;}
@@ -282,10 +429,11 @@ Do not invent findings; where the abstracts are silent, say so. Preserve numbers
   function cancel(){cancelEpoch++;for(const job of jobs)job.abort?.();}
   function stop(){active=false;cancel();jobs.clear();}
   // An explicit look, for callers that can wait (the self-check, a settings page opening).
-  async function refresh(){if(explicitEndpoint())return status();await detectBridge().catch(()=>null);return status();}
+  // After a bridge button (install, update, sign-in): the bridge and Codex's list of models are read again.
+  async function refresh(){modelList.key='';if(explicitEndpoint())return status();await detectBridge().catch(()=>null);return status();}
   /* The local bridge's address and token, for the read-aloud voices it also serves (reader-assist.js). */
   async function bridge(){const config=await detectBridge();return config?{port:config.port,token:config.token,base:`http://127.0.0.1:${config.port}`}:null;}
-  return {run,chat,paperSummary,translateParagraphs,available,status,refresh,cancel,stop,bridge};
+  return {run,chat,paperSummary,translateParagraphs,available,status,local,chatgptModels,bridgeInfo,refresh,cancel,stop,bridge,installCommand:()=>installCommand(Zotero),installAdvice:kind=>installAdvice(kind,Zotero),isWindows:()=>isWindows(Zotero),setupHere:()=>setupHere(Zotero)};
  }
- const api={create,endpoint,bridgeConfig,BRIDGE_LABEL};root.CustomStyleAssist=api;if(typeof module!=='undefined'&&module.exports)module.exports=api;
+ const api={create,endpoint,bridgeConfig,bridgeChoice,chatgptModelsOf,versionAtLeast,BRIDGE_LABEL,installCommand,installAdvice,isWindows,setupHere,ADVICE,BRIDGE_FEATURES_FROM,BRIDGE_MODELS_FROM,BRIDGE_OWN_LEVEL_FROM,BRIDGE_LATEST,EFFORTS,MAX_IMAGE_CHARS};root.CustomStyleAssist=api;if(typeof module!=='undefined'&&module.exports)module.exports=api;
 })(globalThis);

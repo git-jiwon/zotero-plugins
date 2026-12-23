@@ -15,7 +15,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = Path(os.environ.get("ZOTERO_SMOKE_APP", "/Applications/Zotero.app/Contents/MacOS/zotero"))
-PLUGIN_ID = "style-custom@sungjaeyoon.dev"
+PLUGIN_ID = "zotelier@git-jiwon.github.io"
 
 
 def log_summary(text):
@@ -190,7 +190,7 @@ def launch(temp):
 
 def main():
     version = json.loads((ROOT / 'manifest.json').read_text())['version']
-    xpi = ROOT / ('build/style-custom-' + version + '.xpi')
+    xpi = ROOT / ('build/zotelier-' + version + '.xpi')
     report = {'passed':False, 'xpiSha256':hashlib.sha256(xpi.read_bytes()).hexdigest(), 'checks':{}}
     with tempfile.TemporaryDirectory(prefix='custom-style-smoke-') as temporary:
         proc = log = None

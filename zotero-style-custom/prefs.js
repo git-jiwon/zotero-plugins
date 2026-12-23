@@ -1,7 +1,7 @@
 // Language of the panel: en-US (default), ko-KR, or auto (follow Zotero).
 pref("extensions.style-custom.language", "en-US");
 pref("extensions.style-custom.marquee", true);
-pref("extensions.style-custom.hoverColumn", true);
+pref("extensions.style-custom.hoverColumn", false);
 pref("extensions.style-custom.hoverDelay", 200);
 pref("extensions.style-custom.scrollSpeed", 180);
 pref("extensions.style-custom.recordReading", true);
@@ -18,9 +18,20 @@ pref("extensions.style-custom.customFields", "");
 pref("extensions.style-custom.panelCSS", "");
 pref("extensions.style-custom.accentColor", "#374151");
 pref("extensions.style-custom.panelFontSize", 13);
+// The AI server choice: only "custom" is read back; bridge, OpenAI and Ollama follow from aiEndpoint.
+// aiEndpointCustom keeps an address of one's own while another server is chosen.
+pref("extensions.style-custom.aiServer", "bridge");
 pref("extensions.style-custom.aiEndpoint", "");
+pref("extensions.style-custom.aiEndpointCustom", "");
 pref("extensions.style-custom.aiModel", "");
 pref("extensions.style-custom.aiKey", "");
+// The local bridge: which model answers (auto = Claude Sonnet, then ChatGPT) and how hard it thinks (auto = Claude
+// Code's own level for the model, and low for Codex). aiMenuHidden: the models left out of the reader's model menu.
+pref("extensions.style-custom.aiLocalModel", "auto");
+pref("extensions.style-custom.aiEffort", "auto");
+pref("extensions.style-custom.aiMenuHidden", "");
+pref("extensions.style-custom.aiSystemPrompt", "");
+pref("extensions.style-custom.aiExplainPrompt", "");
 // Reader panel: the summary is made on opening only when this is on (it costs the user's AI endpoint).
 pref("extensions.style-custom.aiSummaryOnOpen", false);
 pref("extensions.style-custom.deeplApiKey", "");

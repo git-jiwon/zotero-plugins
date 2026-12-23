@@ -5,18 +5,60 @@ var customStyle = null;
 // this folder is ever packaged into the archive or published.
 const JOURNAL_OVERLAY_DIR = "style-custom-journals";
 var readerWindowObserver = null;
+// chrome://style-custom/content/, the address of the window the research panel can be moved into.
+var chromeHandle = null;
+// The start under way. Zotero goes on between its pieces, so the plugin can be switched off in the middle of one.
+var starting = null;
+// The watch for Style Custom, which Zotelier is made from: only one of the two may run (src/predecessor.js).
+var predecessor = null;
 function install() {}
 function uninstall() {}
-async function startup({ id, version, rootURI }) {
+async function startup(data) {
+  const { id, version, rootURI } = data;
+  const mine = starting = {}, over = () => starting !== mine;
   try {
     await Zotero.initializationPromise;
-    for (const name of ["settings-schema", "data", "journals", "citations", "citation-formats", "supplementary", "discover", "paper-signals", "attention", "legacy-reading", "journal-metrics", "i18n", "strings", "author-portrait", "attachment-kinds", "library-facts", "item-kinds", "patents", "journal-identity", "jcr-categories", "jcr-browser", "affiliations", "paper-graph", "reading-path", "failures", "brand-icons", "selfcheck", "selfcheck-reader", "workspace", "paper-chat", "paper-translate", "read-aloud", "reader-figures", "assist", "library", "reader-assist", "reader-tools", "workbench", "marquee", "item-cells", "reading", "updater", "runtime"]) {
+    if (over()) return;
+    if (!predecessor) {
+      Services.scriptloader.loadSubScript(rootURI + "src/predecessor.js", globalThis);
+      const { AddonManager } = ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs");
+      predecessor = globalThis.StylePredecessor.create({ Zotero, Services, io: IOUtils, paths: PathUtils, addons: AddonManager, id,
+        words: () => translator(rootURI), start: () => startup(data), stop: () => halt(), later: (work, ms) => setTimeout(work, ms) });
+    }
+    const waits = await predecessor.isOn();
+    if (over()) return;
+    if (waits) { await predecessor.standAside(); return; }
+    /* How long each part of the start took, for the debug log and the self-check report: the
+       three journal tables are ninety megabytes of JSON and are indexed on Zotero's own thread. */
+    const startedAt = Date.now(), timings = {};
+    const timed = async (label, work) => { const from = Date.now(); try { return await work(); } finally { timings[label] = (timings[label] || 0) + Date.now() - from; } };
+    // A turn for Zotero's window between two long pieces of work, so the start is not one freeze.
+    const breathe = () => (Zotero.Promise && typeof Zotero.Promise.delay === "function" ? Zotero.Promise.delay(0) : Promise.resolve());
+    // The tables' own steps, a few milliseconds of them between two such turns.
+    const inTurns = work => globalThis.CustomStyleRuntime.inTurns(work, breathe);
+    /* A document has to live at a chrome address to be a window with the plugin's own
+       privileges. Without the registration nothing else changes: the panel opens inside
+       Zotero's window, as it always did. */
+    try {
+      if (typeof Components !== "undefined" && Components.classes) {
+        const aomStartup = Components.classes["@mozilla.org/addons/addon-manager-startup;1"].getService(Components.interfaces.amIAddonManagerStartup);
+        chromeHandle = aomStartup.registerChrome(Services.io.newURI(rootURI + "manifest.json"), [["content", "style-custom", rootURI + "content/"]]);
+      }
+    } catch (error) { chromeHandle = null; Zotero.debug("Zotelier: chrome address not registered: " + (error && error.message)); }
+    let heldFrom = Date.now();
+    for (const name of ["settings-schema", "data", "journals", "citations", "citation-formats", "supplementary", "discover", "paper-signals", "attention", "legacy-reading", "journal-metrics", "i18n", "strings", "author-portrait", "attachment-kinds", "library-facts", "item-kinds", "patents", "journal-identity", "jcr-categories", "jcr-browser", "affiliations", "paper-graph", "reading-path", "failures", "brand-icons", "selfcheck", "selfcheck-reader", "workspace", "paper-chat", "paper-study", "paper-translate", "read-aloud", "reader-figures", "paper-structure", "figure-hover", "layout-translate", "cite-card", "dictionary", "infographic", "assist", "library", "reader-study", "reader-assist", "select-menu", "reader-tools", "workbench", "marquee", "item-cells", "reading", "updater", "bridge-setup", "runtime"]) {
       Services.scriptloader.loadSubScript(rootURI + "src/" + name + ".js", globalThis);
+      if (Date.now() - heldFrom < 8) continue;
+      await breathe();
+      if (over()) return;
+      heldFrom = Date.now();
     }
     // The text extraction for the reader panel. Optional at load time: without it the panel
     // falls back to Zotero's plain-text index (no positions, so no highlight on the page).
     try { Services.scriptloader.loadSubScript(rootURI + "src/paper-text.js", globalThis); }
-    catch (error) { Zotero.debug("Style Custom: paper-text not loaded: " + (error && error.message)); }
+    catch (error) { Zotero.debug("Zotelier: paper-text not loaded: " + (error && error.message)); }
+    timings.scripts = Date.now() - startedAt;
+    await breathe();
     const path = PathUtils.join(Zotero.DataDirectory.dir, "style-custom.json");
     let legacy = {};
     try {
@@ -35,57 +77,86 @@ async function startup({ id, version, rootURI }) {
         const file = PathUtils.join(journalDir, name);
         if (!await IOUtils.exists(file)) return null;
         if ((await IOUtils.stat(file)).size > 200 * 1024 * 1024) throw new Error(name + " is too large to read");
-        return JSON.parse(await IOUtils.readUTF8(file));
+        return await inTurns(globalThis.CustomStyleJournals.parsing(await IOUtils.readUTF8(file)));
       } catch (error) { Zotero.logError(error); return null; }
     };
     const journalData = async (localName, shippedName = localName) => {
       const local = await localJournalData(localName);
       if (local) { journalLayers[localName] = "local"; return local; }
       // Zotero 10's HTTP.request throws on jar: URLs (nsIURI.username); a channel reads the packaged file.
-      const shipped = JSON.parse(await Zotero.File.getResourceAsync(rootURI + "data/" + shippedName));
+      const shipped = await inTurns(globalThis.CustomStyleJournals.parsing(await Zotero.File.getResourceAsync(rootURI + "data/" + shippedName)));
       journalLayers[localName] = "shipped";
       return shipped;
     };
-    const catalog = await journalData("if-catalog.json");
+    const catalog = await timed("catalog", () => journalData("if-catalog.json"));
+    await breathe();
     // The registry combines the metric with OpenAlex subject paths. Optional for older
     // builds; missing records stay unknown rather than guessed at.
     try {
-      const registry = await journalData("journal-registry.json");
+      const registry = await timed("registry", () => journalData("journal-registry.json"));
+      await breathe();
       if (registry && globalThis.CustomStyleJournalIdentity) {
-        globalThis.CustomStyleJournalIdentity.loadRegistry(registry);
+        await timed("registryIndex", () => inTurns(globalThis.CustomStyleJournalIdentity.registrySteps(registry)));
       }
-    } catch (error) { Zotero.debug("Style Custom: journal registry not loaded: " + (error && error.message)); }
-    let jcrCatalog = null, jcrCatalogError = null;
-    try {
-      jcrCatalog = globalThis.CustomStyleJCRCategories.create(await journalData("jcr-categories.json", "journal-catalog.json"));
-    } catch (error) {
-      jcrCatalogError = String(error && error.message || error);
-      Zotero.debug("Style Custom: journal category catalog not loaded: " + jcrCatalogError);
-    }
-    customStyle = new globalThis.CustomStyleRuntime({ Zotero, catalog, io: IOUtils, paths: PathUtils,
+    } catch (error) { Zotero.debug("Zotelier: journal registry not loaded: " + (error && error.message)); }
+    /* The table of categories is thirty megabytes of JSON and a hundred of memory, and the one that ships is used by a
+       single page of the panel (저널): it is read when that page is first opened. A reader's own copy names quartiles that
+       stand beside the IF in the list too, so that one is read with the start, as before. */
+    const CATEGORIES = "jcr-categories.json";
+    let categories = null, plugin = null;
+    const loadJCRCatalog = () => categories || (categories = (async () => {
+      try {
+        const table = await timed("categories", () => journalData(CATEGORIES, "journal-catalog.json"));
+        await breathe();
+        plugin.jcrCatalog = await timed("categoriesIndex", () => inTurns(globalThis.CustomStyleJCRCategories.building(table)));
+      } catch (error) {
+        plugin.jcrCatalogError = String(error && error.message || error);
+        journalLayers[CATEGORIES] = null;
+        Zotero.debug("Zotelier: journal category catalog not loaded: " + plugin.jcrCatalogError);
+      }
+      return plugin.jcrCatalog;
+    })());
+    if (over()) return;
+    customStyle = plugin = new globalThis.CustomStyleRuntime({ Zotero, catalog, io: IOUtils, paths: PathUtils,
       model: globalThis.CustomStyleData, marquee: globalThis.CustomStyleMarquee,
       reading: globalThis.CustomStyleReading, legacy,
       storage: {
         async read() {
           if (!await IOUtils.exists(path)) return { schema: 1, items: {} };
-          if ((await IOUtils.stat(path)).size > 50 * 1024 * 1024) throw new Error("Style Custom cache is too large");
+          if ((await IOUtils.stat(path)).size > 50 * 1024 * 1024) throw new Error("Zotelier cache is too large");
           return JSON.parse(await IOUtils.readUTF8(path));
         },
+        takesText: true,   // the store may come as the text it was made into (runtime.flush)
         async write(value) {
-          const encoded=JSON.stringify(value);
-          if(encoded.length>16*1024*1024)throw new Error('Style Custom storage is too large. Remove boards and drafts you no longer use.');
+          const encoded=typeof value==='string'?value:JSON.stringify(value);
+          if(encoded.length>16*1024*1024)throw new Error('Zotelier storage is too large. Remove boards and drafts you no longer use.');
           await IOUtils.writeUTF8(path, encoded, { tmpPath: path + ".tmp" });
         }
       }
     });
-    customStyle.jcrCatalog = jcrCatalog;
-    customStyle.jcrCatalogError = jcrCatalogError;
+    customStyle.jcrCatalog = null;
+    customStyle.jcrCatalogError = null;
+    customStyle.loadJCRCatalog = loadJCRCatalog;
     customStyle.journalLayers = journalLayers;
     customStyle.journalDir = journalDir;
-    customStyle.jcrBrowser = globalThis.CustomStyleJCRBrowser;
-    await customStyle.start({ id, version, rootURI });
+    let ownCategories = false;
+    try { ownCategories = await IOUtils.exists(PathUtils.join(journalDir, CATEGORIES)); } catch (error) { Zotero.logError(error); }
+    if (ownCategories) await loadJCRCatalog();
+    else journalLayers[CATEGORIES] = "shipped";
+    plugin.jcrBrowser = globalThis.CustomStyleJCRBrowser;
+    plugin.chromeRegistered = !!chromeHandle;
+    await breathe();
+    if (over()) return;
+    // Zotero saves a column's width and place under the plugin's id: Style Custom's are taken over before the columns are there.
+    try { await predecessor?.carryColumns(); } catch (error) { Zotero.logError(error); }
+    if (over()) return;
+    await timed("start", () => plugin.start({ id, version, rootURI }));
+    if (over()) return;
     Zotero.StyleCustom = customStyle;
-    for (const window of Zotero.getMainWindows()) customStyle.addWindow(window);
+    await timed("windows", () => { for (const window of Zotero.getMainWindows()) customStyle.addWindow(window); });
+    timings.total = Date.now() - startedAt;
+    customStyle.startupTimings = timings;
+    Zotero.debug("Zotelier: started in " + timings.total + " ms (" + Object.entries(timings).filter(([label]) => label !== "total").map(([label, ms]) => label + " " + ms).join(", ") + ")");
     for (const reader of Zotero.Reader._readers || []) {
       if (reader._window?.location?.href === "chrome://zotero/content/reader.xhtml") customStyle.addWindow(reader._window);
     }
@@ -144,6 +215,14 @@ async function startup({ id, version, rootURI }) {
     throw error;
   }
 }
+// The plugin's own words before the plugin is there: the question about Style Custom is asked in the language chosen.
+function translator(rootURI) {
+  for (const name of ["i18n", "strings"]) Services.scriptloader.loadSubScript(rootURI + "src/" + name + ".js", globalThis);
+  const words = globalThis.CustomStyleI18N;
+  words.load(globalThis.CustomStyleStrings.en);
+  words.use(Zotero.Prefs.get("extensions.style-custom.language", true), Zotero);
+  return text => words.t(text);
+}
 function onMainWindowLoad({ window }) { customStyle?.addWindow(window); }
 function onMainWindowUnload({ window }) { customStyle?.removeWindow(window).catch(error=>Zotero.logError(error)); }
 // Zotero calls this with the reason. On APP_SHUTDOWN the item tree is about to
@@ -152,9 +231,17 @@ function onMainWindowUnload({ window }) { customStyle?.removeWindow(window).catc
 // each quit. The columns are left registered on quit; Zotero removes a plugin's
 // columns itself on disable and uninstall.
 async function shutdown(data, reason) {
+  predecessor?.end();
+  predecessor = null;
+  await halt(reason === 'APP_SHUTDOWN' || reason === 2);
+}
+// All of the above but the watch for Style Custom, which goes on when it is Style Custom that Zotelier makes room for.
+async function halt(keepColumns = false) {
+  starting = null;
   if (readerWindowObserver) { Services.obs.removeObserver(readerWindowObserver, "domwindowopened"); readerWindowObserver = null; }
   const runtime = customStyle;
   customStyle = null;
   if (Zotero.StyleCustom === runtime) delete Zotero.StyleCustom;
-  await runtime?.stop({ keepColumns: reason === 'APP_SHUTDOWN' || reason === 2 });
+  await runtime?.stop({ keepColumns });
+  if (chromeHandle) { try { chromeHandle.destruct(); } catch (error) { Zotero.logError(error); } chromeHandle = null; }
 }

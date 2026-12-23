@@ -137,11 +137,24 @@
 
   const EXTENSION = /\.([a-z0-9]{1,5})$/i;
 
+  /* The name a file of the archive is given on the disk. An archive made on a Mac or on Linux may hold
+     "Table S1: rates.xlsx" or "what is this?.pdf": Windows has no such names, and one of them stopped the whole archive
+     (a colon is worse: the bytes go where no list shows them). The characters it refuses are written _, a full stop or a
+     space at the end goes, and the names it keeps for devices (CON, NUL, COM1) get a _ in front. The same on every
+     system, so a library shared between two of them holds one name. */
+  function fileName(base) {
+    let name = text(base).replace(/[\u0000-\u001f\\/:*?"<>|]+/g, '_').replace(/[. ]+$/, '');
+    if (/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(name)) name = '_' + name;
+    if (name.length > 180) { const extension = (EXTENSION.exec(name) || [''])[0]; name = name.slice(0, 180 - extension.length) + extension; }
+    return name || '_';
+  }
+
   function classifyEntries(names, {pdfOnly = false} = {}) {
-    const seen = new Set();
+    const seen = new Set(), written = new Set();
     const kept = [];
     for (const raw of Array.isArray(names) ? names : []) {
-      const name = text(raw);
+      // The archive's own spelling is kept for reading it; some Windows tools write a folder with a backslash.
+      const entry = String(raw ?? ''), name = text(entry).replace(/\\/g, '/');
       if (!name || name.endsWith('/') || JUNK.test(name)) continue;
       const base = name.slice(name.lastIndexOf('/') + 1);
       // A parent directory named "supplementary" is evidence too, but only the
@@ -149,12 +162,16 @@
       const folder = name.slice(0, name.lastIndexOf('/') + 1);
       if (!base || BODY.test(base)) continue;
       if (!looksSupplementary(base) && !SPELLED.test(folder)) continue;
-      const extension = (EXTENSION.exec(base) || [, ''])[1].toLowerCase();
+      const extension = (EXTENSION.exec(fileName(base)) || [, ''])[1].toLowerCase();
       if (pdfOnly && extension !== 'pdf') continue;
       const key = base.toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);
-      kept.push({entry: name, name: base, extension});
+      // Two names that come out as one on the disk are both kept.
+      let onDisk = fileName(base);
+      for (let n = 2; written.has(onDisk.toLowerCase()); n++) onDisk = fileName(base).replace(/(\.[a-z0-9]{1,5})?$/i, found => ` (${n})${found}`);
+      written.add(onDisk.toLowerCase());
+      kept.push({entry, name: onDisk, extension});
     }
     return kept;
   }
@@ -174,7 +191,7 @@
     return message ? text(message[1]) : 'Not a zip archive';
   }
 
-  const api = {REST, searchURL, pickArticle, supplementaryURL, classifyEntries, attachmentTitle, bareDOI, looksSupplementary, readArchiveError};
+  const api = {REST, searchURL, pickArticle, supplementaryURL, classifyEntries, attachmentTitle, fileName, bareDOI, looksSupplementary, readArchiveError};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.CustomStyleSupplementary = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

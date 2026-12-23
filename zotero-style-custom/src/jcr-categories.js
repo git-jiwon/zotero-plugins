@@ -165,28 +165,33 @@
     return source;
   }
 
-  function create(payload) {
+  function create(payload) { for (const work = building(payload);;) { const step = work.next(); if (step.done) return step.value; } }
+  // The catalogue, some rows at a time (a generator; the last step gives it): ninety thousand journals are checked and copied.
+  function* building(payload) {
     object(payload, 'payload');
     if (payload.schemaVersion !== 1) invalid('schemaVersion', 'unsupported schema');
     const source = sourceOf(payload.source), groupIndex = new Map(), categoryIndex = new Map(), journalIndex = new Map();
-    function records(section, index, normalize) {
+    function* records(section, index, normalize) {
       if (!Array.isArray(payload[section])) invalid(section, 'expected an array');
-      return payload[section].map((input, position) => {
+      const rows = [];
+      for (const [position, input] of payload[section].entries()) {
         const path = section + '[' + position + ']', row = copy(object(input, path), path);
         row.key = label(row.key, path + '.key');
         if (index.has(row.key)) invalid(path + '.key', 'duplicate key');
         normalize(row, path);
-        index.set(row.key, row);
-        return row;
-      });
+        // Nothing changes a row after this: closed here, the whole need not be walked again in one piece at the end.
+        index.set(row.key, freeze(row));
+        if (rows.push(row) % 50 === 0) yield;
+      }
+      return rows;
     }
-    const groups = records('groups', groupIndex, (row, path) => {
+    const groups = yield* records('groups', groupIndex, (row, path) => {
       row.name = label(row.name, path + '.name');
       if (row.key !== row.name) invalid(path + '.key', 'group keys must equal the exact captured name');
       row.categoryKeys = strings(row.categoryKeys, path + '.categoryKeys');
       for (const field of ['categoryCount', 'journalCount', 'citableItems']) row[field] = number(row[field], path + '.' + field, true);
     });
-    const categories = records('categories', categoryIndex, (row, path) => {
+    const categories = yield* records('categories', categoryIndex, (row, path) => {
       row.name = label(row.name, path + '.name');
       if (row.key !== row.name) invalid(path + '.key', 'category keys must equal the exact captured name');
       row.groupKeys = strings(row.groupKeys, path + '.groupKeys');
@@ -194,7 +199,7 @@
       for (const field of ['journalCount', 'citableItems', 'totalCitations']) row[field] = number(row[field], path + '.' + field, true);
       metric(row, 'medianJIF', path);
     });
-    const journals = records('journals', journalIndex, (row, path) => {
+    const journals = yield* records('journals', journalIndex, (row, path) => {
       row.title = label(row.title, path + '.title');
       if (row.abbreviation != null && typeof row.abbreviation !== 'string') invalid(path + '.abbreviation', 'expected text or null');
       row.abbreviation = row.abbreviation ?? null;
@@ -221,6 +226,7 @@
       const hasMetrics = row.jif !== null || (row.categoryMetrics || []).some(entry => [entry.rank, entry.quartile, entry.percentile].some(value => value !== null));
       if (hasMetrics && row.year !== null && source.metricYear !== null && row.year !== source.metricYear) invalid(path + '.year', 'metric year differs from the captured JCR dataset');
     });
+    yield;
     const byGroup = new Map(groups.map(group => [group.key, []]));
     const byCategory = new Map(categories.map(category => [category.key, []]));
     for (const group of groups) {
@@ -242,11 +248,13 @@
         if (!group.categoryKeys.includes(category.key)) invalid('categories.' + category.key, 'group membership is not reciprocal: ' + key);
       }
     }
+    let placed = 0;
     for (const journal of journals) {
       for (const key of journal.categoryKeys) {
         if (!categoryIndex.has(key)) invalid('journals.' + journal.key + '.categoryKeys', 'unknown category: ' + key);
         byCategory.get(key).push(journal);
       }
+      if (++placed % 2000 === 0) yield;
     }
     for (const category of categories) {
       const count = byCategory.get(category.key).length;
@@ -254,24 +262,33 @@
         invalid('categories.' + category.key + '.journalCount', 'captured journal coverage disagrees with the official count');
       }
     }
+    yield;
     // Multi-category journals cannot be counted by summing category totals.
     // Keep the official group counts untouched and check only observed excess.
     for (const group of groups) {
-      const observed = new Set(byGroup.get(group.key).flatMap(category => byCategory.get(category.key))).size;
-      if (group.journalCount !== null && observed > group.journalCount) invalid('groups.' + group.key + '.journalCount', 'observed journals exceed the official count');
+      if (group.journalCount === null) continue;
+      const observed = new Set();
+      for (const category of byGroup.get(group.key)) {
+        for (const journal of byCategory.get(category.key)) observed.add(journal);
+        yield;
+      }
+      if (observed.size > group.journalCount) invalid('groups.' + group.key + '.journalCount', 'observed journals exceed the official count');
     }
-    const empty = Object.freeze([]);
-    const coverage = new Map(categories.map(category => {
-      const observed = byCategory.get(category.key);
-      const contexts = journal => (journal.categoryMetrics || []).filter(entry => entry.categoryKey === category.key);
+    const empty = Object.freeze([]), coverage = new Map();
+    for (const category of categories) {
+      const observed = byCategory.get(category.key), having = {metric: 0, rank: 0, quartile: 0, percentile: 0};
+      for (const journal of observed) {
+        const contexts = (journal.categoryMetrics || empty).filter(entry => entry.categoryKey === category.key);
+        if (contexts.length) having.metric++;
+        for (const field of ['rank', 'quartile', 'percentile']) if (contexts.some(entry => entry[field] !== null)) having[field]++;
+      }
       const countMatches = category.journalCount !== null && observed.length === category.journalCount;
-      return [category.key, Object.freeze({categoryKey: category.key, officialJournalCount: category.journalCount,
-        observedJournalCount: observed.length, metricJournalCount: observed.filter(journal => contexts(journal).length).length,
-        rankedJournalCount: observed.filter(journal => contexts(journal).some(entry => entry.rank !== null)).length,
-        quartileJournalCount: observed.filter(journal => contexts(journal).some(entry => entry.quartile !== null)).length,
-        percentileJournalCount: observed.filter(journal => contexts(journal).some(entry => entry.percentile !== null)).length,
-        countMatches, membershipComplete: source.complete.journals && countMatches})];
-    }));
+      coverage.set(category.key, Object.freeze({categoryKey: category.key, officialJournalCount: category.journalCount,
+        observedJournalCount: observed.length, metricJournalCount: having.metric, rankedJournalCount: having.rank,
+        quartileJournalCount: having.quartile, percentileJournalCount: having.percentile,
+        countMatches, membershipComplete: source.complete.journals && countMatches}));
+      yield;
+    }
     freeze(source); freeze(groups); freeze(categories); freeze(journals);
     for (const values of byGroup.values()) freeze(values);
     for (const values of byCategory.values()) freeze(values);
@@ -283,7 +300,7 @@
       categoryCoverage: key => coverage.get(key) || null});
   }
 
-  const api = {create};
+  const api = {create, building};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.CustomStyleJCRCategories = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

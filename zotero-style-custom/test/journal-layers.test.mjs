@@ -47,7 +47,7 @@ function fixture({layers = {}, dir = '/fixture/style-custom-journals', catalog =
   runtime.journalIdentity.loadRegistry({subjects: [], journals: [{title: 'Journal of Fixtures'}, {title: 'Quarterly of Nothing'}, {title: 'Third Title'}]});
   runtime.jcrCatalog = {journals: [{key: 'a'}, {key: 'b'}, {key: 'c'}, {key: 'd'}]};
   return {runtime, Z, io, revealed, launched, made, columns,
-    start: () => runtime.start({id: 'style-custom@sungjaeyoon.dev', version: '0.52.0', rootURI: 'file:///plugin/'})};
+    start: () => runtime.start({id: 'zotelier@git-jiwon.github.io', version: '0.52.0', rootURI: 'file:///plugin/'})};
 }
 
 test('the runtime says, per table, whether the figures came from the reader\'s folder or the archive', () => {
@@ -114,10 +114,13 @@ test('the button that reveals the folder says it opens something, so the self-ch
   assert.ok(button);
   assert.equal(button.getAttribute('data-opens'), 'external');
   assert.equal(Schema.schema.settings.find(row => row.key === 'open-journal-folder').opens, 'external');
-  // No other action in the pane opens anything outside Zotero, so none of the
-  // rest may claim the marker and be skipped for free.
+  // Only the actions that start something outside Zotero claim the marker: this
+  // folder, and the AI bridge's installer and sign-in windows (Windows
+  // PowerShell; install.sh and Terminal on macOS). None of the rest may
+  // claim it and be skipped for free.
   const marked = [...document.querySelectorAll('[data-setting] button[data-opens]')].map(b => b.closest('[data-setting]').dataset.setting);
-  assert.deepEqual(marked, ['open-journal-folder']);
+  assert.deepEqual(marked, ['open-journal-folder', 'bridge-setup', 'bridge-login-claude', 'bridge-login-codex', 'bridge-check', 'bridge-remove']);
+  for (const key of marked.slice(1)) assert.deepEqual(Schema.schema.settings.find(row => row.key === key).platform, ['windows', 'mac'], key + ' is a row of Windows and macOS');
   pane.destroy();
   await f.runtime.stop();
 });

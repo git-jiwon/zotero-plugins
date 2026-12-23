@@ -17,6 +17,25 @@ var ZotPoPI18N = (function () {
 			windowTitle: "ZotPoP — Find papers and add them to your library",
 			menuLabel: "ZotPoP — Find papers…",
 			toolbarTip: "ZotPoP — Find papers and add them to your library",
+			toolbarButtonTip: "ZotPoP — Find papers. With one paper selected, the tab opens on that paper.",
+			itemMenuOpen: "Show in ZotPoP",
+			itemMenuPdf: "Find PDF with ZotPoP",
+			pdfButtonTip: "ZotPoP — Fetch the PDFs of the selected papers and attach them, without opening the search",
+			pdfButtonNothing: "Select a paper in the list first.",
+			pdfMenuHeadline: "ZotPoP · PDF",
+			pdfMenuWorking: n => `Looking for ${groupDigits(n)} ${isOne(n) ? "PDF" : "PDFs"}…`,
+			pdfMenuBusy: "ZotPoP is still fetching PDFs. Try again when it is done.",
+			pdfMenuDone: (got, had, none, denied, login) => [
+				got && `${groupDigits(got)} ${isOne(got) ? "PDF" : "PDFs"} attached`,
+				had && `${groupDigits(had)} already had one`,
+				none && `${groupDigits(none)} not found`,
+				denied && `${groupDigits(denied)} in a library you cannot edit`,
+				login && `${groupDigits(login)} need the library sign-in`
+			].filter(Boolean).join(" · ") || "No paper to look up.",
+			pdfMenuLogin: n => `Sign in to the library in the window that opened. Once the sign-in is seen, or the window is closed, ${isOne(n) ? "that PDF is" : "those PDFs are"} fetched again.`,
+			pdfMenuRetrying: n => `Fetching ${groupDigits(n)} ${isOne(n) ? "PDF" : "PDFs"} again…`,
+			pdfMenuRetryNow: "Fetch now",
+			noticeClose: "Close",
 
 			searchMode: "Search mode", modePapers: "Paper search", modeAuthors: "Author search",
 			authorProvider: "Author registry", authorScholarInput: "Author name or Scholar profile URL / ID", authorOrcidInput: "ORCID iD, URL or name",
@@ -277,13 +296,13 @@ var ZotPoPI18N = (function () {
 			pinGone: "The saved result is gone; run the search again",
 			optQueue: "Add to reading queue",
 			optQueueShort: "Reading queue",
-			optQueueTip: "After a paper is added, put it in Style Custom's reading queue (also for papers already in the library).",
+			optQueueTip: "After a paper is added, put it in Zotelier's reading queue (also for papers already in the library).",
 			dAddQueue: "Add and queue to read",
 			dQueue: "Queue to read",
 			dQueued: "In reading queue",
 			queueReason: q => `ZotPoP search: ${q}`,
 			queuedN: n => `${groupDigits(n)} in reading queue`,
-			queueFailed: "Could not put them in the reading queue. Check that Style Custom is installed and enabled, then try again.",
+			queueFailed: "Could not put them in the reading queue. Check that Zotelier is installed and enabled, then try again.",
 			optTrNote: "Keep translated abstract as a note",
 			optTrNoteShort: "Translation note",
 			optTrNoteTip: "A child note \"Translated abstract (language)\" is added for papers whose abstract you translated here.",
@@ -296,7 +315,7 @@ var ZotPoPI18N = (function () {
 			retractedTip: "OpenAlex, PubMed or Europe PMC lists this paper as retracted. Read the retraction notice (on the publisher's page for its DOI) before relying on it.",
 			sigCitedByMine: n => (isOne(n) ? "1 of my papers cites" : groupDigits(n) + " of my papers cite") + " this",
 			sigCitesMine: n => "This cites " + groupDigits(n) + " of my papers",
-			sigCitedByMineTip: "From the references Style Custom stored for your library.",
+			sigCitedByMineTip: "From the references Zotelier stored for your library.",
 			sigCitesMineTip: "This paper's reference list (one OpenAlex request) matched against your library.",
 			sigChecking: "Checking references\u2026",
 			sigFollowed: names => "Followed author: " + names,
@@ -304,10 +323,10 @@ var ZotPoPI18N = (function () {
 			sigShowInLibrary: "Show in library",
 			watchAuthor: "Follow author",
 			watchAuthorOn: "Following",
-			watchAuthorTip: name => "Follow " + name + " in Style Custom. Their existing papers are marked as seen.",
+			watchAuthorTip: name => "Follow " + name + " in Zotelier. Their existing papers are marked as seen.",
 			watchAuthorOnTip: name => name + " is on your followed-author list.",
 			watchAuthorDone: name => "Following " + name,
-			watchAuthorFail: msg => `Could not follow the author (${msg}). Check that Style Custom is enabled, then try again.`,
+			watchAuthorFail: msg => `Could not follow the author (${msg}). Check that Zotelier is enabled, then try again.`,
 			importBtn: "Add to Zotero",
 
 			ready: "Ready.",
@@ -474,7 +493,7 @@ var ZotPoPI18N = (function () {
 			readDone: "Read",
 			readReading: "Reading",
 			readUnread: "Unread",
-			readStateTip: "Reading state from Style Custom",
+			readStateTip: "Reading state from Zotelier",
 			metricsUnknown: (n, total) => isOne(total) ? `${groupDigits(n)} of 1 paper has no citation count; it is left out of citations per paper, not counted as zero.` : `${groupDigits(n)} of ${plural(total, "paper")} ${isOne(n) ? "has" : "have"} no citation count; ${isOne(n) ? "it is" : "they are"} left out of citations per paper, not counted as zero.`,
 			metricsBasisLabel: "Which index the statistics use",
 			metricsBasisMax: "Highest per paper", metricsBasisMaxShort: "Highest",
@@ -536,8 +555,9 @@ var ZotPoPI18N = (function () {
 			prefProxyIntro: "PDFs your institution subscribes to need a proxy. Free open-access copies are tried first; the proxy is only used when those fail.",
 			prefProxyLabel: "Proxy URL prefix:",
 			prefProxyPreset: "Yonsei preset",
+			prefProxyPresetGnu: "Gyeongsang (GNU) preset",
 			prefProxyClear: "Clear",
-			prefProxyNote1: "The paper URL is appended to this prefix. Use %URL% to place it somewhere else, percent-encoded. Another campus EZproxy usually looks like https://login.ezproxy.example.edu/login?url=",
+			prefProxyNote1: "The paper URL is appended to this prefix. Use %URL% to place it somewhere else, percent-encoded. Another campus EZproxy usually looks like https://login.ezproxy.example.edu/login?url= and a rewriting proxy like https://libproxy.example.ac.kr/_Lib_Proxy_Url/ (an address copied from a bookmarklet, with its '+location.href tail, is understood as well).",
 			prefProxyNote2: "Automatic download only works when Zotero itself holds the proxy login session. If it fails, right-click the paper and choose Open via library, then drag the PDF into Zotero.",
 			prefNotesTitle: "Notes",
 			prefNoteScholar: "Google Scholar uses Publish or Perish when its search tool is installed. If it is unavailable, ZotPoP uses experimental web retrieval.",
@@ -548,6 +568,7 @@ var ZotPoPI18N = (function () {
 			loginClose: "Close",
 			loginChecking: "Checking…",
 			loginOk: "Signed in. Automatic downloads through the proxy should work now.",
+			loginFetching: "Signed in. The PDFs that were waiting are being fetched again; this window can be closed.",
 			loginNotYet: "Still signed out — the proxy returned its login page. Sign in above, then check again.",
 			loginCheckFailed: msg => `Could not check the session (${msg}). Check the network, then press Check session again.`,
 			scholarSessionTitle: "ZotPoP — Google Scholar",
@@ -570,7 +591,21 @@ var ZotPoPI18N = (function () {
 			updateStatusDeferred: v => v + " is ready; it is installed once the search window is closed",
 			updateStatusError: msg => `Check failed (${msg}). Press Check now to try again.`,
 			loginOpen: "Library sign-in…",
-			loginNeeded: "The library proxy returned its login page. Use Settings → ZotPoP → Library sign-in, then retry.",
+			loginCarrying: "Passing the library sign-in on to the proxy…",
+			loginAlready: "Already signed in. Automatic downloads through the proxy work, and this window can be closed.",
+			loginWaiting: "Sign in to the library above. If you are already signed in there, this window confirms it by itself in a moment.",
+			loginCarryFailed: "The library did not pass your sign-in on to the proxy. Check that the page above shows you signed in, then press Check session again; if it stays like this, press Copy diagnostics.",
+			loginBack: "Back",
+			loginReload: "Reload",
+			loginReport: "Copy diagnostics",
+			loginReportTip: "Copies what this window saw to the clipboard: the session check, the cookie names (never a value) and the last PDF attempts. Addresses are shortened.",
+			loginReportCopied: "Diagnostics copied to the clipboard.",
+			loginReportFailed: msg => `Could not copy the diagnostics (${msg}). Press Copy diagnostics again.`,
+			loginOpenedInViewer: "The page could not be shown in this window, so it was opened in Zotero's own viewer. Sign in there, then press Check session here.",
+			loginNeeded: n => `The library proxy asked for a sign-in, so ${groupDigits(n)} subscribed ${isOne(n) ? "PDF was" : "PDFs were"} not downloaded. Sign in to the library; closing that window fetches ${isOne(n) ? "it" : "them"}.`,
+			pdfFetching: (i, n, title) => `Fetching PDF ${groupDigits(i)}/${groupDigits(n)}: ${title}`,
+			statusPdfFetching: "Fetching PDF…",
+			pdfFetchDone: (got, n) => `Done: ${groupDigits(got)} of ${groupDigits(n)} ${isOne(n) ? "PDF" : "PDFs"} fetched.`,
 			columnReset: "Column width reset.",
 			openAlexQuota: "OpenAlex daily budget is used up. Without a key it allows only about ten searches a day. Add a free OpenAlex API key in Settings → ZotPoP to raise it roughly a hundredfold, or switch source to Crossref, Europe PMC or PubMed, which have no budget.",
 			prefOpenAlexKey: "OpenAlex API key (free, strongly recommended):",
@@ -743,6 +778,25 @@ var ZotPoPI18N = (function () {
 			windowTitle: "ZotPoP — 논문 찾아서 라이브러리에 넣기",
 			menuLabel: "ZotPoP — 논문 찾기…",
 			toolbarTip: "ZotPoP — 논문 찾아서 라이브러리에 넣기",
+			toolbarButtonTip: "ZotPoP — 논문 찾기. 논문 하나를 선택하고 누르면 그 논문으로 엽니다.",
+			itemMenuOpen: "ZotPoP에서 이 논문 보기",
+			itemMenuPdf: "ZotPoP으로 PDF 받기",
+			pdfButtonTip: "ZotPoP — 선택한 논문의 PDF를 찾아 바로 붙입니다(검색 창은 열지 않음)",
+			pdfButtonNothing: "목록에서 논문을 먼저 선택하세요.",
+			pdfMenuHeadline: "ZotPoP · PDF",
+			pdfMenuWorking: n => `PDF ${groupDigits(n)}편 찾는 중…`,
+			pdfMenuBusy: "ZotPoP이 PDF를 받는 중입니다. 끝난 뒤 다시 시도하세요.",
+			pdfMenuDone: (got, had, none, denied, login) => [
+				got && `PDF ${groupDigits(got)}편 받음`,
+				had && `이미 있음 ${groupDigits(had)}편`,
+				none && `찾지 못함 ${groupDigits(none)}편`,
+				denied && `편집 권한 없음 ${groupDigits(denied)}편`,
+				login && `도서관 로그인 필요 ${groupDigits(login)}편`
+			].filter(Boolean).join(" · ") || "찾을 논문이 없습니다.",
+			pdfMenuLogin: n => `열린 창에서 도서관에 로그인하세요. 로그인이 확인되거나 창을 닫으면 PDF ${groupDigits(n)}편을 다시 받습니다.`,
+			pdfMenuRetrying: n => `PDF ${groupDigits(n)}편 다시 받는 중…`,
+			pdfMenuRetryNow: "지금 다시 받기",
+			noticeClose: "닫기",
 
 			searchMode: "검색 모드", modePapers: "논문 검색", modeAuthors: "저자 검색",
 			authorProvider: "저자 서비스", authorScholarInput: "저자 이름 또는 Scholar 프로필 URL 또는 ID", authorOrcidInput: "ORCID iD, URL 또는 이름",
@@ -1003,13 +1057,13 @@ var ZotPoPI18N = (function () {
 			pinGone: "저장된 결과가 없습니다. 검색을 다시 실행하세요",
 			optQueue: "읽기 대기에도 넣기",
 			optQueueShort: "읽기 대기",
-			optQueueTip: "추가한 뒤 Style Custom의 읽기 대기에 넣습니다 (이미 라이브러리에 있는 논문도 포함).",
+			optQueueTip: "추가한 뒤 Zotelier의 읽기 대기에 넣습니다 (이미 라이브러리에 있는 논문도 포함).",
 			dAddQueue: "추가하고 읽기 대기",
 			dQueue: "읽기 대기",
 			dQueued: "읽기 대기 중",
 			queueReason: q => `ZotPoP 검색: ${q}`,
 			queuedN: n => `읽기 대기 ${groupDigits(n)}편`,
-			queueFailed: "읽기 대기에 넣지 못했습니다. Style Custom이 설치되어 켜져 있는지 확인한 뒤 다시 시도하세요.",
+			queueFailed: "읽기 대기에 넣지 못했습니다. Zotelier가 설치되어 켜져 있는지 확인한 뒤 다시 시도하세요.",
 			optTrNote: "번역한 초록을 메모로 보관",
 			optTrNoteShort: "번역 메모",
 			optTrNoteTip: "여기서 초록을 번역한 논문에는 \"번역된 초록 (언어)\" 하위 메모가 추가됩니다.",
@@ -1022,7 +1076,7 @@ var ZotPoPI18N = (function () {
 			retractedTip: "OpenAlex, PubMed 또는 Europe PMC가 철회된 논문으로 표시했습니다. 인용하기 전에 DOI의 출판사 페이지에서 철회 공지를 확인하세요.",
 			sigCitedByMine: n => "내 논문 " + groupDigits(n) + "편이 이 논문을 인용",
 			sigCitesMine: n => "이 논문이 내 논문 " + groupDigits(n) + "편을 인용",
-			sigCitedByMineTip: "Style Custom이 내 라이브러리에 저장해 둔 참고문헌 기준입니다.",
+			sigCitedByMineTip: "Zotelier가 내 라이브러리에 저장해 둔 참고문헌 기준입니다.",
 			sigCitesMineTip: "이 논문의 참고문헌 목록(OpenAlex 요청 1회)을 내 라이브러리와 대조했습니다.",
 			sigChecking: "참고문헌 확인 중\u2026",
 			sigFollowed: names => "관심 저자 참여: " + names,
@@ -1030,10 +1084,10 @@ var ZotPoPI18N = (function () {
 			sigShowInLibrary: "라이브러리에서 보기",
 			watchAuthor: "관심 저자로 추가",
 			watchAuthorOn: "관심 저자",
-			watchAuthorTip: name => name + " 저자를 Style Custom 관심 저자로 추가합니다. 이미 나온 논문은 본 것으로 처리합니다.",
+			watchAuthorTip: name => name + " 저자를 Zotelier 관심 저자로 추가합니다. 이미 나온 논문은 본 것으로 처리합니다.",
 			watchAuthorOnTip: name => name + " 저자는 관심 저자입니다.",
 			watchAuthorDone: name => name + " 저자를 관심 저자로 추가했습니다",
-			watchAuthorFail: msg => `관심 저자로 추가하지 못했습니다(${msg}). Style Custom이 켜져 있는지 확인한 뒤 다시 시도하세요.`,
+			watchAuthorFail: msg => `관심 저자로 추가하지 못했습니다(${msg}). Zotelier가 켜져 있는지 확인한 뒤 다시 시도하세요.`,
 			importBtn: "Zotero에 추가",
 
 			ready: "준비됨.",
@@ -1200,7 +1254,7 @@ var ZotPoPI18N = (function () {
 			readDone: "완료",
 			readReading: "읽는 중",
 			readUnread: "안 읽음",
-			readStateTip: "Style Custom 읽기 상태",
+			readStateTip: "Zotelier 읽기 상태",
 			metricsUnknown: (n, total) => `${groupDigits(total)}편 중 ${groupDigits(n)}편은 인용 수가 없어 0으로 세지 않고 논문당 인용에서 뺐습니다.`,
 			metricsBasisLabel: "통계 기준 색인",
 			metricsBasisMax: "논문별 최댓값", metricsBasisMaxShort: "최댓값",
@@ -1262,8 +1316,9 @@ var ZotPoPI18N = (function () {
 			prefProxyIntro: "학교가 구독 중인 저널 PDF는 프록시를 거쳐야 받을 수 있습니다. 무료 공개본을 먼저 시도하고, 실패했을 때만 프록시로 다시 시도합니다.",
 			prefProxyLabel: "프록시 주소 접두사:",
 			prefProxyPreset: "연세대 기본값",
+			prefProxyPresetGnu: "경상국립대 기본값",
 			prefProxyClear: "지우기",
-			prefProxyNote1: "주소 끝에 논문 URL이 그대로 붙습니다. %URL%을 넣으면 그 자리에 인코딩되어 들어갑니다. 다른 학교 EZproxy는 보통 https://login.ezproxy.example.edu/login?url= 형태입니다.",
+			prefProxyNote1: "주소 끝에 논문 URL이 그대로 붙습니다. %URL%을 넣으면 그 자리에 인코딩되어 들어갑니다. 다른 학교 EZproxy는 보통 https://login.ezproxy.example.edu/login?url= 형태이고, 주소를 바꿔 쓰는 프록시는 https://libproxy.example.ac.kr/_Lib_Proxy_Url/ 형태입니다(북마클릿에서 복사한 주소는 끝의 '+location.href 가 붙어 있어도 그대로 인식합니다).",
 			prefProxyNote2: "자동 내려받기는 Zotero가 프록시 로그인 세션을 갖고 있을 때만 됩니다. 실패하면 결과 목록에서 논문을 오른쪽 클릭 → 도서관으로 열기로 브라우저에서 받은 뒤 Zotero로 끌어다 놓으세요.",
 			prefNotesTitle: "참고",
 			prefNoteScholar: "Publish or Perish 검색 도구가 설치돼 있으면 Google Scholar 검색에 사용합니다. 없으면 실험적 웹 검색 경로를 사용합니다.",
@@ -1274,6 +1329,7 @@ var ZotPoPI18N = (function () {
 			loginClose: "닫기",
 			loginChecking: "확인 중…",
 			loginOk: "로그인됨. 이제 프록시를 통한 자동 내려받기가 됩니다.",
+			loginFetching: "로그인됨. 기다리던 PDF를 다시 받고 있습니다. 이 창은 닫아도 됩니다.",
 			loginNotYet: "아직 로그인되지 않았습니다 — 프록시가 로그인 페이지를 돌려줬습니다. 위에서 로그인한 뒤 다시 확인하세요.",
 			loginCheckFailed: msg => `세션을 확인하지 못했습니다(${msg}). 네트워크를 확인한 뒤 세션 확인을 다시 누르세요.`,
 			scholarSessionTitle: "ZotPoP — Google Scholar",
@@ -1296,7 +1352,21 @@ var ZotPoPI18N = (function () {
 			updateStatusDeferred: v => v + " 준비됨. 검색 창을 닫으면 설치됩니다",
 			updateStatusError: msg => `확인하지 못했습니다(${msg}). 지금 확인을 눌러 다시 시도하세요.`,
 			loginOpen: "도서관 로그인…",
-			loginNeeded: "도서관 프록시가 로그인 페이지를 돌려줬습니다. 설정 → ZotPoP → 도서관 로그인에서 로그인한 뒤 다시 시도하세요.",
+			loginCarrying: "도서관 로그인 상태를 프록시에 넘기는 중…",
+			loginAlready: "이미 로그인되어 있습니다. 프록시를 통한 자동 내려받기가 되며, 이 창은 닫아도 됩니다.",
+			loginWaiting: "위 화면에서 도서관에 로그인하세요. 이미 로그인되어 있으면 잠시 뒤 자동으로 확인됩니다.",
+			loginCarryFailed: "도서관 로그인이 프록시로 전달되지 않았습니다. 위 화면이 로그인된 상태인지 확인한 뒤 세션 확인을 다시 누르세요. 계속 이러면 진단 복사를 눌러 주세요.",
+			loginBack: "뒤로",
+			loginReload: "새로 고침",
+			loginReport: "진단 복사",
+			loginReportTip: "이 창이 확인한 내용을 클립보드에 복사합니다. 세션 확인 결과, 쿠키 이름(값은 읽지 않음), 최근 PDF 받기 기록이 들어가며 주소는 줄여서 적습니다.",
+			loginReportCopied: "진단 내용을 클립보드에 복사했습니다.",
+			loginReportFailed: msg => `진단 내용을 복사하지 못했습니다(${msg}). 진단 복사를 다시 눌러 보세요.`,
+			loginOpenedInViewer: "이 창에서 페이지를 열지 못해 Zotero 기본 뷰어로 열었습니다. 그 창에서 로그인한 뒤 여기서 세션 확인을 누르세요.",
+			loginNeeded: n => `도서관 프록시가 로그인을 요구해 구독 PDF ${groupDigits(n)}편을 받지 못했습니다. 도서관 로그인 창에서 로그인하세요. 그 창을 닫으면 PDF를 다시 받습니다.`,
+			pdfFetching: (i, n, title) => `PDF 받는 중 ${groupDigits(i)}/${groupDigits(n)}: ${title}`,
+			statusPdfFetching: "PDF 받는 중…",
+			pdfFetchDone: (got, n) => `완료: PDF ${groupDigits(n)}편 중 ${groupDigits(got)}편 받음.`,
 			columnReset: "열 너비를 초기화했습니다.",
 			openAlexQuota: "OpenAlex 하루 사용량을 모두 썼습니다. 키가 없으면 하루 약 10회 검색까지만 됩니다. 설정 → ZotPoP에서 무료 OpenAlex API 키를 넣으면 한도가 약 100배로 늘어납니다. 또는 예산 제한이 없는 Crossref·Europe PMC·PubMed로 바꾸세요.",
 			prefOpenAlexKey: "OpenAlex API 키 (무료, 권장):",
@@ -1477,12 +1547,23 @@ var ZotPoPI18N = (function () {
 		return "en";
 	}
 
-	function make(locale) {
-		let table = STRINGS[locale] || STRINGS.en;
+	/* ⌘ is the Mac's key. The strings name a shortcut once, with ⌘, and off a Mac the same shortcut is
+	   shown with Ctrl+: on Windows the detail pane said "⌘C copies a citation", a key the keyboard does not
+	   have. The window says which it is ({ mac }); without that, Zotero's own flag decides, and with no
+	   Zotero at all (the tests) the strings stay as written. */
+	function onMac(opts) {
+		if (opts && typeof opts.mac === "boolean") return opts.mac;
+		try { if (typeof Zotero !== "undefined" && Zotero && typeof Zotero.isMac === "boolean") return Zotero.isMac; } catch (e) { /* no Zotero here */ }
+		return true;
+	}
+	const forKeyboard = (value, mac) => mac || typeof value !== "string" ? value : value.replace(/⌘\s?/g, "Ctrl+");
+
+	function make(locale, opts) {
+		let table = STRINGS[locale] || STRINGS.en, mac = onMac(opts);
 		function t(key, ...args) {
 			let v = table[key] !== undefined ? table[key] : STRINGS.en[key];
 			if (v === undefined) return key;
-			return typeof v === "function" ? v(...args) : v;
+			return forKeyboard(typeof v === "function" ? v(...args) : v, mac);
 		}
 		t.locale = locale;
 		return t;

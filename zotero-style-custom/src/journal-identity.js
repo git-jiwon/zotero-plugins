@@ -17,7 +17,8 @@
   'use strict';
 
   const text = value => String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
-  const flat = value => text(value).toLowerCase()
+  // Blanks need no pass of their own: every run of what is neither letter nor digit becomes one.
+  const flat = value => String(value == null ? '' : value).toLowerCase()
     .replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim();
 
   /* One entry per publisher family, in the order they are tested: a longer,
@@ -503,63 +504,108 @@
      flattened title the rules use and by ISSN. Absent under test or before the
      data file loads, every lookup simply misses and the old behaviour stands. */
   let REGISTRY = null, REGISTRY_REVISION = 0;
-  function loadRegistry(payload) {
+  function loadRegistry(payload) { for (const work = registrySteps(payload);;) { const step = work.next(); if (step.done) return step.value; } }
+  /* The registry's tables, some rows at a time (a generator): ninety thousand rows are read at Zotero's start, which goes
+     on between two steps. Lookups answer from the registry before until the last step. */
+  function* registrySteps(payload) {
     const list = Array.isArray(payload) ? payload : (payload && payload.journals) || [];
     /* Each row's subjects are indexes into one table of names, because the
        same two hundred subject names repeat across 22,594 journals. They are
-       unpacked here so nothing downstream has to know how they are stored. */
-    const names = (payload && payload.subjects) || [];
-    const registry = {byExactTitle: new Map(), byTitle: new Map(), byIssn: new Map(), rowKeys: new Map(),
-      rows: [...new Set(list)], size: list.length, subjects: names};
-    const titleCounts = new Map(), usedKeys = new Set();
-    for (const row of registry.rows) titleCounts.set(flat(row.title), (titleCounts.get(flat(row.title)) || 0) + 1);
+       unpacked here so nothing downstream has to know how they are stored;
+       a path that stands on thousands of rows is one object, for all of them. */
+    const names = (payload && payload.subjects) || [], paths = new Map();
+    const pathOf = ([domain, field, subfield]) => {
+      const id = domain + ' ' + field + ' ' + subfield;
+      let path = paths.get(id);
+      if (path === undefined) {
+        path = {domain: names[domain] || '', field: names[field] || '', subfield: names[subfield] || ''};
+        paths.set(id, path = path.domain || path.field || path.subfield ? Object.freeze(path) : null);
+      }
+      return path;
+    };
+    const rows = [...new Set(list)], keys = [];
+    const registry = {byExactTitle: new Map(), byTitle: new Map(), byIssn: new Map(), keys, rows, size: list.length, subjects: names};
+    const titleCounts = new Map(), usedKeys = new Set(), STRIDE = 100;
+    // A row's flattened title is asked for three times; it is worked out once.
+    for (const row of rows) {
+      const key = flat(row.title); titleCounts.set(key, (titleCounts.get(key) || 0) + 1);
+      if (keys.push(key) % STRIDE === 0) yield;
+    }
+    const codeOf = issn => String(issn).toUpperCase().replace(/[-\s]/g, '');
     const indexUnique = (map, key, row) => {
       if (!key) return;
-      if (!map.has(key)) map.set(key, row);
-      else if (map.get(key) !== row) map.set(key, null);
+      const held = map.get(key);
+      if (held === undefined) map.set(key, row);
+      else if (held !== null && held !== row) map.set(key, null);
     };
-    for (const row of list) {
-      if (Array.isArray(row.levels) && row.levels.length && Array.isArray(row.levels[0])) {
-        row.levels = row.levels
-          .map(([domain, field, subfield]) => ({domain: names[domain] || '', field: names[field] || '', subfield: names[subfield] || ''}))
-          .filter(level => level.domain || level.field || level.subfield);
-      }
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i], key = keys[i];
+      if (Array.isArray(row.levels) && row.levels.length && Array.isArray(row.levels[0])) row.levels = row.levels.map(pathOf).filter(Boolean);
       else if (!Array.isArray(row.levels)) row.levels = [];
-      const key = flat(row.title);
-      const codes = [...new Set((row.issns || []).map(code => String(code).toUpperCase().replace(/[-\s]/g, '')))].sort();
-      const rowKey = titleCounts.get(key) === 1 ? key : 'journal:' + JSON.stringify([exactRegistryTitle(row.title), codes]);
-      if (usedKeys.has(rowKey) && !registry.rowKeys.has(row)) throw new Error('Duplicate journal registry identity: ' + row.title);
-      usedKeys.add(rowKey); registry.rowKeys.set(row, rowKey);
-      indexUnique(registry.byExactTitle, exactRegistryTitle(row.title), row);
+      const exact = exactRegistryTitle(row.title);
+      // The flattened title names the row where no other has it; the title as printed and its ISSNs do where several share it.
+      if (titleCounts.get(key) !== 1) {
+        keys[i] = 'journal:' + JSON.stringify([exact, [...new Set((row.issns || []).map(codeOf))].sort()]);
+        if (usedKeys.has(keys[i])) throw new Error('Duplicate journal registry identity: ' + row.title);
+        usedKeys.add(keys[i]);
+      }
+      indexUnique(registry.byExactTitle, exact, row);
       indexUnique(registry.byTitle, key, row);
-      const abbr = flat(row.abbreviation);
-      indexUnique(registry.byTitle, abbr, row);
-      for (const issn of row.issns || []) if (issn) indexUnique(registry.byIssn, String(issn).toUpperCase().replace(/[-\s]/g, ''), row);
+      if (row.abbreviation) indexUnique(registry.byTitle, flat(row.abbreviation), row);
+      for (const issn of row.issns || []) if (issn) indexUnique(registry.byIssn, codeOf(issn), row);
+      if (i % STRIDE === 0) yield;
     }
     REGISTRY = registry;
     REGISTRY_REVISION++;
     seen.clear();
     return REGISTRY.size;
   }
+  // Which key names a row: asked for by the pages that rank journals, and made when the first of them does.
+  function rowKeys() { return REGISTRY.rowKeys || (REGISTRY.rowKeys = new Map(REGISTRY.rows.map((row, i) => [row, REGISTRY.keys[i]]))); }
+  // The registry's own name for a journal, by whatever spelling it was asked: two spellings with one key are one journal.
+  function registryKey(title) { const row = registryLookup(title); return row ? rowKeys().get(row) || null : null; }
+  const atOnce = work => { for (;;) { const step = work.next(); if (step.done) return step.value; } };
   /* The whole registry in one order -- JIF descending, ties by name -- with
      each row's place in it. The user wants to see where a journal stands
      among all of them, and which journals they do not hold at all, not only
      the 255 in the library. Built once on first use. */
   function registryRanked() {
     if (!REGISTRY) return [];
-    if (!REGISTRY.ranked) {
-      const rows = [...REGISTRY.rows];
-      rows.sort((a, b) => (Number(b.impactFactor) || 0) - (Number(a.impactFactor) || 0) || String(a.title).localeCompare(String(b.title)));
-      REGISTRY.ranked = rows.map((row, index) => ({...row, rank: index + 1, key: REGISTRY.rowKeys.get(row)}));
-      REGISTRY.rankByKey = new Map(REGISTRY.ranked.map(row => [row.key, row.rank]));
-    }
+    if (!REGISTRY.ranked) atOnce(orderSteps(REGISTRY));
     return REGISTRY.ranked;
+  }
+  /* The order, some rows at a time. Journals are put with those of the same
+     figure first, so only a few thousand at most are compared by name in one
+     go; the whole list at once was half a million such comparisons. */
+  function* orderSteps(registry) {
+    if (registry.ranked) return;
+    const {rows, keys} = registry, byFigure = new Map();
+    for (let i = 0; i < rows.length; i++) {
+      const figure = Number(rows[i].impactFactor) || 0, group = byFigure.get(figure);
+      if (group) group.push(i); else byFigure.set(figure, [i]);
+      if (i % 500 === 499) yield;
+    }
+    const ranked = [], rankByKey = new Map();
+    for (const figure of [...byFigure.keys()].sort((a, b) => b - a)) {
+      const group = byFigure.get(figure);
+      if (group.length > 1) group.sort((a, b) => String(rows[a].title).localeCompare(String(rows[b].title)));
+      for (const i of group) {
+        const rank = ranked.push({...rows[i], rank: ranked.length + 1, key: keys[i]});
+        rankByKey.set(keys[i], rank);
+      }
+      yield;
+    }
+    registry.ranked = ranked; registry.rankByKey = rankByKey;
   }
   function registryRank(title) {
     registryRanked(); const row = registryLookup(title);
-    return row && REGISTRY.rankByKey ? (REGISTRY.rankByKey.get(REGISTRY.rowKeys.get(row)) || null) : null;
+    return row && REGISTRY.rankByKey ? (REGISTRY.rankByKey.get(rowKeys().get(row)) || null) : null;
   }
-  function exactRegistryTitle(title) { return String(title || '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase(); }
+  function exactRegistryTitle(title) {
+    const raw = String(title || '');
+    // Plain ASCII is already in normal form.
+    return (/^[\x00-\x7f]*$/.test(raw) ? raw : raw.normalize('NFKC')).trim().replace(/\s+/g, ' ').toLowerCase();
+  }
   /* By title (exact, then flattened, then without a leading "The": "The ISME
      Journal" is filed as "ISME Journal"), and when the title finds nothing, by
      the ISSN the item carries. A string may hold several ISSNs. */
@@ -585,13 +631,32 @@
   }
   /* Local JIF comparisons inside the bundled OpenAlex subject paths. These
      are not official JCR category ranks. Identical displayed JIFs receive a
-     shared competition rank; missing JIFs do not enter the comparison. */
-  function fieldRanks() {
-    if (REGISTRY && REGISTRY.fieldRanks) return REGISTRY.fieldRanks;
-    const ranked = registryRanked();
-    if (!REGISTRY) return new Map();
-    const groups = new Map(), order = new Map();
-    for (const row of ranked) {
+     shared competition rank; missing JIFs do not enter the comparison.
+     Worked out for every journal at once, some rows at a time; what is kept
+     is each journal's groups and its place in them, and the full answer is
+     written out for the journal asked about. */
+  function* fieldSteps(registry) {
+    if (registry.places) return;
+    yield* orderSteps(registry);
+    const groups = new Map(), places = new Map(), named = new Map();
+    const groupOf = (level, name, key, {domain, field}, subfield) => {
+      let group = groups.get(key);
+      if (!group) groups.set(key, group = {path: {level, name, domain, field, subfield, pathKey: key}, of: 0, rank: 0, displayedJIF: null});
+      return group;
+    };
+    // A path that stands on thousands of rows is one object (registrySteps), so its two groups are looked up once.
+    const groupsOf = level => {
+      let own = named.get(level);
+      if (own === undefined) {
+        const [path] = completeLevels([level]);
+        named.set(level, own = path ? [groupOf('subfield', path.subfield, JSON.stringify(['subfield', path.domain, path.field, path.subfield]), path, path.subfield),
+          groupOf('field', path.field, JSON.stringify(['field', path.domain, path.field]), path, '')] : []);
+      }
+      return own;
+    };
+    let n = 0;
+    for (const row of registry.ranked) {
+      if (++n % 200 === 0) yield;
       if (row.impactFactor == null || row.impactFactor === '' || typeof row.impactFactor === 'boolean'
         || !Number.isFinite(Number(row.impactFactor)) || Number(row.impactFactor) < 0) continue;
       const displayedJIF = Number(row.impactFactor).toFixed(1);
@@ -599,42 +664,30 @@
          largest topic first -- and the narrower name before the broader one.
          Sorting instead by how high it stands puts Science under Arts and
          Humanities, where it is third of 3,723 and nobody looks for it. */
-      const mine = new Map();
-      for (const path of completeLevels(row.levels)) {
-        for (const level of ['subfield', 'field']) {
-          const domain = path.domain, field = path.field, subfield = level === 'subfield' ? path.subfield : '';
-          const key = JSON.stringify(level === 'subfield' ? [level, domain, field, subfield] : [level, domain, field]);
-          if (mine.has(key)) continue;
-          mine.set(key, mine.size);
-          let group = groups.get(key);
-          if (!group) groups.set(key, group = {level, name: level === 'subfield' ? subfield : field,
-            domain, field, subfield, pathKey: key, journals: []});
-          group.journals.push({key: row.key, displayedJIF});
-        }
+      const mine = [];
+      for (const level of Array.isArray(row.levels) ? row.levels : []) for (const group of groupsOf(level)) {
+        if (mine.some(place => place.group === group)) continue;
+        // Rows come highest figure first: the place is the one after all met so far, or the last one's where the figure reads the same.
+        group.of++;
+        if (group.displayedJIF !== displayedJIF) { group.displayedJIF = displayedJIF; group.rank = group.of; }
+        mine.push({group, rank: group.rank});
       }
-      if (mine.size) order.set(row.key, mine);
+      if (mine.length) places.set(row.key, mine);
     }
-    const byJournal = new Map();
-    for (const group of groups.values()) {
-      const {journals, ...path} = group, of = journals.length;
-      let previousJIF = null, rank = 0;
-      journals.forEach(({key: journalKey, displayedJIF}, index) => {
-        if (displayedJIF !== previousJIF) rank = index + 1;
-        previousJIF = displayedJIF;
-        const mine = byJournal.get(journalKey) || [];
-        mine.push({...path, rank, of, percentile: Math.max(1, Math.round(rank * 100 / of)),
-          quartile: Math.min(4, Math.max(1, Math.ceil(rank / of * 4))), source: 'openalex', method: 'local-jif', isOfficial: false});
-        byJournal.set(journalKey, mine);
-      });
-    }
-    for (const [journalKey, list] of byJournal) {
-      const ord = order.get(journalKey);
-      list.sort((a, b) => (ord.get(a.pathKey) ?? 99) - (ord.get(b.pathKey) ?? 99));
-    }
-    REGISTRY.fieldRanks = byJournal;
-    return byJournal;
+    registry.fieldRanks = new Map(); registry.places = places;
   }
-  function registryFieldRanks(title) { const all = fieldRanks(), row = registryLookup(title); return row ? all.get(REGISTRY.rowKeys.get(row)) || [] : []; }
+  function* rankSteps() { if (REGISTRY) yield* fieldSteps(REGISTRY); }
+  const registryRanksReady = () => !!(REGISTRY && REGISTRY.places);
+  function registryFieldRanks(title) {
+    if (!REGISTRY) return [];
+    atOnce(fieldSteps(REGISTRY));
+    const key = registryKey(title), places = REGISTRY.places.get(key);
+    if (!places) return [];
+    let list = REGISTRY.fieldRanks.get(key);
+    if (!list) REGISTRY.fieldRanks.set(key, list = places.map(({group: {path, of}, rank}) => ({...path, rank, of, percentile: Math.max(1, Math.round(rank * 100 / of)),
+      quartile: Math.min(4, Math.max(1, Math.ceil(rank / of * 4))), source: 'openalex', method: 'local-jif', isOfficial: false})));
+    return list;
+  }
   // The subjects the registry knows for a journal, by its printed name.
   function registryLevels(title) {
     const row = registryLookup(title);
@@ -649,6 +702,27 @@
       if (!unique.has(key)) unique.set(key, {domain: path[0], field: path[1], subfield: path[2]});
     }
     return [...unique.values()];
+  }
+  /* The same for a row of the registry, in the registry's own path objects: one
+     object on every row that has the path, closed to changes, so a list of all
+     ninety thousand journals can be counted by them. */
+  const COMPLETE = new WeakMap();
+  function completePath(level) {
+    let path = COMPLETE.get(level);
+    if (path === undefined) {
+      const [own] = completeLevels([level]);
+      path = own ? Object.freeze(own) : null;
+      if (Object.isFrozen(level)) COMPLETE.set(level, path);
+    }
+    return path;
+  }
+  function storedLevels(row) {
+    const paths = [];
+    for (const level of Array.isArray(row?.levels) ? row.levels : []) {
+      const path = level && typeof level === 'object' ? completePath(level) : null;
+      if (path && !paths.some(other => other === path || other.domain === path.domain && other.field === path.field && other.subfield === path.subfield)) paths.push(path);
+    }
+    return paths;
   }
   // Display and local ranks share the same bundled classification whenever
   // one is known. A cached profile only supplies missing journal subjects.
@@ -781,7 +855,7 @@
       : {...badge, ink, fill: hsl(h, sat, 93), edge: hsl(h, Math.round(sat * 0.85), 84)};
   }
 
-  const api = {registryFieldRanks, registryLevels, resolveLevels, registryRevision, identify, colours, monogram, abbreviate, derivedHue, natureHue, hexToHsl, hslToHex, contrast, readable, inkOn, badgeInkFor, BADGE_FONT_PX, MIN_CONTRAST, DARK_BG, tonesFor, familyForPublisher, familyInfo, PUBLISHER_FAMILY, loadRegistry, registryLookup, registryByIssn, registryRanked, registryRank, _registrySize: () => (REGISTRY ? REGISTRY.size : 0), FAMILIES, NATURE_TITLES, ABBREVIATIONS, JOURNAL_HUES, JOURNAL_COLOURS, _cacheSize: () => seen.size};
+  const api = {registryFieldRanks, registryKey, registryRanksReady, rankSteps, storedLevels, registryLevels, resolveLevels, registryRevision, identify, colours, monogram, abbreviate, derivedHue, natureHue, hexToHsl, hslToHex, contrast, readable, inkOn, badgeInkFor, BADGE_FONT_PX, MIN_CONTRAST, DARK_BG, tonesFor, familyForPublisher, familyInfo, PUBLISHER_FAMILY, loadRegistry, registrySteps, registryLookup, registryByIssn, registryRanked, registryRank, _registrySize: () => (REGISTRY ? REGISTRY.size : 0), FAMILIES, NATURE_TITLES, ABBREVIATIONS, JOURNAL_HUES, JOURNAL_COLOURS, _cacheSize: () => seen.size};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.CustomStyleJournalIdentity = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

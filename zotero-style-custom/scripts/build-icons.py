@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'content/icons'
 OUT.mkdir(parents=True, exist_ok=True)
 
-SVG = '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Style Custom: a library row marked">
+SVG = '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Zotelier: a library row marked">
   <rect width="128" height="128" rx="28" fill="#2B3240"/>
   <g fill="#FFFFFF" opacity="0.5">
     <circle cx="31" cy="41" r="6"/><circle cx="31" cy="64" r="6"/><circle cx="31" cy="87" r="6"/>

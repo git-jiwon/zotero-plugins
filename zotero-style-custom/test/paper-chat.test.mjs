@@ -204,7 +204,11 @@ test('quick prompts come with the panel\'s own words and say whether they need t
  assert.match(PC.quickPrompt('claim',t).question,/^T:이 논문의 핵심 주장/);
  assert.equal(PC.quickPrompt('figure',t).forcePage,true);assert.equal(PC.quickPrompt('mine',t).mine,true);
  assert.equal(PC.quickPrompt('nope'),null);
- assert.deepEqual(Object.keys(PC.QUICK),['claim','methods','limits','figure','mine']);
+ assert.deepEqual(Object.keys(PC.QUICK),['claim','methods','limits','figure','mine','tldr3','glossary']);
+ // A drawn region has its own standing question: about that page, its caption first, and never a chip.
+ const region=PC.quickPrompt('region',t);
+ assert.match(region.question,/^T:첨부한 그림은/);assert.equal(region.forcePage,true);assert.deepEqual(region.intent,{parts:['caption']});
+ assert.equal(PC.QUICK.region,undefined);assert.equal(PC.QUICK.passage,undefined);
 });
 
 test('a page reference in parentheses becomes a link to that page; numbers elsewhere do not',()=>{
@@ -385,4 +389,10 @@ test('a follow-up keeps the passages the previous answer stood on',()=>{
  assert.ok(picked.some(c=>c.id===fid),'the earlier evidence is still there');
  const quick=PC.chatMessages({question:'How were libraries screened?',history,chunks,language:'English',k:2,intent:{parts:['methods']}}).picked;
  assert.ok(!quick.some(c=>c.id===fid),'a quick prompt starts afresh');
+});
+
+test('a child note numbers what was numbered and goes on counting where the list was broken off; what is placed under the heading is set as it is, and every word of the answer as text',()=>{
+ const html=PC.noteHTML({heading:'Infographic',title:'A <b> title',lead:'<p><img data-attachment-key="ABCD2345"/></p>',text:'## Steps\n1. Heat & hold\n2. **Measure**\n- a side point\n\n3) Repeat\n\n- one\n- two <i>',source:'m1',date:'2026-12-23'});
+ assert.equal(html,'<div><h1>Infographic — A &lt;b&gt; title</h1><p><img data-attachment-key="ABCD2345"/></p><h2>Steps</h2><ol><li>Heat &amp; hold</li><li><strong>Measure</strong></li></ol><ul><li>a side point</li></ul><ol start="3"><li>Repeat</li></ol><ul><li>one</li><li>two &lt;i&gt;</li></ul><p><em>m1 · 2026-12-23</em></p></div>');
+ assert.equal(PC.noteHTML({heading:'H',question:'Why?',text:'Because.'}),'<div><h1>H</h1><p><strong>Q.</strong> Why?</p><p>Because.</p></div>','without one, as before');
 });

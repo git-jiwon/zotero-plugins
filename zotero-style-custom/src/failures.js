@@ -74,7 +74,7 @@
     "Unsupported annotation geometry": "이 주석의 모양은 병합할 수 없습니다.",
     "Invalid annotation geometry": "이 주석의 모양은 병합할 수 없습니다.",
     "No Zotero window is available": "Zotero 창이 열려 있지 않습니다.",
-    "Reading status and rating tags cannot be renamed": "읽기 상태·별점 태그는 이름을 바꿀 수 없습니다.",
+    "Reading status, rating and favourite tags cannot be renamed": "읽기 상태·별점·즐겨찾기(★) 태그는 이름을 바꿀 수 없습니다.",
     "Renamed tag is too long": "새 태그 이름이 너무 깁니다.",
     "Select 2 to 50 annotations": "주석을 2개에서 50개까지 선택하세요.",
     "Select 2\u201350 distinct annotations": "주석을 2개에서 50개까지 선택하세요.",

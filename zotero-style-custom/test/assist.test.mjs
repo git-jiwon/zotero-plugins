@@ -181,8 +181,79 @@ test('with no address in settings, the bridge is found in Application Support an
  assert.equal(JSON.parse(r.options.body).model,'claude','no model in settings: the bridge default, Claude');
  assert.ok(h.reads.includes('/Users/tester/Library/Application Support/StyleCustomBridge/bridge.json'));
  assert.equal(h.api.available(),true);
- assert.deepEqual(h.api.status(),{available:true,source:'bridge',provider:'claude',label:'Claude 계정 (이 Mac)'});
+ assert.deepEqual(h.api.status(),{available:true,source:'bridge',provider:'claude',label:'Claude 계정 (이 컴퓨터)'});
  h.api.stop();
+});
+test('on Windows the bridge is looked for in the home folder, ~/.style-custom-bridge, not in a macOS Library',async()=>{
+ const reads=[],home='C:\\Users\\tester';
+ const paths={homeDir:home,join:(...parts)=>parts.join('\\')};
+ const where=home+'\\.style-custom-bridge\\bridge.json';
+ const io={exists:async p=>(reads.push(p),p===where),readUTF8:async()=>JSON.stringify({port:47823,token:BRIDGE_TOKEN})};
+ const requests=[];
+ const Zotero={isWin:true,isMac:false,debug(){},logError(){},HTTP:{request:async(method,url,options)=>{requests.push({url,options});return {status:200,response:{choices:[{message:{content:'Bridge answer'}}]},getResponseHeader:()=>'claude'};}}};
+ const api=A.create({Zotero,runtime:{pref:()=>''},io,paths});
+ assert.equal(await api.run('summary',{title:'T',abstract:'A'}),'Bridge answer');
+ assert.ok(reads.includes(where));
+ assert.ok(!reads.some(p=>/Library/.test(p)));
+ assert.equal(requests[0].options.headers.Authorization,'Bearer '+BRIDGE_TOKEN);
+ api.stop();
+});
+test('on Windows every message that says what to run names install.ps1 through PowerShell, and macOS keeps install.sh (after the settings\' button, as on Windows)',async()=>{
+ /* install.sh is macOS's (launchctl, ~/Library) and a bare .ps1 stops on Windows' default execution policy, so a
+    Windows message gives the whole command. One Korean key serves both: the command goes in as {0}.
+    On Windows the settings install the bridge, so a message names that button first and the command after it. */
+ const i18n=(await import('../src/i18n.js')).default,strings=(await import('../src/strings.js')).default;
+ const command='powershell -ExecutionPolicy Bypass -File bridge\\install.ps1';
+ assert.equal(A.installCommand({isWin:true,isMac:false}),command);
+ assert.equal(A.installCommand({isMac:true}),'bridge/install.sh','macOS keeps its own installer');
+ assert.equal(A.installCommand(undefined),'bridge/install.sh');
+ const home='C:\\Users\\tester',where=home+'\\.style-custom-bridge\\bridge.json';
+ const paths={homeDir:home,join:(...parts)=>parts.join('\\')};
+ const make=(file,respond)=>{
+  const io={exists:async p=>file!==null&&p===where,readUTF8:async()=>file};
+  const Zotero={isWin:true,isMac:false,debug(){},logError(){},HTTP:{request:async(method,url,options)=>respond(options)}};
+  return A.create({Zotero,runtime:{pref:()=>''},io,paths});
+ };
+ const caught=async call=>{try{await call();}catch(e){return e.message;}assert.fail('should reject');};
+ // No bridge and no address.
+ const none=make(null,()=>assert.fail('nothing is sent'));
+ assert.equal(none.installCommand(),command);
+ const unset=await caught(()=>none.run('translate',{title:'T'}));
+ assert.equal(unset,'설정에서 AI 서버 주소와 모델을 먼저 입력하세요. 이 컴퓨터의 Claude·ChatGPT 계정을 쓰려면 Zotero 설정 → Zotelier → 번역·AI에서 ‘AI 브리지 설치·업데이트’를 누르세요. 직접 설치하려면: '+command);
+ none.stop();
+ // A bridge that refuses, one that is gone, and one too old for a picture.
+ let respond=()=>({status:401,response:{},getResponseHeader:()=>null});
+ const api=make(JSON.stringify({port:47823,token:BRIDGE_TOKEN,version:'1.0.0'}),options=>respond(options));
+ const refused=await caught(()=>api.run('translate',{title:'T'}));
+ respond=()=>{throw new Error('connect ECONNREFUSED');};
+ const gone=await caught(()=>api.run('translate',{title:'T'}));
+ const picture=await caught(()=>api.chat([{role:'user',content:[{type:'text',text:'Q'},{type:'image_url',image_url:{url:'data:image/png;base64,AAAA'}}]}],{stream:false}));
+ api.stop();
+ assert.equal(refused,'AI 브리지가 요청을 거절했습니다. Zotero 설정 → Zotelier → 번역·AI에서 ‘AI 브리지 설치·업데이트’를 다시 누르세요. 직접 설치하려면: '+command);
+ assert.equal(gone,'이 컴퓨터의 AI 브리지가 응답하지 않습니다. Zotero 설정 → Zotelier → 번역·AI에서 ‘AI 브리지 설치·업데이트’를 다시 누르세요. 직접 설치하려면: '+command);
+ assert.equal(picture,'그림을 보내려면 AI 브리지 1.3.0 이상이 필요합니다. Zotero 설정 → Zotelier → 번역·AI에서 ‘AI 브리지 설치·업데이트’를 다시 누르세요. 직접 설치하려면: '+command);
+ for(const message of [unset,refused,gone,picture])assert.doesNotMatch(message,/install\.sh|이 Mac|터미널/);
+ // Each reads whole in English, command and all, through the pattern the panel translates with.
+ i18n.load(strings.en);i18n.use('en-US');
+ assert.equal(i18n.t(unset),'Enter an AI server address and model in the settings first. To use the Claude or ChatGPT account on this computer, press ‘Install or update the AI bridge’ under Zotero Settings → Zotelier → Translate·AI. To install it yourself: '+command);
+ assert.equal(i18n.t(refused),'The AI bridge refused the request. Press ‘Install or update the AI bridge’ again under Zotero Settings → Zotelier → Translate·AI. To install it yourself: '+command);
+ assert.equal(i18n.t(gone),'The AI bridge on this computer is not responding. Press ‘Install or update the AI bridge’ again under Zotero Settings → Zotelier → Translate·AI. To install it yourself: '+command);
+ assert.equal(i18n.t(picture),'Sending a picture needs AI bridge 1.3.0 or later. Press ‘Install or update the AI bridge’ again under Zotero Settings → Zotelier → Translate·AI. To install it yourself: '+command);
+ /* The settings install the bridge on macOS too, so a Mac message names the same button, with install.sh
+    after it; a system with no installer in the settings (Linux) keeps the sentences that send the reader to the
+    plugin folder. */
+ for(const kind of ['noAI','refused','silent','picture']){
+  const mac=A.installAdvice(kind,{isMac:true,isWin:false});
+  assert.equal(mac,A.ADVICE[kind][1].replace('{0}','bridge/install.sh'),kind);assert.match(mac,/AI 브리지 설치·업데이트/,kind);
+  const linux=A.installAdvice(kind,{isLinux:true,isMac:false,isWin:false});
+  assert.match(linux,/플러그인 폴더에서 .*bridge\/install\.sh$/,kind);assert.doesNotMatch(linux,/AI 브리지 설치·업데이트/,kind);
+  assert.equal(A.installAdvice(kind,{isWin:true}),A.ADVICE[kind][1].replace('{0}',command),kind);
+ }
+ assert.equal(A.setupHere({isWin:true}),true);assert.equal(A.setupHere({isMac:true}),true);
+ assert.equal(A.setupHere({isLinux:true}),false);assert.equal(A.setupHere(undefined),false);
+ // The labels say this computer on any system.
+ assert.deepEqual(A.BRIDGE_LABEL,{claude:'Claude 계정 (이 컴퓨터)',codex:'ChatGPT 계정 (이 컴퓨터)'});
+ assert.equal(i18n.t(A.BRIDGE_LABEL.claude),'Claude account (this computer)');
 });
 test('a model name meant for another server is not passed to the bridge; its own names are',async()=>{
  const h=bridgeHarness({aiModel:'gpt-4o-mini'});await h.api.run('translate',{title:'T'});
@@ -210,14 +281,14 @@ test('no bridge.json, or a broken one, means no request and the usual setup mess
 test('the provider label follows the x-bridge-provider header: ChatGPT when the bridge fell back, Claude again after',async()=>{
  const h=bridgeHarness({},{provider:'codex'});
  await h.api.run('translate',{title:'T'});
- assert.equal(h.api.status().label,'ChatGPT 계정 (이 Mac)');assert.equal(h.api.status().provider,'codex');
+ assert.equal(h.api.status().label,'ChatGPT 계정 (이 컴퓨터)');assert.equal(h.api.status().provider,'codex');
  h.setProvider('claude');await h.api.paperSummary({title:'T',abstract:'A',text:'body'});
- assert.equal(h.api.status().label,'Claude 계정 (이 Mac)');
+ assert.equal(h.api.status().label,'Claude 계정 (이 컴퓨터)');
  // A streamed answer: the header is read as soon as it arrives.
  h.respond(options=>{
   const ls={};const xhr={readyState:2,responseText:'',getResponseHeader:n=>/content-type/i.test(n)?'text/event-stream':/x-bridge-provider/i.test(n)?'codex':null,addEventListener:(n,f)=>(ls[n]||=[]).push(f)};
   options.requestObserver(xhr);for(const f of ls.readystatechange||[])f();
-  assert.equal(h.api.status().label,'ChatGPT 계정 (이 Mac)','known before the answer ends');
+  assert.equal(h.api.status().label,'ChatGPT 계정 (이 컴퓨터)','known before the answer ends');
   xhr.readyState=3;xhr.responseText='data: {"choices":[{"delta":{"content":"Hi"}}]}\n\ndata: [DONE]\n\n';for(const f of ls.progress||[])f();
   return {status:200,responseText:xhr.responseText,getResponseHeader:xhr.getResponseHeader};
  });
@@ -225,14 +296,14 @@ test('the provider label follows the x-bridge-provider header: ChatGPT when the 
  assert.equal(await h.api.chat([{role:'user',content:'Q'}]),'Hi');
  h.api.stop();
 });
-test('bridge failures read as what to do on this Mac, and the token is never logged or echoed',async()=>{
+test('bridge failures read as what to do on this computer, and the token is never logged or echoed',async()=>{
  const h=bridgeHarness();
  h.respond(()=>({status:429,response:{error:{message:'Usage limit'}},getResponseHeader:()=>null}));
  await assert.rejects(h.api.run('translate',{title:'T'}),/사용 한도/);
  h.respond(()=>({status:502,response:{},getResponseHeader:()=>null}));
  await assert.rejects(h.api.chat([{role:'user',content:'Q'}],{stream:false}),/로그인/);
  h.respond(()=>({status:401,response:{},getResponseHeader:()=>null}));
- await assert.rejects(h.api.run('translate',{title:'T'}),/install\.sh/);
+ await assert.rejects(h.api.run('translate',{title:'T'}),/플러그인 폴더에서 설치 명령을 다시 실행하세요: bridge\/install\.sh$/);
  h.respond(()=>{throw new Error('connect ECONNREFUSED Authorization: Bearer '+BRIDGE_TOKEN);});
  const errors=[];
  for(const call of [()=>h.api.run('translate',{title:'T'}),()=>h.api.chat([{role:'user',content:'Q'}]),()=>h.api.paperSummary({title:'T',abstract:'A',text:'b'})]){
@@ -246,4 +317,176 @@ test('bridge failures read as what to do on this Mac, and the token is never log
 test('nothing in assist.js that logs touches the token',()=>{
  const src=fs.readFileSync(new URL('../src/assist.js',import.meta.url),'utf8');
  assert.doesNotMatch(src,/(?:debug|log|logError|console\.\w+)\([^)]*token/i,'nothing that logs touches the token');
+});
+
+/* ---- the local model, the reasoning level, pictures, and the reader's standing instructions ---- */
+const bridgeFile=version=>JSON.stringify({port:47823,token:BRIDGE_TOKEN,...(version?{version}:{}),providers:['claude']});
+test('the local model and the reasoning level come from their own settings; the model box still counts on 자동 and under 직접 입력',()=>{
+ const pick=values=>A.bridgeChoice(key=>values[key]);
+ assert.deepEqual(pick({}),{model:'claude',effort:null});
+ assert.deepEqual(pick({aiLocalModel:'opus',aiEffort:'high'}),{model:'opus',effort:'high'});
+ assert.deepEqual(pick({aiLocalModel:'auto',aiModel:'Haiku'}),{model:'haiku',effort:null},'an alias typed before the setting existed');
+ assert.deepEqual(pick({aiLocalModel:'auto',aiModel:'gpt-4o-mini'}),{model:'claude',effort:null},'a name meant for another server is not passed on by itself');
+ assert.deepEqual(pick({aiLocalModel:'sonnet',aiModel:'chatgpt'}),{model:'sonnet',effort:null},'the setting wins over the box');
+ assert.deepEqual(pick({aiLocalModel:'custom',aiModel:'claude-opus-5-5',aiEffort:'max'}),{model:'claude-opus-5-5',effort:'max'});
+ assert.deepEqual(pick({aiLocalModel:'custom',aiModel:'gpt-5.1-codex'}),{model:'gpt-5.1-codex',effort:null});
+ assert.deepEqual(pick({aiLocalModel:'custom',aiModel:'llama3; rm -rf'}),{model:'claude',effort:null},'not a name either CLI takes');
+ assert.deepEqual(pick({aiLocalModel:'custom',aiModel:''}),{model:'claude',effort:null});
+ assert.deepEqual(pick({aiLocalModel:'nonsense',aiEffort:'ultra'}),{model:'claude',effort:null});
+ assert.deepEqual(pick({aiLocalModel:'fable',aiEffort:'XHIGH'}),{model:'fable',effort:'xhigh'});
+ assert.deepEqual(A.bridgeChoice(()=>{throw new Error('no prefs');}),{model:'claude',effort:null},'a pref that cannot be read is the default');
+ assert.deepEqual(A.EFFORTS,['low','medium','high','xhigh','max']);
+ assert.equal(A.versionAtLeast('1.3.0','1.3.0'),true);assert.equal(A.versionAtLeast('1.2.9','1.3.0'),false);assert.equal(A.versionAtLeast('1.10.0','1.3.0'),true);
+ assert.equal(A.versionAtLeast('2.0.0','1.3.0'),true);assert.equal(A.versionAtLeast('','1.3.0'),false);
+ assert.equal(A.bridgeConfig(bridgeFile('1.3.0')).version,'1.3.0');assert.equal(A.bridgeConfig(bridgeFile('')).version,'');
+ assert.equal(A.bridgeConfig(JSON.stringify({port:47823,token:BRIDGE_TOKEN,version:'1.3.0; drop'})).version,'','a version that is not one is none');
+ assert.deepEqual(Object.keys(A.bridgeConfig(bridgeFile('1.3.0'))),['port','token','url'],'what lists a config does not change');
+});
+test('the reasoning level is sent to the bridge only, with the chosen model; an address in the settings never gets it',async()=>{
+ const h=bridgeHarness({aiLocalModel:'opus',aiEffort:'high'},{file:bridgeFile('1.3.0')});
+ await h.api.chat([{role:'user',content:'Q'}],{stream:false});
+ let body=JSON.parse(h.requests[0].options.body);
+ assert.equal(body.model,'opus');assert.equal(body.reasoning_effort,'high');
+ await h.api.run('translate',{title:'T'});
+ body=JSON.parse(h.requests[1].options.body);assert.equal(body.model,'opus');assert.equal(body.reasoning_effort,'high','the short tasks too');
+ await h.api.paperSummary({title:'T',abstract:'A',text:'body'});
+ assert.equal(JSON.parse(h.requests[2].options.body).reasoning_effort,'high');
+ assert.deepEqual(h.api.local(),{model:'opus',effort:'high',version:'1.3.0',current:true,ownLevel:false});
+ h.api.stop();assert.equal(h.api.local(),null,'nothing to say once the plugin is off');
+ const auto=bridgeHarness({},{file:bridgeFile('1.3.0')});await auto.api.chat([{role:'user',content:'Q'}],{stream:false});
+ assert.equal('reasoning_effort' in JSON.parse(auto.requests[0].options.body),false,'자동 sends nothing: each CLI uses its own default');
+ assert.deepEqual(auto.api.local(),{model:'claude',effort:null,version:'1.3.0',current:true,ownLevel:false});auto.api.stop();
+ const direct=harness({aiLocalModel:'opus',aiEffort:'max'});await direct.api.chat([{role:'user',content:'Q'}],{stream:false});
+ body=JSON.parse(direct.requests[0].options.body);
+ assert.equal(body.model,'configured-model');assert.equal('reasoning_effort' in body,false);assert.equal(direct.api.local(),null);direct.api.stop();
+});
+test('a picture goes to an address in the settings and to a bridge that can read one; an older bridge and an oversized picture are refused before anything is sent',async()=>{
+ const picture='data:image/jpeg;base64,'+'QUJD'.repeat(10);
+ const messages=[{role:'system',content:'S'},{role:'user',content:[{type:'image_url',image_url:{url:picture}},{type:'text',text:'What is this?'}]}];
+ const old=bridgeHarness({},{file:bridgeFile('1.2.0')});
+ // The command for this computer only (macOS here; the Windows one is checked with the other Windows messages).
+ await assert.rejects(old.api.chat(messages,{stream:false}),e=>e.own===true&&/1\.3\.0/.test(e.message)&&/설치 명령을 다시 실행하세요: bridge\/install\.sh$/.test(e.message)&&!/install\.ps1/.test(e.message));
+ assert.equal(old.requests.length,0,'an older bridge would drop the picture and answer about a figure it never saw');
+ assert.equal(old.api.local().current,false);
+ assert.equal(await old.api.chat([{role:'user',content:'words only'}],{stream:false}),'Bridge answer','words still go through it');old.api.stop();
+ const unversioned=bridgeHarness({},{file:bridgeFile('')});
+ await assert.rejects(unversioned.api.chat(messages,{stream:false}),/1\.3\.0/);assert.equal(unversioned.requests.length,0);unversioned.api.stop();
+ const now=bridgeHarness({},{file:bridgeFile('1.3.0')});
+ assert.equal(await now.api.chat(messages,{stream:false}),'Bridge answer');
+ assert.deepEqual(JSON.parse(now.requests[0].options.body).messages[1].content,messages[1].content,'the parts reach the bridge as they are');now.api.stop();
+ const direct=harness();assert.equal(await direct.api.chat(messages,{stream:false}),'Result');
+ assert.equal(JSON.parse(direct.requests[0].options.body).messages[1].content[0].image_url.url,picture);
+ const huge=[{role:'user',content:[{type:'image_url',image_url:{url:'data:image/jpeg;base64,'+'A'.repeat(A.MAX_IMAGE_CHARS)}},{type:'text',text:'Q'}]}];
+ await assert.rejects(direct.api.chat(huge,{stream:false}),e=>e.own===true&&/너무 큽니다/.test(e.message));
+ assert.equal(direct.requests.length,1);
+ // The words of a message in parts count toward the length limit; the picture does not.
+ const wordy=[{role:'user',content:[{type:'image_url',image_url:{url:picture}},{type:'text',text:'x'.repeat(120001)}]}];
+ await assert.rejects(direct.api.chat(wordy,{stream:false}),/너무 깁니다/);
+ assert.equal(direct.requests.length,1);
+ direct.api.stop();
+});
+test('the reader\'s standing instructions follow the rules of a conversation and a summary, and stay out of translation and the short tasks',async()=>{
+ const h=harness({aiSystemPrompt:'  Answer formally.  '});
+ await h.api.chat([{role:'system',content:'RULES'},{role:'user',content:'Q'}],{stream:false});
+ let body=JSON.parse(h.requests[0].options.body);
+ assert.match(body.messages[0].content,/^RULES\n\nADDITIONAL INSTRUCTIONS FROM THE READER[^\n]*\nAnswer formally\.$/);
+ assert.equal(body.messages[1].content,'Q');
+ await h.api.chat([{role:'user',content:'Q'}],{stream:false});
+ body=JSON.parse(h.requests[1].options.body);assert.equal(body.messages[0].role,'system','a conversation without rules of its own still gets them');assert.match(body.messages[0].content,/Answer formally\./);
+ await h.api.paperSummary({title:'T',abstract:'A',text:'body'});
+ assert.match(JSON.parse(h.requests[2].options.body).messages[0].content,/Answer formally\.$/);
+ await h.api.translateParagraphs(['One paragraph.'],{language:'Korean'});
+ assert.doesNotMatch(h.requests[3].options.body,/Answer formally/,'a translation is not told how to chat');
+ await h.api.run('translate',{title:'T'});assert.doesNotMatch(h.requests[4].options.body,/Answer formally/);
+ const long=harness({aiSystemPrompt:'x'.repeat(5000)});await long.api.chat([{role:'system',content:'R'},{role:'user',content:'Q'}],{stream:false});
+ assert.ok(JSON.parse(long.requests[0].options.body).messages[0].content.length<2200,'at most 2,000 characters of it are sent');
+ const none=harness();const given=[{role:'system',content:'R'},{role:'user',content:'Q'}];await none.api.chat(given,{stream:false});
+ assert.equal(JSON.parse(none.requests[0].options.body).messages[0].content,'R');assert.equal(given[0].content,'R','the caller\'s messages are not changed');
+ h.api.stop();long.api.stop();none.api.stop();
+});
+
+test('a bridge from 1.4.0 names the ChatGPT models the account may use: asked with the bridge token, kept a minute or until a bridge button, and none from an older bridge or with an address in the settings',async()=>{
+ const listed={object:'list',data:[
+  {id:'claude',object:'model',owned_by:'claude-account'},
+  {id:'chatgpt',object:'model',owned_by:'chatgpt-account'},
+  {id:'gpt-6.3-astra',object:'model',owned_by:'chatgpt-account',name:'GPT-6.3-Astra',reasoning_efforts:['low','medium','high','xhigh','max','ultra']},
+  {id:'GPT-6-Luna',object:'model',owned_by:'chatgpt-account'},
+  {id:'gpt-5 --x',object:'model',owned_by:'chatgpt-account',name:'Bad'},
+  {id:'claude-opus-5-5',object:'model',owned_by:'chatgpt-account'},
+  {id:'llama3',object:'model',owned_by:'chatgpt-account'},
+  {id:'gpt-6.3-astra',object:'model',owned_by:'chatgpt-account',name:'Twice'},
+  {id:'gpt-x',object:'model',owned_by:'chatgpt-account',name:'Line\nbreak'},
+  {id:'o3',object:'model',owned_by:'someone-else'}]};
+ const h=bridgeHarness({},{file:bridgeFile('1.4.0')});
+ h.respond(()=>({status:200,response:listed,getResponseHeader:()=>null}));
+ assert.deepEqual(await h.api.chatgptModels(),[
+  {id:'gpt-6.3-astra',name:'GPT-6.3-Astra',efforts:['low','medium','high','xhigh','max'],defaultEffort:null},
+  {id:'gpt-6-luna',name:'gpt-6-luna',efforts:[],defaultEffort:null},
+  {id:'gpt-x',name:'gpt-x',efforts:[],defaultEffort:null}],'ChatGPT models only, each once, by a name that can be asked for; a name with a line break is shown by its id');
+ const r=h.requests.at(-1);
+ assert.equal(r.method,'GET');assert.equal(r.url,'http://127.0.0.1:47823/v1/models');assert.equal(r.options.headers.Authorization,'Bearer '+BRIDGE_TOKEN);
+ assert.doesNotMatch(JSON.stringify(r.options),/settings-key/,'never the API key from the settings');
+ const n=h.requests.length;await h.api.chatgptModels();assert.equal(h.requests.length,n,'an answer is kept a minute');
+ // A bridge button (install, update, sign-in) ends with refresh(): the next list is asked for again.
+ await h.api.refresh();const m=h.requests.filter(q=>/\/v1\/models$/.test(q.url)).length;
+ await h.api.chatgptModels();assert.equal(h.requests.filter(q=>/\/v1\/models$/.test(q.url)).length,m+1,'read again after refresh()');
+ h.api.stop();assert.deepEqual(await h.api.chatgptModels(),[],'nothing once the plugin is off');
+ // A bridge that did not answer (it was restarting after an update) is asked again the next time.
+ const down=bridgeHarness({},{file:bridgeFile('1.4.0')});let fail=true;
+ down.respond(()=>{if(fail)throw new Error('connection refused');return {status:200,response:listed,getResponseHeader:()=>null};});
+ assert.deepEqual(await down.api.chatgptModels(),[]);fail=false;
+ assert.equal((await down.api.chatgptModels()).length,3);down.api.stop();
+ const refused=bridgeHarness({},{file:bridgeFile('1.4.0')});let code=503;
+ refused.respond(()=>({status:code,response:listed,getResponseHeader:()=>null}));
+ assert.deepEqual(await refused.api.chatgptModels(),[]);code=200;
+ assert.equal((await refused.api.chatgptModels()).length,3,'an error answer is not kept either');refused.api.stop();
+ const old=bridgeHarness({},{file:bridgeFile('1.3.0')});
+ assert.deepEqual(await old.api.chatgptModels(),[]);assert.equal(old.requests.length,0,'a bridge before 1.4.0 lists none and is not asked');old.api.stop();
+ const typed=bridgeHarness({aiEndpoint:'https://example.org/v1/chat/completions'},{file:bridgeFile('1.4.0')});
+ assert.deepEqual(await typed.api.chatgptModels(),[]);assert.equal(typed.requests.length,0,'an address in the settings: no bridge list');typed.api.stop();
+ const none=bridgeHarness({},{file:null});assert.deepEqual(await none.api.chatgptModels(),[]);assert.equal(none.requests.length,0);none.api.stop();
+ // Chosen from that list, the model is asked for by its name, with the level.
+ const pick=bridgeHarness({aiLocalModel:'gpt-6.3-astra',aiEffort:'max'},{file:bridgeFile('1.4.0')});
+ await pick.api.chat([{role:'user',content:'Q'}],{stream:false});
+ assert.equal(JSON.parse(pick.requests.at(-1).options.body).model,'gpt-6.3-astra');
+ assert.equal(JSON.parse(pick.requests.at(-1).options.body).reasoning_effort,'max');pick.api.stop();
+ assert.deepEqual(A.bridgeChoice(k=>({aiLocalModel:'GPT-6.3-Astra'})[k]),{model:'gpt-6.3-astra',effort:null});
+ assert.deepEqual(A.bridgeChoice(k=>({aiLocalModel:'gpt-5 --x'})[k]),{model:'claude',effort:null},'a name that is not one asks for the default');
+ assert.equal(A.BRIDGE_MODELS_FROM,'1.4.0');
+});
+
+test('from bridge 1.5.0 자동 leaves every model its own reasoning level: the request names none, local() says the bridge does so, and the list says each ChatGPT model\'s own level when the bridge gives one it knows',async()=>{
+ assert.equal(A.BRIDGE_OWN_LEVEL_FROM,'1.5.0');
+ const h=bridgeHarness({aiLocalModel:'gpt-6.3-astra'},{file:bridgeFile('1.5.0')});
+ await h.api.chat([{role:'user',content:'Q'}],{stream:false});
+ const body=JSON.parse(h.requests.at(-1).options.body);
+ assert.equal(body.model,'gpt-6.3-astra');assert.equal('reasoning_effort' in body,false,'자동: no level in the request');
+ assert.deepEqual(h.api.local(),{model:'gpt-6.3-astra',effort:null,version:'1.5.0',current:true,ownLevel:true});
+ h.api.stop();
+ const old=bridgeHarness({},{file:bridgeFile('1.4.0')});await old.api.refresh();
+ assert.equal(old.api.local().ownLevel,false,'1.4.0 still asks Codex at low on 자동');old.api.stop();
+ const listed={object:'list',data:[
+  {id:'gpt-a',object:'model',owned_by:'chatgpt-account',name:'GPT-A',reasoning_efforts:['low','medium'],default_reasoning_effort:'medium'},
+  {id:'gpt-b',object:'model',owned_by:'chatgpt-account',name:'GPT-B',reasoning_efforts:['low'],default_reasoning_effort:'LOW'},
+  {id:'gpt-c',object:'model',owned_by:'chatgpt-account',name:'GPT-C',default_reasoning_effort:'ultra'},
+  {id:'gpt-d',object:'model',owned_by:'chatgpt-account',name:'GPT-D',default_reasoning_effort:'minimal'},
+  {id:'gpt-e',object:'model',owned_by:'chatgpt-account',name:'GPT-E',default_reasoning_effort:{effort:'high'}}]};
+ assert.deepEqual(A.chatgptModelsOf(listed).map(model=>[model.id,model.defaultEffort]),[['gpt-a','medium'],['gpt-b','low'],['gpt-c',null],['gpt-d',null],['gpt-e',null]],'only a level the plugin can name');
+});
+
+test('the bridge here is weighed against the one this plugin carries, from its bridge.json read each time, whatever the AI server',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const carried=/^const VERSION = '([^']+)';/m.exec(readFileSync(new URL('../bridge/ai-bridge.mjs',import.meta.url),'utf8'))[1];
+ assert.equal(A.BRIDGE_LATEST,carried,'the version the plugin carries is the bridge file\'s own');
+ const h=bridgeHarness({},{file:bridgeFile('1.3.0')});
+ assert.deepEqual(await h.api.bridgeInfo(),{version:'1.3.0',latest:carried,outdated:true,lists:false,listsFrom:'1.4.0'},'1.3.0: older, and lists no ChatGPT models');
+ h.setFile(bridgeFile(carried));
+ assert.deepEqual(await h.api.bridgeInfo(),{version:carried,latest:carried,outdated:false,lists:true,listsFrom:'1.4.0'},'read again each time: an update shows at once');
+ h.setFile(bridgeFile(carried.replace(/\d+$/,n=>String(Number(n)+9))));assert.deepEqual((({outdated,lists})=>[outdated,lists])(await h.api.bridgeInfo()),[false,true],'a newer one is not old');
+ h.setFile(bridgeFile(null));
+ assert.deepEqual(await h.api.bridgeInfo(),{version:'',latest:carried,outdated:true,lists:false,listsFrom:'1.4.0'},'a bridge.json that names no version is an old bridge');
+ h.setFile(null);assert.equal(await h.api.bridgeInfo(),null,'no bridge: nothing to weigh');
+ const other=bridgeHarness({aiEndpoint:'https://api.openai.com/v1/chat/completions'},{file:bridgeFile('1.3.0')});
+ assert.equal((await other.api.bridgeInfo()).outdated,true,'with another AI server too, for the bridge also reads papers aloud');
+ h.setFile(bridgeFile('1.3.0'));h.api.stop();assert.equal(await h.api.bridgeInfo(),null,'nothing once the plugin is off, an old bridge or not');other.api.stop();
 });

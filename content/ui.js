@@ -356,6 +356,31 @@
 			try { win.addEventListener("unload", () => { setTimeout(() => { if (typeof retry === "function") retry(); }, 400); }, { once: true }); } catch (e) { log("scholar session: " + e.message); }
 		} }, { warn: true });
 	}
+	/* Subscribed PDFs the library proxy would not give without a sign-in. The cure is the library sign-in window, one
+	   press away; when that window closes, the papers that were waiting get their PDF. They are in the library by then,
+	   so only the PDF is fetched, whatever "fill a missing PDF" is set to. */
+	function proxyLoginBanner(recs) {
+		showBanner(t("loginNeeded", recs.length), { label: t("loginOpen"), run: () => {
+			let win = null;
+			try { win = Zotero.ZotPoP.openProxyLogin(); } catch (e) { log("library sign-in: " + e.message); }
+			if (!win) return;
+			hideBanner();
+			// Only a window that has really closed counts, and only once: the event is also seen when a window first loads.
+			let done = false;
+			let gone = () => { try { return win.closed; } catch (e) { return true; } };
+			let closed = () => later(() => {
+				if (done || !gone()) return;
+				done = true;
+				// Busy with something else: said again, so the PDFs are not silently forgotten.
+				if (state.importing || state.searching) proxyLoginBanner(recs);
+				else importRecords(recs, { queue: false, pdfOnly: true });
+			}, 400);
+			try { win.addEventListener("unload", closed); } catch (e) { log("library sign-in: " + e.message); }
+			// A listener put on a window that is still loading can be lost with its first page, so the window is also looked at.
+			let watch = () => later(() => { if (done) return; if (gone()) closed(); else watch(); }, 1000);
+			watch();
+		} }, { warn: true });
+	}
 	function hideBanner() { $("banner").hidden = true; }
 
 	function fmt(n, d = 2) {
@@ -367,7 +392,7 @@
 	function init() {
 		loadJournalFigures();
 		let locale = ZotPoPI18N.resolveLocale(PREF("language") || "en", Zotero.locale || Services.locale?.appLocaleAsBCP47);
-		t = ZotPoPI18N.make(locale);
+		t = ZotPoPI18N.make(locale, { mac: isMacKeys() });
 		uiLocale = locale;
 		document.documentElement.setAttribute("lang", locale);
 		ZotPoPI18N.apply(document, t);
@@ -2376,7 +2401,7 @@
 	function populateTargets() {
 		let sel = $("target");
 		sel.textContent = "";
-		let cur = ZotPoPImporter.getCurrentTarget(mainWindow);
+		let cur = ZotPoPImporter.getCurrentTarget(zoteroWindow());
 		for (let t of ZotPoPImporter.getTargets()) {
 			let o = document.createElement("option");
 			o.value = t.libraryID + ":" + (t.collectionID || "");
@@ -2425,13 +2450,28 @@
 		if (r.inLibrary) { readHeldPDF(r); return; }
 		if (r.url) Zotero.launchURL(r.url);
 	}
+	/* The Zotero window the library is in. Opened as a tab, the usual way, this page gets no window.arguments,
+	   so mainWindow was null and every "Show in library" did nothing: Zotero's own main window is asked instead. */
+	function zoteroWindow() {
+		try { if (mainWindow && !mainWindow.closed) return mainWindow; } catch (e) { /* a window gone away */ }
+		try { return typeof Zotero.getMainWindow === "function" ? Zotero.getMainWindow() || null : null; } catch (e) { return null; }
+	}
+	/* One item picked in the library, in view: the library tab comes to the front first (this page is a tab
+	   beside it), and a separate search window hands the focus back to the main one. */
+	function selectInLibrary(itemID) {
+		let win = zoteroWindow(), pane = win?.ZoteroPane;
+		if (itemID == null || typeof pane?.selectItem !== "function") return false;
+		try { win.Zotero_Tabs?.select?.("zotero-pane"); } catch (e) { log("library tab not selected: " + e.message); }
+		if (win !== window && mainWindow) { try { win.focus?.(); } catch (e) { /* focus is a courtesy */ } }
+		Promise.resolve(pane.selectItem(itemID)).catch(e => log("selectItem failed: " + e.message));
+		return true;
+	}
 	// The library's own copy of a paper, brought into view in the main window.
 	function showInLibrary(r) {
 		try {
 			let key = r.doi && ZotPoPSources.normalizeDOI ? ZotPoPSources.normalizeDOI(r.doi) : r.doi;
 			let id = r.libraryItemID || (key && state.doiMap.get(key));
-			let pane = mainWindow?.ZoteroPane;
-			if (id && pane?.selectItem) { pane.selectItem(id); setStatus(t("shownInLibrary"), "", { transient: true }); }
+			if (id && selectInLibrary(id)) setStatus(t("shownInLibrary"), "", { transient: true });
 			else setStatus(t("thLibTip"), "", { transient: true });
 		}
 		catch (e) { log("showInLibrary failed: " + e.message); }
@@ -4816,7 +4856,7 @@
 		// The opener may have been redrawn while the card was open (a row repainted, the detail re-rendered):
 		// focus goes to it only while it is still in the window, else to the results table.
 		if (returnFocus) {
-			if (opener?.focus && opener.tagName === "BUTTON" && opener.isConnected !== false) opener.focus();
+			if (opener?.focus && /^button$/i.test(String(opener.localName || opener.tagName || "")) && opener.isConnected !== false) opener.focus();
 			else $("table-wrap")?.focus?.({ preventScroll: true });
 		}
 	}
@@ -5383,8 +5423,7 @@
 	// A held paper brought into view in Zotero's main window (selection only: no window opens).
 	function selectHeld(itemID) {
 		try {
-			let pane = mainWindow?.ZoteroPane;
-			if (itemID != null && pane?.selectItem) { pane.selectItem(itemID); setStatus(t("shownInLibrary"), "", { transient: true }); }
+			if (selectInLibrary(itemID)) setStatus(t("shownInLibrary"), "", { transient: true });
 		}
 		catch (e) { log("selectItem failed: " + e.message); }
 	}
@@ -5662,7 +5701,7 @@
 					let item = document.createElement("div"); item.className = "sig-item";
 					let name = document.createElement("span"); name.className = "sig-title"; name.textContent = it.title; tip(name, it.title);
 					let go = document.createElement("button"); go.type = "button"; go.className = "ghost"; go.textContent = t("sigShowInLibrary");
-					go.addEventListener("click", () => { try { mainWindow?.ZoteroPane?.selectItem(it.id); } catch (e) { log("selectItem failed: " + e.message); } });
+					go.addEventListener("click", () => { try { if (selectInLibrary(it.id)) setStatus(t("shownInLibrary"), "", { transient: true }); } catch (e) { log("selectItem failed: " + e.message); } });
 					item.appendChild(name); item.appendChild(go); list.appendChild(item);
 				}
 				box.appendChild(list);
@@ -6178,7 +6217,7 @@
 		if (mod && e.key.toLowerCase() === "w") { window.close(); return; }
 		// Keys typed into a form field belong to that field, Cmd/Ctrl+A included: hijacking
 		// it made select-all in the query boxes select every result row instead.
-		if (document.activeElement && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
+		if (isTypingField(document.activeElement)) return;
 		if (e.key === "?" && !mod && !e.altKey) { e.preventDefault(); openKeysHelp(document.activeElement); return; }
 		// Enter and Space on a focused button press that button (the statistics basis, say), not the focused result row.
 		if (/^button$/i.test(document.activeElement?.tagName || "") && (e.key === "Enter" || e.key === " ")) return;
@@ -6254,6 +6293,15 @@
 			e.preventDefault();
 			readRecord(state.visible[idx]);
 		}
+	}
+
+	/* A field the reader types into. This window is XHTML, where tagName keeps the lowercase it was written in:
+	   the old test /INPUT|SELECT|TEXTAREA/ never matched there, so Ctrl+A selected every result row, Backspace
+	   unticked one and Space, P and S were taken from the query boxes. */
+	function isTypingField(el) {
+		if (!el) return false;
+		if (el.isContentEditable) return true;
+		return /^(input|select|textarea)$/i.test(String(el.localName || el.tagName || ""));
 	}
 
 	// ------------------------------------------------------------ export
@@ -6426,7 +6474,8 @@
 		if (detailRecord() === r) syncQueueButton(r);
 	}
 
-	async function importRecords(recs, { queue } = {}) {
+	// pdfOnly: the papers are in the library already and only their PDF is fetched (after a library sign-in).
+	async function importRecords(recs, { queue, pdfOnly = false } = {}) {
 		if (state.importing || state.searching || !recs.length) return;
 		let { libraryID, collections } = currentTarget();
 		let opts = {
@@ -6435,7 +6484,9 @@
 			fillMissingPDF: $("opt-fillpdf").checked,
 			skipDuplicates: $("opt-skip").checked,
 			citationsInExtra: $("opt-extra").checked,
-			http, email: PREF("email") || "", proxyPrefix: PREF("proxyPrefix") || "", log
+			http, email: PREF("email") || "", proxyPrefix: PREF("proxyPrefix") || "",
+			// The import's own lines are also kept by the plugin, for the report the library sign-in window can copy.
+			log: msg => { log(msg); try { Zotero.ZotPoP.note(msg); } catch (e) { /* an older plugin object without a trail */ } }
 		};
 		let wantQueue = Boolean(queueApi() && (queue === undefined ? $("opt-queue").checked : queue)), toQueue = [];
 		state.importing = true;
@@ -6446,21 +6497,32 @@
 		$("search-btn").disabled = true;
 		$("stop-btn").disabled = false;
 		$("d-primary").disabled = true;
-		let added = 0, exists = 0, failed = 0, pdfs = 0, pdfMissedCount = 0, proxyLoginNeeded = false;
-		let failedRecs = [];
+		let added = 0, exists = 0, failed = 0, pdfs = 0, pdfMissedCount = 0;
+		// The papers whose PDF the library proxy withheld for want of a sign-in.
+		let failedRecs = [], loginRecs = [];
 		setProgress(0, recs.length);
 		for (let i = 0; i < recs.length; i++) {
 			if (state.cancelled) break;
 			let r = recs[i];
-			setStatus(t("adding", i + 1, recs.length, r.title.slice(0, 70)));
-			setRowStatus(r, t("statusAdding"), "");
+			setStatus(t(pdfOnly ? "pdfFetching" : "adding", i + 1, recs.length, r.title.slice(0, 70)));
+			setRowStatus(r, t(pdfOnly ? "statusPdfFetching" : "statusAdding"), "");
 			// The abstract the user translated here, kept as a child note when asked.
 			let translatedNote = null;
 			if ($("opt-trnote").checked && translator && r.abstract) {
 				let lang = ZotPoPTranslate.byCode(trLang()), done = lang && translator.cached(r.key, lang.code, "abstract", r.abstract);
 				if (done) translatedNote = { heading: t("noteTranslatedTitle", lang.name), text: done.text, service: done.service };
 			}
-			let res = await ZotPoPImporter.importRecord(r, translatedNote ? Object.assign({}, opts, { translatedNote }) : opts);
+			let res;
+			if (pdfOnly) {
+				// The item the row is held as, not a lookup in whatever library is the destination now.
+				let item = libraryItemOf(r), told = {}, pdf = "skipped";
+				if (item) {
+					try { pdf = await ZotPoPImporter.fillPDF(item, r, { http: opts.http, email: opts.email, proxyPrefix: opts.proxyPrefix, log: opts.log, told }); }
+					catch (e) { pdf = "no pdf"; opts.log("PDF not fetched: " + e.message); }
+				}
+				res = { status: "exists", item, pdf, proxyLoginNeeded: Boolean(told.proxyLogin) };
+			}
+			else res = await ZotPoPImporter.importRecord(r, translatedNote ? Object.assign({}, opts, { translatedNote }) : opts);
 			if (res.status === "added") {
 				added++;
 				if (res.item) toQueue.push(res.item);
@@ -6469,7 +6531,7 @@
 				if (r.doi) state.doiMap.set(r.doi, res.item.id);
 				relatedNowHeld(r, res.item?.id);
 				let gotPDF = res.pdf.startsWith("pdf");
-				if (res.proxyLoginNeeded) proxyLoginNeeded = true;
+				if (res.proxyLoginNeeded) loginRecs.push(r);
 				if (gotPDF) pdfs++;
 				// Saved, only its PDF missing: not the same as a paper that failed.
 				let pdfMissed = res.pdf === "no pdf";
@@ -6486,13 +6548,16 @@
 				if (res.item) toQueue.push(res.item);
 				r.inLibrary = true;
 				// The tick then leads to the copy found, whether or not it has a DOI.
-				r.libraryItemID = res.item?.id;
+				if (res.item || !pdfOnly) r.libraryItemID = res.item?.id;
 				let filled = String(res.pdf || "").startsWith("pdf");
 				if (filled) pdfs++;
+				if (res.proxyLoginNeeded) loginRecs.push(r);
 				if (r.doi && res.item?.id != null) state.doiMap.set(r.doi, res.item.id);
 				relatedNowHeld(r, res.item?.id);
 				// Held already: filed where asked (or its PDF filled) is what the add was for; nothing to warn about either way.
-				setRowStatus(r, (res.addedToCollection ? t("statusExistsFiled") : t("statusExists")) + (filled ? " · " + t("statusPdfFilled") : ""), filled || res.addedToCollection ? "ok" : "");
+				// A pass that was only for the PDF says when it still did not come.
+				if (pdfOnly && res.pdf === "no pdf") setRowStatus(r, t("statusAddedNoPdf"), "warn", t("tipPdfMissed"));
+				else setRowStatus(r, (res.addedToCollection ? t("statusExistsFiled") : t("statusExists")) + (filled ? " · " + t("statusPdfFilled") : ""), filled || res.addedToCollection ? "ok" : "");
 			}
 			else {
 				failed++;
@@ -6517,27 +6582,57 @@
 		   just added or filed are asked; their held mark is the import's own answer. After the queue, so its state is the new one. */
 		let touched = recs.filter(r => r.inLibrary && r.libraryItemID);
 		if (touched.length && await readHeldDetails(touched).catch(() => false)) render();
-		setStatus(t("importDone", added, pdfs, exists, failed, state.cancelled) + (queued > 0 ? " · " + t("queuedN", queued) : ""));
+		setStatus(pdfOnly ? t("pdfFetchDone", pdfs, recs.length) : t("importDone", added, pdfs, exists, failed, state.cancelled) + (queued > 0 ? " · " + t("queuedN", queued) : ""));
 		if (queued < 0) showBanner(t("queueFailed"), null, { warn: true });
 		if (failed) showBanner(pdfMissedCount ? t("importFailuresPdf", failed, pdfMissedCount) : t("importFailures", failed), { label: t("importRetry", failed), run: () => { hideBanner(); importRecords(failedRecs, { queue: wantQueue }); } }, { warn: true });
+		// A sign-in the proxy asked for is said as that, with the window that cures it one press away, before
+		// "saved without its PDF", which every such paper also is.
+		else if (loginRecs.length) proxyLoginBanner(loginRecs);
 		else if (pdfMissedCount) showBanner(t("importPdfMissed", pdfMissedCount), null, { warn: true });
-		else if (proxyLoginNeeded) showBanner(t("loginNeeded"), null, { warn: true });
 	}
 
-	/* A query handed over from the item list. Title first: it is the most
-	   specific thing on the row. The year narrows a common title without
-	   excluding a preprint from the year before. */
+	/* A query handed over from the item list. A paper with a DOI is looked up by it where the source can look
+	   one up, which names that one paper; otherwise its title is searched, the most specific thing on the row,
+	   and the year narrows a common title without excluding a preprint from the year before. Every box is
+	   emptied first: a journal or authors left from the last search narrowed the paper away. When the search is
+	   done the paper itself is opened in the detail pane, so the tab lands on it, not on a list to look through. */
+	let prefillTicket = 0;
 	function applyPrefill() {
 		let pre = Zotero.ZotPoP && typeof Zotero.ZotPoP.takePrefill === "function" ? Zotero.ZotPoP.takePrefill() : null;
 		if (!pre) return false;
-		if (pre.title) $("title").value = String(pre.title).replace(/<[^>]*>/g, "");
-		if (pre.venue) $("venue").value = String(pre.venue);
-		if (pre.authors) $("authors").value = String(pre.authors);
-		let year = parseInt(pre.year, 10);
-		if (year) { $("yearFrom").value = String(year - 1); $("yearTo").value = String(year + 1); }
-		$("keywords").value = "";
+		let ticket = ++prefillTicket;
+		let doi = pre.doi && ZotPoPSources.normalizeDOI ? ZotPoPSources.normalizeDOI(pre.doi) : null;
+		let lookup = Boolean(doi) && engineValue() !== "pop" && typeof ZotPoPSources.looksUpIdentifiers === "function" && ZotPoPSources.looksUpIdentifiers($("source").value);
+		setVenueChips([]);
+		for (let id of ["authors", "venue", "title", "keywords", "yearFrom", "yearTo", ...POP_FIELDS.filter(k => !["popOutputSort", "popCachePolicy"].includes(k))]) $(id).value = "";
+		let byText = () => {
+			if (pre.title) $("title").value = String(pre.title).replace(/<[^>]*>/g, "");
+			if (pre.venue) $("venue").value = String(pre.venue);
+			if (pre.authors) $("authors").value = String(pre.authors);
+			if (pre.keywords) $("keywords").value = String(pre.keywords);
+			let year = parseInt(pre.year, 10);
+			if (year) { $("yearFrom").value = String(year - 1); $("yearTo").value = String(year + 1); }
+		};
+		if (lookup) $("keywords").value = doi;
+		else byText();
 		setStatus(t("prefilledFrom"));
-		(searchSurface === "authors" ? switchSearchMode("papers").then(() => runSearch()) : runSearch()).catch(e => log("prefilled search failed: " + e.message));
+		(async () => {
+			if (searchSurface === "authors") await switchSearchMode("papers");
+			await runSearch();
+			// A DOI no source has indexed: the title is searched for instead.
+			if (ticket === prefillTicket && lookup && !state.records.length && pre.title && !state.searching) { $("keywords").value = ""; byText(); await runSearch(); }
+			if (ticket === prefillTicket && !state.searching) openPrefilled(pre, doi);
+		})().catch(e => log("prefilled search failed: " + e.message));
+		return true;
+	}
+	// The handed-over paper among the results, by its DOI or else by its exact title, opened in the detail pane.
+	const plainTitle = value => String(value || "").replace(/<[^>]*>/g, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+	function openPrefilled(pre, doi) {
+		let norm = value => value && ZotPoPSources.normalizeDOI ? ZotPoPSources.normalizeDOI(value) : null;
+		let title = plainTitle(pre.title);
+		let r = (doi && state.records.find(x => norm(x.doi) === doi)) || (title && state.records.find(x => plainTitle(x.title) === title));
+		if (!r) return false;
+		revealRecord(r.key);
 		return true;
 	}
 	window.addEventListener("load", init);

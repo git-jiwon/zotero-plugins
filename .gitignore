@@ -4,6 +4,10 @@ node_modules/
 .unlazy/
 zotero-focus/
 
+# Written by scripts/smoke.py and scripts/verify-settings.mjs
+zotero-style-custom/docs/smoke-result.json
+zotero-style-custom/docs/settings-coverage.json
+
 # Copied from ../zotero-style-custom/data at build time
 content/journal-registry.json
 

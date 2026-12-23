@@ -484,7 +484,10 @@ function parseReferenceEntry(rawText, page, fallbackIdx) {
   const year = yearMatch ? (yearMatch[1] || yearMatch[2]) : '';
   const yearNum = year ? year.slice(0, 4) : '';
   // First author surname
-  const authMatch = /^((?:(?:de|van|von|der|den|da|di|du|la|le|del|dos|van\s+der)\s+)*[A-Z\u00C0-\u024F][\w'\u2019-]{1,30})(?:\s*,|\s+[A-Z]{1,3}\b|\s+et\s+al)/i.exec(body);
+  /* Letters of any script ("Méndez Harper", "Šimić"; \w is ASCII only, and such a name had no first
+     author), and a surname of two words when the second is a word and not initials ("Méndez Harper, J." but
+     "Wang ZL,"). The particles are matched in either case and the names by their capital. */
+  const authMatch = /^((?:(?:[dD]e|[vV]an|[vV]on|[dD]er|[dD]en|[dD]a|[dD]i|[dD]u|[lL]a|[lL]e|[dD]el|[dD]os|[vV]an\s+der)\s+)*\p{Lu}[\p{L}'\u2019-]{1,30}(?:\s+(?!et\b|and\b)\p{Lu}\p{Ll}[\p{L}'\u2019-]{0,29})?)(?:\s*,|\s+\p{Lu}{1,3}\b|\s+et\s+al)/u.exec(body);
   const firstAuthor = authMatch ? authMatch[1].trim() : '';
   const firstAuthorNorm = normAuthor(firstAuthor);
   const doiMatch = DOI_RE.exec(body);
@@ -528,6 +531,12 @@ function referencesOf(structured, {pageBase = 0} = {}) {
     }
     out.push(parsed);
   }
+  /* In a list that is mostly numbered, an entry with no number and no year is no reference (the labels of
+     a figure beside the list were read into it). */
+  if (out.length >= 5) {
+    const numbered = out.filter(r => r.num > 0).length;
+    if (numbered >= out.length * 0.8) for (let i = out.length - 1; i >= 0; i--) if (!(out[i].num > 0) && !out[i].year) out.splice(i, 1);
+  }
   if (out.length) {
     const bodyMap = bodyByPage(structured, {pageBase});
     const byNum = new Map(out.filter(r => r.num > 0).map(r => [r.num, r]));
@@ -544,16 +553,8 @@ function referencesOf(structured, {pageBase = 0} = {}) {
       }
       // Also catch glued numeric superscripts that paper-text kept in sentences (e.g., "systems1–5", "BREX)6")
       if (maxNum > 0) {
-        const glued = /([A-Za-z)\u201D\u2019])(\d{1,3}(?:[,\u2013\u2014-]\d{1,3})*)(?=[.,;:!?)]*(?:\s|$))/g;
-        let m;
-        while ((m = glued.exec(text))) {
-          const prev = text.slice(Math.max(0, m.index - 18), m.index + 1);
-          if (!isSafeSupContext(m[2], prev, maxNum)) continue;
-          // Single glued digits like "MtsA" won't match; guard gene/protein names like "Cas9", "T4", "p53", "H2O"
-          const wordBefore = /([A-Za-z]+)$/.exec(prev);
-          if (wordBefore && wordBefore[1].length <= 4 && /^\d+$/.test(m[2])) continue;
-          const nums = expandNumericList(m[2], maxNum);
-          for (const n of nums) {
+        for (const run of gluedCiteRuns(text, maxNum)) {
+          for (const n of expandNumericList(run, maxNum)) {
             const r = byNum.get(n);
             if (!r) continue;
             r.citeCount++;
@@ -562,9 +563,64 @@ function referencesOf(structured, {pageBase = 0} = {}) {
         }
       }
     }
+    /* The raised numbers the extraction took out of the sentences (paper-text 3 keeps them as x.cites):
+       a paper that cites by superscripts had no page for any of its references. */
+    if (maxNum > 0) {
+      for (const section of (structured && structured.sections) || []) {
+        if (!section || section.kind === 'back') continue;
+        for (const paragraph of section.paragraphs || []) for (const sentence of paragraph.sentences || []) {
+          const runs = sentence && Array.isArray(sentence.cites) ? sentence.cites : [];
+          if (!runs.length) continue;
+          const page = Number(sentence.page) + base;
+          for (const run of runs) for (const n of expandNumericList(run, maxNum)) {
+            const r = byNum.get(n);
+            if (!r) continue;
+            r.citeCount++;
+            if (Number.isFinite(page) && !r.citedPages.includes(page)) r.citedPages.push(page);
+          }
+        }
+      }
+    }
     for (const r of out) r.citedPages.sort((a, b) => a - b);
   }
   return out;
+}
+
+/* Numbers left glued to the word they cite ("systems1–5", "BREX)6"): the runs, each as written. */
+function gluedCiteRuns(text, maxNum) {
+  const out = [];
+  if (!(maxNum > 0)) return out;
+  const source = String(text || '');
+  const glued = /([A-Za-z)\u201D\u2019])(\d{1,3}(?:[,\u2013\u2014-]\d{1,3})*)(?=[.,;:!?)]*(?:\s|$))/g;
+  let m;
+  while ((m = glued.exec(source))) {
+    const prev = source.slice(Math.max(0, m.index - 18), m.index + 1);
+    if (!isSafeSupContext(m[2], prev, maxNum)) continue;
+    // Single glued digits like "MtsA" won't match; guard gene/protein names like "Cas9", "T4", "p53", "H2O"
+    const wordBefore = /([A-Za-z]+)$/.exec(prev);
+    if (wordBefore && wordBefore[1].length <= 4 && /^\d+$/.test(m[2])) continue;
+    out.push(m[2]);
+  }
+  return out;
+}
+
+/* The references a sentence of the structure cites. The bracketed and author-year citations in its text
+   (citationSpans), the raised numbers the extraction took out of it (x.cites, paper-text 3), and numbers left glued
+   to a word. A paper that cites by raised numbers (Nature, Science) had none of them in its sentences' text. */
+function sentenceRefIds(x, refs) {
+  const ids = new Set();
+  const list = Array.isArray(refs) ? refs : [];
+  if (!x || !list.length) return ids;
+  const text = String(x.text || '');
+  for (const span of citationSpans(text, list)) for (const id of span.refIds || []) ids.add(id);
+  const byNum = new Map();
+  let maxNum = 0;
+  for (const r of list) if (r && r.num > 0) { byNum.set(r.num, r); if (r.num > maxNum) maxNum = r.num; }
+  if (maxNum > 0) {
+    const runs = [...(Array.isArray(x.cites) ? x.cites : []), ...gluedCiteRuns(text, maxNum)];
+    for (const run of runs) for (const n of expandNumericList(run, maxNum)) { const r = byNum.get(n); if (r) ids.add(r.id); }
+  }
+  return ids;
 }
 
 const CITE_RANGE_MAX = 20;
@@ -625,6 +681,40 @@ function matchAuthorYear(authorRaw, yearRaw, refs) {
   return hit || null;
 }
 
+/* The sentences of the body that cite a reference, as {text, page, section}, pages counted from pageBase. The paper is
+   walked once for all its references and the answer kept with it: a card asks for one after another, and a walk for each
+   took 0.06 s in a paper of sixty pages and half a second in a book. partsOf (paper-chat.js) names the back matter,
+   which cites nothing. */
+const citedIn = new WeakMap();
+function citingSentences(structured, refs, id, { partsOf = null, pageBase = 0 } = {}) {
+  if (!structured || typeof structured !== 'object' || !Array.isArray(refs)) return [];
+  let held = citedIn.get(structured);
+  if (!held || held.refs !== refs) {
+    const by = new Map(), parts = typeof partsOf === 'function' ? partsOf(structured) || [] : [];
+    const squash = value => String(value || '').replace(/\s+/g, ' ').trim();
+    (structured.sections || []).forEach((section, index) => {
+      if (!section || parts[index] === 'back') return;
+      for (const p of section.paragraphs || []) for (const x of (p && p.sentences) || []) {
+        const text = squash(x && x.text);
+        if (text.length < 20) continue;
+        const said = { text, page: Number.isFinite(Number(x.page)) ? Number(x.page) + pageBase : null, section: squash(section.heading) };
+        let ids = [];
+        try { ids = sentenceRefIds({ ...x, text }, refs); } catch (_) {}
+        for (const ref of ids) { const list = by.get(ref); if (list) list.push(said); else by.set(ref, [said]); }
+      }
+    });
+    citedIn.set(structured, held = { refs, by });
+  }
+  return (held.by.get(id) || []).map(said => ({ ...said }));
+}
+
+/* Parenthetical author-year citations: (Tesson et al., 2022; Payne et al., 2021). Made once: this is asked for every
+   run of a page and every sentence of a paper. */
+const AUTHOR_NAME = "(?:(?:de|van|von|der|den|da|di|du|la|le|del)\\s+)*[A-Z\u00C0-\u024F][A-Za-z\u00C0-\u024F'\u2019-]{1,28}";
+const AUTHOR_ENTRY = `(${AUTHOR_NAME})(?:\\s+(?:et\\s+al\\.?|(?:and|&)\\s+${AUTHOR_NAME}))?,?\\s+((?:19|20)\\d{2}[a-z]?(?:\\s*,\\s*(?:19|20)\\d{2}[a-z]?)*)`;
+const AUTHOR_GROUP = new RegExp(`\\((?:(?:see(?:\\s+also)?|e\\.g\\.?,?|cf\\.|reviewed\\s+in)\\s+)?(?:${AUTHOR_ENTRY})(?:\\s*;\\s*(?:(?:see(?:\\s+also)?|e\\.g\\.?,?|cf\\.)\\s+)?${AUTHOR_ENTRY})*\\)`, 'g');
+const AUTHOR_ITEM = new RegExp(AUTHOR_ENTRY, 'g');
+
 /* Inline bracketed ([1], [1, 2], [1–5]) and parenthetical author-year ((Tesson et al., 2022)) citations
    matched against the paper's actual bibliography. */
 function citationSpans(text, refs) {
@@ -663,19 +753,16 @@ function citationSpans(text, refs) {
     }
   }
 
-  // 2. Parenthetical author-year citations: (Tesson et al., 2022; Payne et al., 2021)
-  const namePart = "(?:(?:de|van|von|der|den|da|di|du|la|le|del)\\s+)*[A-Z\u00C0-\u024F][A-Za-z\u00C0-\u024F'\u2019-]{1,28}";
-  const entryPart = `(${namePart})(?:\\s+(?:et\\s+al\\.?|(?:and|&)\\s+${namePart}))?,?\\s+((?:19|20)\\d{2}[a-z]?(?:\\s*,\\s*(?:19|20)\\d{2}[a-z]?)*)`;
-  const parenRe = new RegExp(`\\((?:(?:see(?:\\s+also)?|e\\.g\\.?,?|cf\\.|reviewed\\s+in)\\s+)?(?:${entryPart})(?:\\s*;\\s*(?:(?:see(?:\\s+also)?|e\\.g\\.?,?|cf\\.)\\s+)?${entryPart})*\\)`, 'g');
-  const itemRe = new RegExp(entryPart, 'g');
+  // 2. Parenthetical author-year citations
+  AUTHOR_GROUP.lastIndex = 0;
   let pm;
-  while ((pm = parenRe.exec(source))) {
+  while ((pm = AUTHOR_GROUP.exec(source))) {
     const inner = pm[0].slice(1, -1);
     const matchedIds = [];
     const seen = new Set();
-    itemRe.lastIndex = 0;
+    AUTHOR_ITEM.lastIndex = 0;
     let im;
-    while ((im = itemRe.exec(inner))) {
+    while ((im = AUTHOR_ITEM.exec(inner))) {
       const surname = im[1];
       const years = im[2].split(/\s*,\s*/);
       for (const y of years) {
@@ -697,7 +784,257 @@ function citationSpans(text, refs) {
   return out.sort((a, b) => a.start - b.start);
 }
 
-const api = {normalizeRun, rawOffset, parseCaptionText,
+/* ---- The panels of a figure ----------------------------------------------------------------------------
+   A mention names a panel as often as a figure: "Fig. 4c", "Figs. 2b–d", "Fig. 3a,b", Science's "Fig. 2, A and B".
+   The letters are read from the mention, the place of each panel from the letters printed on the figure itself, and
+   the words about it from the caption. */
+
+const PANEL_CHAIN = '(?:\\s*(?:[-\u2013\u2014]|,|and|&)\\s*[a-zA-Z](?![a-zA-Z0-9]))*';
+const PANEL_TAIL = /^(?:\s*(?:[-\u2013\u2014]|,|and|&)\s*[a-zA-Z](?![a-zA-Z0-9]))*/;
+const PANEL_MAX = 16;
+
+/* "b–d" as b, c, d; "a,b" and "C and D" as they are. A range that runs backwards or past a dozen letters is two letters.
+   Panels are named in order, so a letter listed after a later one ("4c, a schematic") is a word, and is left out. */
+function expandPanelRun(chain) {
+  const out = [];
+  let prev = '', range = false;
+  for (const part of String(chain || '').match(/[a-zA-Z]+|[-\u2013\u2014]/g) || []) {
+    if (/^[-\u2013\u2014]$/.test(part)) { range = true; continue; }
+    if (part.length !== 1) { range = false; continue; }
+    if (prev && part.toLowerCase() <= prev.toLowerCase()) { range = false; continue; }
+    if (range && prev) {
+      const from = prev.charCodeAt(0), to = part.charCodeAt(0);
+      if (to > from && to - from <= 12) for (let c = from + 1; c < to; c++) out.push(String.fromCharCode(c));
+    }
+    out.push(part);
+    prev = part;
+    range = false;
+  }
+  return [...new Set(out)];
+}
+
+/* The panel letters a mention names for one of its figure numbers. text is the mention with what follows it on the line
+   (the mention's own run stops before ",d" in "Fig. 4c,d"): "Fig. 4c" → ['c'], "Figs. 2b–d" → ['b', 'c', 'd'],
+   "Figs. 2b and 3c" → ['b'] for 2 and ['c'] for 3, "Figures 4C and 4D" → ['C', 'D'], "Fig. 2, A and B" → ['A', 'B'],
+   "Fig. 4" → []. */
+function panelLetters(text, number) {
+  const want = Number(number);
+  if (!(want > 0)) return [];
+  // Science's "Fig. 2, A and B" only where the letters end the mention (a bracket, a comma, a stop): "Fig. 2, I found" names no panel.
+  const re = new RegExp(`(?:^|[^\\dA-Za-z])S?(\\d{1,3})(?:([a-zA-Z](?![a-zA-Z0-9])${PANEL_CHAIN})|,\\s*([A-Z](?![a-zA-Z0-9])(?:\\s*(?:[-\u2013\u2014]|,|and|&)\\s*[A-Z](?![a-zA-Z0-9]))*)(?=\\s*(?:[)\\],;.]|$)))?`, 'g');
+  const source = String(text || '');
+  const out = [];
+  for (let m = re.exec(source); m; m = re.exec(source)) {
+    if (Number(m[1]) !== want) continue;
+    for (const letter of expandPanelRun(m[2] || m[3] || '')) if (!out.includes(letter)) out.push(letter);
+  }
+  return out;
+}
+
+/* Where the panels of a figure are on its page, from the letters printed on it. words: what pdf.js reads on the page,
+   {str, x0, y0, x1, y1, font, size} in PDF points with y up; box: the figure's box [x0, y0, x1, y1] in the same points.
+   The panel letters are the lone letters near the box ("a", "B", "(c)") of the one style (font and size) whose letters
+   run a, b, c, … from a, at least two of them. The box is then cut along the rows and the columns the letters stand on
+   into one part per letter: of all such cuttings, the one that leaves the least room above and to the left of the letter
+   in each part (a letter heads its panel at the top left). {letters: ['a', …], rects: {a: [x0, y0, x1, y1], …}} in PDF
+   points with y up, or null: no such letters (a figure that is a picture has none), more than PANEL_MAX, or no cutting
+   that puts every letter at the top left of its part. */
+function panelLayout(words, box, {slack = 8} = {}) {
+  if (!Array.isArray(box) || box.length < 4 || !box.slice(0, 4).every(Number.isFinite)) return null;
+  const bx0 = Math.min(box[0], box[2]), bx1 = Math.max(box[0], box[2]);
+  const by0 = Math.min(box[1], box[3]), by1 = Math.max(box[1], box[3]);
+  if (!(bx1 - bx0 > 20 && by1 - by0 > 20)) return null;
+  const groups = new Map();
+  for (const w of Array.isArray(words) ? words : []) {
+    if (!w) continue;
+    const m = /^\(?([a-zA-Z])\)?[.:]?$/.exec(String(w.str || '').trim());
+    if (!m) continue;
+    const x0 = Number(w.x0), y0 = Number(w.y0), x1 = Number(w.x1), y1 = Number(w.y1);
+    if (![x0, y0, x1, y1].every(Number.isFinite)) continue;
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    if (cx < bx0 - slack || cx > bx1 + slack || cy < by0 - slack || cy > by1 + slack) continue;
+    const size = Number(w.size) > 0 ? Number(w.size) : Math.abs(y1 - y0);
+    const key = String(w.font || '') + '|' + (Math.round(size * 2) / 2);
+    if (!groups.has(key)) groups.set(key, {size, words: []});
+    groups.get(key).words.push({letter: m[1], x: Math.min(x0, x1), top: Math.max(y0, y1), bottom: Math.min(y0, y1)});
+  }
+  let best = null;
+  for (const g of groups.values()) {
+    for (const upper of [false, true]) {
+      const pick = new Map();
+      for (const w of g.words) {
+        if ((w.letter !== w.letter.toLowerCase()) !== upper) continue;
+        const k = w.letter.toLowerCase(), had = pick.get(k);
+        // The same letter twice in one style: the higher one, then the one further left, heads a panel.
+        if (!had || w.top > had.top + 1 || (Math.abs(w.top - had.top) <= 1 && w.x < had.x)) pick.set(k, w);
+      }
+      let run = 0;
+      while (run < 26 && pick.has(String.fromCharCode(97 + run))) run++;
+      if (run < 2) continue;
+      if (!best || run > best.run || (run === best.run && g.size > best.size)) best = {run, size: g.size, pick, upper};
+    }
+  }
+  if (!best || best.run > PANEL_MAX) return null;
+  // From here y runs down the page (y = −top), so the top of a part is its smallest y.
+  const labels = [];
+  for (let i = 0; i < best.run; i++) {
+    const k = String.fromCharCode(97 + i), w = best.pick.get(k);
+    labels.push({letter: best.upper ? k.toUpperCase() : k, x: w.x, y: -w.top, h: Math.max(1, w.top - w.bottom)});
+  }
+  const X0 = Math.min(bx0, ...labels.map(l => l.x)), X1 = bx1, Y0 = Math.min(-by1, ...labels.map(l => l.y)), Y1 = -by0;
+  const height = labels.reduce((sum, l) => sum + l.h, 0) / labels.length;
+  const rowTol = Math.max(3, height * 0.8), colTol = Math.max(4, height * 1.2), PAD = 2;
+  const memo = new Map();
+  const solve = (idx, x0, y0, x1, y1) => {
+    const key = idx.join(',') + '@' + [x0, y0, x1, y1].map(v => Math.round(v)).join(',');
+    if (memo.has(key)) return memo.get(key);
+    let out = {cost: Infinity, parts: null};
+    if (idx.length === 1) {
+      const l = labels[idx[0]];
+      out = {cost: Math.max(0, l.x - x0 - colTol) + Math.max(0, l.y - y0 - rowTol), parts: [{i: idx[0], rect: [x0, y0, x1, y1]}]};
+    } else {
+      const tryCut = (first, second) => {
+        if (!first.parts || !second.parts) return;
+        const cost = first.cost + second.cost;
+        if (cost < out.cost) out = {cost, parts: first.parts.concat(second.parts)};
+      };
+      const byY = idx.slice().sort((a, b) => labels[a].y - labels[b].y);
+      for (let k = 1; k < byY.length; k++) {
+        if (labels[byY[k]].y - labels[byY[k - 1]].y <= rowTol) continue;
+        const cut = labels[byY[k]].y - PAD;
+        if (!(cut > y0 && cut < y1)) continue;
+        tryCut(solve(byY.slice(0, k).sort((a, b) => a - b), x0, y0, x1, cut), solve(byY.slice(k).sort((a, b) => a - b), x0, cut, x1, y1));
+      }
+      const byX = idx.slice().sort((a, b) => labels[a].x - labels[b].x);
+      for (let k = 1; k < byX.length; k++) {
+        if (labels[byX[k]].x - labels[byX[k - 1]].x <= colTol) continue;
+        const cut = labels[byX[k]].x - PAD;
+        if (!(cut > x0 && cut < x1)) continue;
+        tryCut(solve(byX.slice(0, k).sort((a, b) => a - b), x0, y0, cut, y1), solve(byX.slice(k).sort((a, b) => a - b), cut, y0, x1, y1));
+      }
+    }
+    memo.set(key, out);
+    return out;
+  };
+  const found = solve(labels.map((_, i) => i), X0, Y0, X1, Y1);
+  if (!found.parts || found.cost / labels.length > 15) return null;
+  const rects = {};
+  for (const part of found.parts) {
+    const [x0, y0, x1, y1] = part.rect;
+    rects[labels[part.i].letter] = [x0, -y1, x1, -y0];
+  }
+  return {letters: labels.map(l => l.letter), rects};
+}
+
+/* The panels a mention in text names for the figure it was matched to: hit is mentionSpans' {start, end}. The mention's
+   own run stops before ",d" in "Fig. 4c,d" and before ", A and B" in "Fig. 2, A and B"; what follows it is read as far
+   as it goes on naming letters, and on up to the next number to see how it ends: never into the next mention. */
+function mentionPanels(text, hit, number) {
+  const source = String(text || '');
+  const start = Number(hit && hit.start), end = Number(hit && hit.end);
+  if (!(end > start) || !(start >= 0)) return [];
+  const after = source.slice(end, end + 48), chain = (PANEL_TAIL.exec(after) || [''])[0];
+  const rest = after.slice(chain.length), digit = rest.search(/\d/);
+  // The number itself is kept: a letter cut off before it ("Fig. 2, A549") is a word's, not a panel's.
+  return panelLetters(source.slice(start, end) + chain + (digit < 0 ? rest : rest.slice(0, digit + 1)), number);
+}
+
+// The box around the panels named (any case), in the layout's points; null when the layout has none of them.
+function panelRect(layout, letters) {
+  if (!layout || !layout.rects) return null;
+  const want = new Set((Array.isArray(letters) ? letters : [letters]).map(x => String(x || '').toLowerCase()).filter(Boolean));
+  const hits = Object.keys(layout.rects).filter(k => want.has(k.toLowerCase())).map(k => layout.rects[k]);
+  if (!hits.length) return null;
+  return [Math.min(...hits.map(r => r[0])), Math.min(...hits.map(r => r[1])), Math.max(...hits.map(r => r[2])), Math.max(...hits.map(r => r[3]))];
+}
+
+/* What a caption says about a panel: Nature's "c, For every pair…" (a letter or a run "b,c", "e–g" with a comma, at the
+   start of the legend or after a sentence), Cell's and Science's "(C) The…", up to the next panel's letter. '' when the
+   caption does not name the panel that way. */
+function panelCaption(caption, letters) {
+  const text = String(caption || '').replace(/\s+/g, ' ').trim();
+  const want = (Array.isArray(letters) ? letters : [letters]).map(x => String(x || '')).filter(x => /^[a-zA-Z]$/.test(x));
+  if (!text || !want.length) return '';
+  const marks = [];
+  const nature = /(^|[.;]\s+|\|\s*)([a-z](?:\s*(?:[,\u2013\u2014-]|and)\s*[a-z])*),\s+(?=[A-Z0-9(])/g;
+  for (let m = nature.exec(text); m; m = nature.exec(text)) {
+    marks.push({at: m.index + m[1].length, letters: expandPanelRun(m[2])});
+  }
+  const cell = /(^|[.;]\s+|\)\s+|\s)\(([A-Z](?:\s*(?:[,\u2013\u2014-]|and)\s*[A-Z])*)\)\s+(?=[A-Z0-9(])/g;
+  for (let m = cell.exec(text); m; m = cell.exec(text)) {
+    marks.push({at: m.index + m[1].length, letters: expandPanelRun(m[2])});
+  }
+  marks.sort((a, b) => a.at - b.at);
+  const lower = want.map(x => x.toLowerCase());
+  const i = marks.findIndex(mark => mark.letters.some(x => lower.includes(x.toLowerCase())));
+  if (i < 0) return '';
+  const end = i + 1 < marks.length ? marks[i + 1].at : text.length;
+  let part = text.slice(marks[i].at, end).trim();
+  if (part.length > 320) {
+    const cut = part.slice(0, 320), stop = cut.lastIndexOf('. ');
+    part = (stop > 120 ? cut.slice(0, stop + 1) : cut.replace(/\s+\S*$/, '') + '…');
+  }
+  return part;
+}
+
+/* Where the panels of a caption begin, in the caption as printed or in its translation in any language, so the
+   translation column can set each panel apart. A panel begins at the start of the caption, after its label
+   ("Fig. 1 |") or after a sentence, with its letter or a run of them ("b,c", "e–g", "d~f", "a 및 b") and a comma
+   ("c, …", "c、…"), a bracket ("(C) …", "c) …") or a colon. [{at, mark, end, letters}]: where the mark begins, where its
+   letters and sign end, where the space after them ends; the letters as printed. A caption names its panels in order
+   from a (from the letter after `after`, for a caption that goes on from the block before), a step or two at a time,
+   in one case: a letter out of that order ("Scale bars: a, 10 µm" after the panels, "A, area; V, voltage") is a
+   word, and is left out. */
+// A regular expression's source: 및 is a word of the caption, matched as printed, and no sentence to translate.
+const CAPTION_RUN = /[a-zA-Z](?![a-zA-Z])(?:\s*(?:[,\uff0c\u3001\u2013\u2014~\uff5e-]|and|&|\ubc0f)\s*[a-zA-Z](?![a-zA-Z]))*/.source;
+const CAPTION_MARK = new RegExp('(^|[.;!?:]["\'\u201d\u2019)\\]]*\\s+|[\u3002\uff0e\uff01\uff1f\uff1b\uff1a]\\s*|\\|\\s*)'
+  + `(?:\\(\\s*(${CAPTION_RUN})\\s*\\)|\uff08\\s*(${CAPTION_RUN})\\s*\uff09|(${CAPTION_RUN})\\s*[,\uff0c\u3001:\uff1a)\uff09])`
+  + '(\\s*)(?=[^\\s,.;:)\\]\u3001\uff0c])', 'g');
+function captionMarks(caption, {after = ''} = {}) {
+  const text = String(caption || '');
+  if (!text) return [];
+  const code = letter => letter.toLowerCase().charCodeAt(0);
+  const from = /^[a-zA-Z]$/.test(String(after || '')) ? String(after) : '';
+  let last = from ? code(from) : 96, upper = from ? from !== from.toLowerCase() : null;
+  const out = [];
+  const re = new RegExp(CAPTION_MARK.source, 'g');
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    const run = String(m[2] || m[3] || m[4] || '').replace(/[~\uff5e]/g, '\u2013').replace(/[\uff0c\u3001]/g, ',');
+    let letters = expandPanelRun(run);
+    if (!letters.length) continue;
+    const up = letters[0] !== letters[0].toLowerCase();
+    letters = letters.filter(x => (x !== x.toLowerCase()) === up);
+    if (upper != null && up !== upper) continue;
+    const first = code(letters[0]);
+    if (first <= last || first > last + 2 || (!out.length && !from && first !== 97)) continue;
+    const at = m.index + m[1].length, end = m.index + m[0].length;
+    out.push({at, mark: end - m[5].length, end, letters});
+    last = code(letters[letters.length - 1]);
+    upper = up;
+  }
+  return out;
+}
+
+/* How far one turn of the wheel zooms a picture, as a factor. Zotero tells the plugin a mouse wheel's turn in
+   lines, and a trackpad's in pixels: many small events, and a tail of them after the fingers have stopped. A fixed step
+   for each ran a figure from one end of its zoom to the other with one flick, and counted a wheel's three lines as three
+   pixels where only pixels were read. A notch of a wheel is a quarter; a trackpad and a pinch go as far as the fingers
+   do. A swipe to the side zooms nothing. */
+function wheelFactor(event) {
+  const mode = Number(event.deltaMode) || 0, dx = Number(event.deltaX) || 0, dy = Number(event.deltaY) || 0;
+  if (!dy || Math.abs(dx) > Math.abs(dy)) return 1;
+  const within = most => Math.max(-most, Math.min(most, dy));
+  if (mode) return Math.exp(-(mode === 1 ? within(3) / 3 : Math.sign(dy)) * 0.223);
+  return Math.exp(-(event.ctrlKey ? within(50) * 0.012 : within(120) * 0.0022));
+}
+const api = {
+  wheelFactor,normalizeRun, rawOffset, parseCaptionText, classifyCaption,
+  captionMarks,
+  panelLetters,
+  mentionPanels,
+  panelLayout,
+  panelRect,
+  panelCaption,
   mentionsIn,
   mentionSpans,
   matchMention,
@@ -712,6 +1049,9 @@ const api = {normalizeRun, rawOffset, parseCaptionText,
   outlineOf,
   referencesOf,
   citationSpans,
+  sentenceRefIds,
+  citingSentences,
+  gluedCiteRuns,
   expandNumericList,
   isSafeSupContext,
   RANGE_MAX

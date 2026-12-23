@@ -1,0 +1,70 @@
+/* 인용 카드: the card under an in-text citation (src/cite-card.js). It is a .sc-cite-pop, so the panel's tokens,
+   the white card, its corners, its shadow and the [hidden] rule come from reader-assist.css; what is new is here, all
+   of it under .sc-cite-card. reader-assist.js appends this file to the panel's stylesheet. */
+.sc-cite-pop.sc-cite-card{width:400px;max-height:70vh}
+.sc-cite-card .sc-cite-pop-head{background:var(--sc-card);padding:8px 8px 8px 14px;gap:6px}
+.sc-cite-card .sc-cc-marker{flex:1;min-width:0}
+.sc-cite-card .sc-cc-tools{display:flex;align-items:center;gap:2px;flex:none}
+.sc-cite-card .sc-cc-pin{color:var(--sc-muted)}
+.sc-cite-card .sc-cc-pin[aria-pressed="true"]{color:var(--sc-link);background:color-mix(in srgb,var(--sc-link) 13%,var(--sc-card))}
+
+/* Several works in one citation: their numbers on a soft grey track, the one shown a raised white pill. */
+.sc-cite-card .sc-cc-refs{flex:none;display:flex;gap:2px;margin:8px 12px 0;padding:3px;border-radius:999px;background:var(--sc-track);overflow-x:auto;scrollbar-width:none}
+.sc-cite-card .sc-cc-ref{flex:none;min-width:30px;height:24px;padding:0 9px;border-radius:999px;background:transparent;color:var(--sc-muted);font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap;transition:color var(--sc-slide),background-color var(--sc-slide),box-shadow var(--sc-slide)}
+.sc-cite-card .sc-cc-ref:hover:not([aria-pressed="true"]):not(:disabled){background:transparent;color:var(--sc-ink)}
+.sc-cite-card .sc-cc-ref[aria-pressed="true"]{background:var(--sc-sel);color:var(--sc-sel-ink);font-weight:650;box-shadow:var(--sc-sel-shadow)}
+
+.sc-cite-card .sc-cc-body{gap:12px;padding:12px 14px 14px}
+
+/* The work: title (two lines at most; a link to its DOI when there is one), who · when · where, the abstract. */
+.sc-cite-card .sc-cc-work{display:flex;flex-direction:column;gap:4px}
+.sc-cite-card .sc-cc-title{display:block;width:100%;height:auto;margin:0;padding:0;border-radius:6px;background:none;text-align:start;font-size:14px;line-height:1.35;font-weight:700;color:var(--sc-ink);white-space:normal;overflow-wrap:anywhere;-moz-user-select:text;user-select:text}
+.sc-cite-card strong.sc-cc-title,.sc-cite-card .sc-cc-title .sc-ra-btn-text{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.sc-cite-card button.sc-cc-title:hover:not(:disabled){background:none;color:var(--sc-link)}
+.sc-cite-card button.sc-cc-title:hover:not(:disabled) .sc-ra-btn-text{text-decoration:underline}
+.sc-cite-card .sc-cc-meta{margin:0;font-size:11.5px;line-height:1.45;color:var(--sc-muted);overflow-wrap:anywhere}
+.sc-cite-card .sc-cc-abstract{margin:4px 0 0;font-size:12px;line-height:1.5;color:var(--sc-ink);overflow-wrap:anywhere;-moz-user-select:text;user-select:text}
+.sc-cite-card .sc-cc-abstract[data-folded="true"]{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}
+.sc-cite-card .sc-cc-raw{margin:0;font-size:12px;line-height:1.45;color:var(--sc-ink);overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;-moz-user-select:text;user-select:text}
+.sc-cite-card .sc-cc-skeleton{height:12px;border-radius:6px;background:var(--sc-soft2);animation:sc-cc-pulse 1.2s ease-in-out infinite}
+.sc-cite-card .sc-cc-skeleton+.sc-cc-skeleton{width:62%;height:10px}
+@keyframes sc-cc-pulse{50%{opacity:.45}}
+@media (prefers-reduced-motion:reduce){.sc-cite-card .sc-cc-skeleton{animation:none}}
+.sc-cite-card .sc-cc-more{align-self:flex-start;height:22px;padding:0 6px;margin-inline-start:-6px;border-radius:999px;background:none;font-size:11.5px;color:var(--sc-link)}
+.sc-cite-card .sc-cc-more:hover:not(:disabled){background:var(--sc-soft)}
+.sc-cite-card .sc-cc-retry{align-self:flex-start}
+
+/* The sentence that cites it, on a soft grey block, the marker in it picked out; the others fold under a toggle. */
+.sc-cite-card .sc-cc-cited,.sc-cite-card .sc-cc-others{display:flex;flex-direction:column;gap:6px}
+.sc-cite-card .sc-cc-kind{margin:0;font-size:11px;font-weight:650;color:var(--sc-muted)}
+.sc-cite-card .sc-cc-quote{display:flex;flex-direction:column;gap:5px;padding:8px 10px;border-radius:12px;background:var(--sc-soft)}
+.sc-cite-card .sc-cc-quote-text{margin:0;font-size:12px;line-height:1.5;color:var(--sc-ink);overflow-wrap:anywhere;-moz-user-select:text;user-select:text}
+.sc-cite-card .sc-cc-quote-text strong{font-weight:650;color:var(--sc-link)}
+.sc-cite-card .sc-cc-quote-foot{display:flex;align-items:center;gap:6px;min-width:0}
+.sc-cite-card .sc-cc-quote-foot .sc-st-chip{height:22px;background:var(--sc-card)}
+.sc-cite-card .sc-cc-section{min-width:0;font-size:11px;color:var(--sc-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* 인용 이유: open by default; the heading folds it. */
+.sc-cite-card .sc-cc-why{display:flex;flex-direction:column;gap:6px}
+.sc-cite-card .sc-cc-sec{align-self:flex-start;height:24px;padding:0 6px 0 2px;margin-inline-start:-2px;gap:4px;border-radius:999px;background:none;font-size:11px;font-weight:650;color:var(--sc-muted)}
+.sc-cite-card .sc-cc-sec:hover:not(:disabled){background:var(--sc-soft);color:var(--sc-ink)}
+.sc-cite-card .sc-cc-sec svg{width:12px;height:12px;transition:transform var(--sc-slide)}
+.sc-cite-card .sc-cc-sec[aria-expanded="false"] svg{transform:rotate(-90deg)}
+.sc-cite-card .sc-cc-why-body{display:flex;flex-direction:column;gap:6px;font-size:12.5px;line-height:1.55}
+.sc-cite-card .sc-cc-why-body .sc-ra-md{color:var(--sc-ink)}
+.sc-cite-card .sc-cc-foot{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.sc-cite-card .sc-cc-who{flex:1;min-width:0;font-size:11px}
+
+/* 읽어야 할지: four steps, filled from the left, with the one sentence why. */
+.sc-cite-card .sc-cc-worth{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:7px 10px;border-radius:12px;background:var(--sc-soft)}
+.sc-cite-card .sc-cc-worth>.sc-st-chip{background:var(--sc-card)}
+.sc-cite-card .sc-cc-meter{display:inline-flex;gap:3px;flex:none}
+.sc-cite-card .sc-cc-meter>span{width:14px;height:6px;border-radius:999px;background:var(--sc-soft2)}
+.sc-cite-card .sc-cc-meter>span[data-on="true"]{background:var(--sc-link)}
+.sc-cite-card .sc-cc-worth-level{flex:1;min-width:0;font-size:12px;font-weight:650;color:var(--sc-ink)}
+.sc-cite-card .sc-cc-again{width:24px;height:24px;color:var(--sc-muted)}
+.sc-cite-card .sc-cc-worth-why{flex-basis:100%;margin:0;font-size:12px;line-height:1.5;color:var(--sc-ink);overflow-wrap:anywhere}
+.sc-cite-card .sc-cc-worth-why.sc-ra-error{color:var(--sc-bad)}
+
+.sc-cite-card .sc-cc-actions{display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding-top:10px;border-top:1px solid var(--sc-line)}
+.sc-cite-card .sc-cc-line{margin:-4px 0 0;font-size:11.5px}
