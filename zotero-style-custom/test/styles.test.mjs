@@ -201,6 +201,17 @@ test('the toolbar icons are drawn in the toolbar ink with one accent that finds 
   }
 });
 
+test('the app icon has a drawing of its own for the small places, and the small places use it', () => {
+  const read = file => fs.readFileSync(new URL(file, import.meta.url), 'utf8');
+  const large = read('../content/icons/style-custom.svg'), small = read('../content/icons/style-custom-small.svg');
+  const colours = svg => [...new Set(svg.match(/#[0-9A-F]{6}/g))].sort();
+  assert.deepEqual(colours(small).filter(c => !colours(large).includes(c)), [], 'one icon: the small drawing brings no colour of its own');
+  assert.ok((small.match(/<rect/g) || []).length < (large.match(/<rect/g) || []).length, 'fewer lines where there are fewer pixels');
+  // The panel's header draws it at 20 pixels, and the list of the settings window at 16 to 20.
+  assert.match(read('../src/workbench.js'), /src:runtime\.rootURI\+'content\/icons\/style-custom-small\.svg',width:24,height:24/);
+  assert.match(read('../src/runtime.js'), /image:rootURI\+"content\/icons\/style-custom-small\.svg"/);
+});
+
 test('every ink token reads against the surface it is drawn on, in both themes', () => {
  const css = fs.readFileSync(new URL('../content/workbench.css', import.meta.url), 'utf8');
  const lum = hex => { const h = hex.replace('#', ''); const p = [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16) / 255)

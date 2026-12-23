@@ -466,7 +466,7 @@
   padding: var(--sc-space-3) var(--sc-space-5) var(--sc-space-2); background: transparent; border-block-end: 0;
 }
 #style-custom-workbench .sc-brand { display: flex; align-items: center; gap: var(--sc-space-2); min-width: 0; cursor: default; user-select: none; }
-#style-custom-workbench .sc-brand img { flex: none; display: block; width: 20px; height: 20px; border-radius: var(--sc-radius-sm); }
+#style-custom-workbench .sc-brand img { flex: none; display: block; width: 20px; height: 20px; }
 #style-custom-workbench .sc-brand strong,
 #style-custom-workbench > header > strong { font: var(--sc-fw-strong) var(--sc-fs-brand)/var(--sc-lh-brand) var(--sc-title-font); letter-spacing: -.01em; white-space: nowrap; }
 #style-custom-workbench .sc-header-actions { display: flex; align-items: center; gap: var(--sc-space-2); margin-inline-start: auto; flex-shrink: 0; }

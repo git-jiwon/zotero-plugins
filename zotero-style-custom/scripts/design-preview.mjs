@@ -344,7 +344,7 @@ const css=fs.readFileSync(path.join(root,'content/workbench.css'),'utf8');
 const {window:win,document:doc}=parseHTML('<html><head></head><body></body></html>');
 Object.defineProperty(win.HTMLSelectElement.prototype,'value',{configurable:true,get(){return this._value??this.querySelector('option')?.getAttribute('value')??'';},set(value){this._value=String(value);}});
 const {bench}=await mountDemo(win,Workbench,Model,ReadingPath,PaperGraph,JournalIdentity);
-const icon='data:image/svg+xml;base64,'+Buffer.from(fs.readFileSync(path.join(root,'content/icons/style-custom.svg'))).toString('base64');
+const icon='data:image/svg+xml;base64,'+Buffer.from(fs.readFileSync(path.join(root,'content/icons/style-custom-small.svg'))).toString('base64');
 bench.panel.querySelector('.sc-brand img').src=icon;
 assert.equal(bench.panel.querySelectorAll('nav [data-tab]').length,19);
 assert.equal(bench.panel.querySelectorAll('.sc-paper-card').length,6);

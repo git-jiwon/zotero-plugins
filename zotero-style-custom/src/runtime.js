@@ -938,7 +938,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       ["more","⋯","28"]];
     this.syncFeatureColumns();
     try{this.setCustomFields(this.pref('customFields',''),{persist:false});}catch(error){this.Z.logError(error);}
-    this.prefPane = await this.Z.PreferencePanes.register({ pluginID: id, src: rootURI + "content/preferences.xhtml", label: "Zotelier",image:rootURI+"content/icons/style-custom.svg",scripts:[rootURI+"src/settings.js",rootURI+"src/select-menu.js"],stylesheets:[rootURI+"content/preferences.css"] });
+    this.prefPane = await this.Z.PreferencePanes.register({ pluginID: id, src: rootURI + "content/preferences.xhtml", label: "Zotelier",image:rootURI+"content/icons/style-custom-small.svg",scripts:[rootURI+"src/settings.js",rootURI+"src/select-menu.js"],stylesheets:[rootURI+"content/preferences.css"] });
     // A copy installed once keeps itself current from the GitHub feed. Not
     // during a self-check: its run must not be cut short by an upgrade.
     try { this.updater = await this.createUpdater(); if (this.updater && !this.Z.Prefs.get('extensions.style-custom.selfCheck', true)) this.updater.start(); }

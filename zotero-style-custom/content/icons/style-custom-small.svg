@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Zotelier: a paper on an easel">
+  <!-- The same easel for 24 pixels and below, where the finer lines of the large
+       drawing would blur: a wider paper with two lines, as the toolbar's button
+       has. Its edges fall on whole pixels at 20, the size of the panel's header. -->
+  <defs>
+    <linearGradient id="zotelier-ground" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#33497A"/>
+      <stop offset="1" stop-color="#1D2B4E"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="url(#zotelier-ground)"/>
+  <rect x="1.5" y="1.5" width="125" height="125" rx="26.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="3"/>
+  <path d="M64 12.8V25.6M64 83.2V103.7M43.5 83.2 32 113.9M84.5 83.2 96 113.9" fill="none" stroke="#A9BADB" stroke-width="9" stroke-linecap="round"/>
+  <rect x="25.6" y="19.2" width="76.8" height="59" rx="3.2" fill="#FFFFFF"/>
+  <rect x="38.4" y="32" width="51.2" height="9.6" rx="2.5" fill="#4072E5"/>
+  <rect x="38.4" y="51.2" width="32" height="9.6" rx="2.5" fill="#4072E5"/>
+  <rect x="19.2" y="76.8" width="89.6" height="8.3" rx="4.1" fill="#A9BADB"/>
+</svg>

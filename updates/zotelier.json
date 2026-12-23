@@ -5,7 +5,7 @@
         {
           "version": "0.60.0",
           "update_link": "https://github.com/git-jiwon/zotero-plugins/releases/download/zotelier-v0.60.0/zotelier-0.60.0.xpi",
-          "update_hash": "sha256:646b065b84ff9493de88b7dd726e4e66d3664e87c62914b5b6abc0c06c92c386",
+          "update_hash": "sha256:20ac141719e5647a2633e400cc7f5f10062a411df8187a8de69737700c0bfdaf",
           "applications": {
             "zotero": {
               "strict_min_version": "9.0",

@@ -14,7 +14,7 @@
     "preview:design": "node scripts/design-preview.mjs",
     "preview:reader": "node scripts/reader-preview.mjs",
     "preview:settings": "node scripts/settings-preview.mjs",
-    "build:icons": "node ../scripts/py.mjs scripts/build-icons.py",
+    "build:icons": "node scripts/build-icons.mjs",
     "verify:settings": "node scripts/verify-settings.mjs"
   },
   "devDependencies": {

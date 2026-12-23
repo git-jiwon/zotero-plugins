@@ -34,7 +34,7 @@ Only one of the two can be on at a time, for both keep their settings and record
 
 The item list above is Zotero's own, with Zotelier's columns switched on. Every picture on this page is of a demonstration library of well-known public papers; most were taken in Style Custom, and some show that name. Both plugins are available in English and Korean, and **English is the default**. Anyone who has already chosen a language keeps it. The language is set in each plugin (see **Language** below): English, 한국어, or Follow Zotero, which uses Korean only when Zotero itself is in Korean.
 
-![The two buttons in the items toolbar: the ZotPoP magnifier and the Zotelier panel](docs/images/toolbar-icons.png)
+![The two buttons in the items toolbar: the ZotPoP magnifier and the Zotelier easel](docs/images/toolbar-icons.png)
 
 ## Install
 

@@ -15,7 +15,7 @@ function fixture(){
 }
 test('real feature settings unregister and restore columns and preferences registration includes script style and icon',async()=>{
  const f=fixture();await f.start();assert.equal(f.columns.has('if'),true);await f.runtime.setSetting('feature.IFColumn',false);assert.equal(f.columns.has('if'),false);await f.runtime.setSetting('feature.IFColumn',true);assert.equal(f.columns.has('if'),true);
- assert.ok(f.Z.pane.image.endsWith('style-custom.svg'));assert.ok(f.Z.pane.scripts[0].endsWith('settings.js'));assert.ok(f.Z.pane.scripts.some(path=>path.endsWith('src/select-menu.js')),'the lists of the pane are drawn by it');assert.ok(f.Z.pane.stylesheets[0].endsWith('preferences.css'));
+ assert.ok(f.Z.pane.image.endsWith('content/icons/style-custom-small.svg'));assert.ok(f.Z.pane.scripts[0].endsWith('settings.js'));assert.ok(f.Z.pane.scripts.some(path=>path.endsWith('src/select-menu.js')),'the lists of the pane are drawn by it');assert.ok(f.Z.pane.stylesheets[0].endsWith('preferences.css'));
  await assert.rejects(f.runtime.setSetting('recordIntervalMs',777));assert.equal(f.runtime.getSetting('recordIntervalMs'),1000);await assert.rejects(f.runtime.setSetting('made-up',true));await f.runtime.stop();
 });
 test('typed settings reset restores real defaults and preserves provider credentials',async()=>{

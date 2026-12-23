@@ -1,11 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Zotelier: a library row marked">
-  <rect width="128" height="128" rx="28" fill="#2B3240"/>
-  <g fill="#FFFFFF" opacity="0.5">
-    <circle cx="31" cy="41" r="6"/><circle cx="31" cy="64" r="6"/><circle cx="31" cy="87" r="6"/>
-  </g>
-  <g fill="#FFFFFF">
-    <rect x="46" y="34" width="56" height="14" rx="7"/>
-    <rect x="46" y="80" width="40" height="14" rx="7"/>
-  </g>
-  <rect x="46" y="57" width="50" height="14" rx="7" fill="#E9A81C"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Zotelier: a paper on an easel">
+  <!-- The atelier in the name: an easel, and where the canvas would stand a
+       paper with one of its lines marked. -->
+  <defs>
+    <linearGradient id="zotelier-ground" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#33497A"/>
+      <stop offset="1" stop-color="#1D2B4E"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="url(#zotelier-ground)"/>
+  <rect x="1.5" y="1.5" width="125" height="125" rx="26.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="3"/>
+  <path d="M64 13V26M64 90V107M46 90 37.5 113M82 90 90.5 113" fill="none" stroke="#A9BADB" stroke-width="8" stroke-linecap="round"/>
+  <rect x="34" y="21" width="60" height="62" rx="8" fill="#FFFFFF"/>
+  <rect x="46" y="33" width="36" height="6" rx="3" fill="#C5CEDD"/>
+  <rect x="46" y="46.5" width="36" height="11" rx="3" fill="#4072E5"/>
+  <rect x="46" y="64.5" width="22" height="6" rx="3" fill="#C5CEDD"/>
+  <rect x="23" y="81" width="82" height="10" rx="5" fill="#A9BADB"/>
 </svg>

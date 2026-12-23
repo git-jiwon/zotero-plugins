@@ -16,7 +16,7 @@ const hash=value=>createHash('sha256').update(value).digest('hex');
 const safeJSON=value=>JSON.stringify(value).replace(/</g,'\\u003c');
 const script=value=>value.replace(/<\/script/gi,'<\\/script');
 const files=['src/workspace.js','src/jcr-categories.js','src/jcr-browser.js','src/workbench.js',
- 'content/workbench.css','content/jcr-browser.css','content/icons/style-custom.svg','scripts/design-preview.mjs','scripts/preview-jcr.mjs'];
+ 'content/workbench.css','content/jcr-browser.css','content/icons/style-custom-small.svg','scripts/design-preview.mjs','scripts/preview-jcr.mjs'];
 
 function argumentsOf(argv){
  const options={view:'groups',size:'1440x1000',query:''};
@@ -147,7 +147,7 @@ export async function main(argv=process.argv.slice(2)){
  const metadata={createdAt:new Date().toISOString(),kind:'isolated-integrated-workbench-preview',view:options.view,initialState,size:{width:options.width,height:options.height},
   catalog:{path:options.catalog,sha256:hash(catalogBytes),source:catalog.source,groups:catalog.groups.length,categories:catalog.categories.length,journals:catalog.journals.length},
   sourceSHA256:Object.fromEntries(Object.entries(sources).map(([file,value])=>[file,hash(value)])),limitation:'Memory-only fictional library; actual integrated workbench/model/component and captured JCR data. Headless Chrome rendering is not loaded Zotero runtime evidence.'};
- const icon='data:image/svg+xml;base64,'+Buffer.from(sources['content/icons/style-custom.svg']).toString('base64');
+ const icon='data:image/svg+xml;base64,'+Buffer.from(sources['content/icons/style-custom-small.svg']).toString('base64');
  const demo=integratedDemo(sources['scripts/design-preview.mjs']);
  const bootstrap=`(async()=>{
  const errors=[],actions=[],resources=JSON.parse(document.getElementById('jcr-preview-resources').textContent),configuration=JSON.parse(document.getElementById('jcr-preview-config').textContent);
