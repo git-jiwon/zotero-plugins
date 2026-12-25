@@ -524,6 +524,29 @@ test('R19 AI translation gets the user\'s protected terms, and a new list is a n
  assert.equal(seen.length,2,'not served from the old cache');
  assert.notEqual([...h.store.keys()][1],before);
 });
+test('the AI is told to keep the technical terms in English unless that is turned off, and the two wordings are kept apart: turned off, what was translated before the setting is shown again',async()=>{
+ const seen=[];
+ const ai={available:()=>true,translate:async(texts,options)=>{seen.push(options.terms);return texts.map(t=>(options.terms?'EN:':'KO:')+t);}};
+ const h=harness({prefs:{translateTarget:'KO'},ai}),p={id:'a',text:'Contact electrification is old.'};
+ assert.equal(h.service.keepsTerms(),true,'on unless turned off');
+ await h.service.translateAll([p],{provider:'ai'});
+ h.prefs.translateKeepTerms=false;
+ assert.equal(h.service.keepsTerms(),false);assert.equal(h.service.resolved([p]).get('a'),undefined,'not shown as the other wording');
+ await h.service.translateAll([p],{provider:'ai'});
+ assert.deepEqual(seen,[true,false]);
+ // The key without it is the one of a version that knew no such setting.
+ const plain=T.cacheKey('ai','KO',p.text,T.settingsRevision({provider:'ai',target:'KO',model:h.prefs.aiModel,endpoint:h.prefs.aiEndpoint}));
+ assert.equal(h.store.get(plain),'KO:'+p.text);
+ assert.equal(h.service.resolved([p]).get('a').text,'KO:'+p.text);
+ h.prefs.translateKeepTerms=true;
+ assert.equal(h.service.resolved([p]).get('a').text,'EN:'+p.text,'and on again, without asking');
+ assert.equal(seen.length,2);
+ // Into English there is nothing to keep, and nobody else can be told.
+ h.prefs.translateTarget='EN-US';assert.equal(h.service.keepsTerms(),false);
+ await h.service.translateAll([p],{provider:'ai'});assert.equal(seen[2],false);
+ const of=(provider,terms)=>T.settingsRevision({provider,target:'KO',terms});
+ assert.equal(of('deepl',true),of('deepl',false));assert.equal(of('pdftranslate',true),of('pdftranslate',false));assert.notEqual(of('ai',true),of('ai',false));
+});
 test('R19 the automatic target follows the panel language as it is now, not as it was when the reader opened',()=>{
  let korean=true;
  const h=harness({prefs:{translateTarget:'auto'},uiKorean:()=>korean});

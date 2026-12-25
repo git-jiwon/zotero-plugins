@@ -1963,15 +1963,15 @@ test('a reload while the column\'s page is being translated cancels that request
 });
 
 /* ---- a caption's panels in the column ---------------------------------------------------------------------
-   A figure legend Zotero cut into two blocks (its two columns), the second going on with panel c; a caption with no
-   panels; a paragraph whose translation begins with letters. A line each, as lineMap draws it. Synthetic. */
+   A figure legend Zotero cut into two blocks (its two columns, side by side), the second going on with panel c; a
+   caption with no panels; a paragraph whose translation begins with letters. A line each, as lineMap draws it. Synthetic. */
 const LEG_A='Fig. 1 | Charge on spheres and plates. a, A sphere held over a plate. b, A swept field reads the charge. c, At a set time the';
 const LEG_B='trap is switched off and the sphere falls. d, An ioniser clears all charge. e, Each sphere charges the same way.';
 const LEG_C='Fig. 2 | Charge against time for every pair.';
 const LEG_P='Panels a, b and c are explained in the text.';
-const legLine=(type,text,y)=>({type,...(type==='caption'?{flowClass:'auxiliary'}:{}),anchor:{pageRects:[[0,72,y,540,y+10]]},content:[{text,anchor:{textMap:lineMap(text,0,72,y,y+10)}}]});
-const LEGEND={schemaVersion:'1.2.0',catalog:{pages:[0,1].map(i=>({viewRect:[0,0,612,792],label:String(i+1)}))},
- content:[legLine('caption',LEG_A,400),legLine('caption',LEG_B,380),legLine('caption',LEG_C,200),legLine('paragraph',LEG_P,100)]};
+const legLine=(type,text,y,x=72,right=540)=>({type,...(type==='caption'?{flowClass:'auxiliary'}:{}),anchor:{pageRects:[[0,x,y,right,y+10]]},content:[{text,anchor:{textMap:lineMap(text,0,x,y,y+10)}}]});
+const twoPages=content=>({schemaVersion:'1.2.0',catalog:{pages:[0,1].map(i=>({viewRect:[0,0,612,792],label:String(i+1)}))},content});
+const LEGEND=twoPages([legLine('caption',LEG_A,400,72,300),legLine('caption',LEG_B,400,320,540),legLine('caption',LEG_C,200),legLine('paragraph',LEG_P,100)]);
 const LEGEND_UNITS=PSt.translationUnits(LEGEND);
 const LEG_KO={
  [LEG_A]:'Fig. 1 | 구와 판의 전하. a, 판 위에 띄운 구. b, 훑는 전기장으로 전하를 읽는다. c, 정해진 시점에',
@@ -1984,19 +1984,18 @@ const legNodes=s=>LEGEND_UNITS.map(u=>s.body.querySelector('[data-unit="'+u.key+
 const panelsOf=n=>Array.from(n.children).filter(b=>b.classList.contains('sc-tc-panel'))
  .map(b=>[b.getAttribute('data-panel'),Array.from(b.querySelectorAll('.sc-tc-pl')).map(x=>x.textContent).join(''),b.textContent]);
 
-test('in the column a caption that names its panels is cut at them: the title in bold, a box a panel on a tint of its own with its letters in bold, the half of a legend that goes on joined to the panel it goes on with, and a sentence over several boxes marked in all of them (a box a panel with no tint of its own, the column writing the panels on a notepad)',async()=>{
+test('in the column a caption is a sheet of a notepad, cut at the panels it names: the title in bold, a box a panel with its letters in bold, the half of a legend that goes on joined to the panel it goes on with, and a sentence over several boxes marked in all of them',async()=>{
  const s=columnSetup({structure:LEGEND,units:LEGEND_UNITS,cache:legCache(),auto:false,extra:{textRects:oneLine}});
  await s.lt.setMode(s.session,'column');await sleep(40);
  assert.deepEqual(colUnits(s.body).map(x=>x[1]),['done','done','done','done']);
  const [ua,ub,uc,up]=legNodes(s);
  assert.equal(ua.textContent,LEG_KO[LEG_A],'every word of the translation kept, once, in order');
- assert.equal(ua.getAttribute('data-panels'),'3');
+ assert.equal(ua.getAttribute('data-sheet'),'true');assert.equal(ua.getAttribute('data-panels'),'3');
  const lead=ua.firstElementChild;
  assert.ok(lead.classList.contains('sc-tc-cap-lead'),'the words before the first panel come first');
  assert.equal(lead.querySelector('.sc-tc-cap-title').tagName,'STRONG');
  assert.equal(lead.querySelector('.sc-tc-cap-title').textContent,'Fig. 1 | 구와 판의 전하.','the label and the title, in bold');
  assert.deepEqual(panelsOf(ua),[['a','a,','a, 판 위에 띄운 구. '],['b','b,','b, 훑는 전기장으로 전하를 읽는다. '],['c','c,','c, 정해진 시점에']]);
- assert.equal(s.body.querySelector('[data-tone]'),null,'no tint: the column rules the panels\' lines');
  // The second half goes on with c: c's box, no letter of its own, no title; joined to the first half.
  assert.equal(ub.textContent,LEG_KO[LEG_B]);
  assert.equal(ub.getAttribute('data-carry'),'c');assert.equal(ub.getAttribute('data-panels'),'3');
@@ -2004,11 +2003,11 @@ test('in the column a caption that names its panels is cut at them: the title in
  assert.equal(ub.querySelector('.sc-tc-cap-lead'),null);
  assert.equal(ua.getAttribute('data-goes-on'),'true','the first half says the next goes on with its last panel');
  assert.equal(ub.hasAttribute('data-goes-on'),false);
- // A caption that names no panels, and a paragraph, stay running text.
- for(const [n,say] of [[uc,LEG_KO[LEG_C]],[up,LEG_KO[LEG_P]]]){
-  assert.equal(n.textContent,say);assert.equal(n.hasAttribute('data-panels'),false);
-  assert.equal(n.querySelector('.sc-tc-panel,.sc-tc-cap-lead,.sc-tc-pl'),null);
- }
+ // A caption that names no panels is a sheet with its title; a paragraph stays running text.
+ assert.equal(uc.textContent,LEG_KO[LEG_C]);assert.equal(uc.getAttribute('data-sheet'),'true');assert.equal(uc.hasAttribute('data-panels'),false);
+ assert.equal(uc.querySelector('.sc-tc-cap-title').textContent,LEG_KO[LEG_C]);assert.equal(uc.querySelector('.sc-tc-panel,.sc-tc-cap-rest,.sc-tc-pl'),null);
+ assert.equal(up.textContent,LEG_KO[LEG_P]);assert.equal(up.hasAttribute('data-sheet'),false);
+ assert.equal(up.querySelector('.sc-tc-panel,.sc-tc-cap-lead,.sc-tc-pl,.sc-tc-pm'),null,'its letters are words');
  // The legend's first half is one sentence to the sentence finder: it is in the title and in a, b and c, as parts of one.
  const parts=Array.from(ua.querySelectorAll('.sc-tc-s'));
  assert.deepEqual(parts.map(n=>n.getAttribute('data-s')),['0','0','0','0','0'],'the title, the space after it, a, b and c');
@@ -2023,11 +2022,14 @@ test('in the column a caption that names its panels is cut at them: the title in
  s.lt.detach(s.session);
 });
 
-test('a caption\'s translation is cut only where it names the panels its original names, in order: one that drops the letters stays running text, a letter the original does not name stays in the words, and a half whose first half is not back yet is not joined',async()=>{
+test('a caption\'s translation is cut only where it names the panels its original names, in order: one that drops the letters keeps its title and its words as one, a letter the original does not name stays in the words, and a half whose first half is not back yet is not joined',async()=>{
  const dropped=columnSetup({structure:LEGEND,units:LEGEND_UNITS,auto:false,cache:legCache({...LEG_KO,
   [LEG_A]:'Fig. 1 | 구와 판의 전하. 판 위에 띄운 구. 훑는 전기장. 정해진 시점에',[LEG_B]:'트랩을 끄면 구가 떨어진다. 이온화기가 지운다. 구마다 같다.'})});
  await dropped.lt.setMode(dropped.session,'column');await sleep(40);
- for(const n of legNodes(dropped))assert.equal(n.hasAttribute('data-panels')||n.hasAttribute('data-carry')||!!n.querySelector('.sc-tc-panel'),false,'running text');
+ for(const n of legNodes(dropped))assert.equal(n.hasAttribute('data-panels')||n.hasAttribute('data-carry')||!!n.querySelector('.sc-tc-panel'),false,'no panels');
+ const [da,db]=legNodes(dropped);
+ assert.deepEqual(Array.from(da.children).map(n=>[n.className,n.textContent]),[['sc-tc-cap-lead','Fig. 1 | 구와 판의 전하.'],['sc-tc-cap-rest',' 판 위에 띄운 구. 훑는 전기장. 정해진 시점에']],'the title on its head line, the words under it');
+ assert.equal(db.hasAttribute('data-sheet'),false,'a half that names nothing is running text');
  dropped.lt.detach(dropped.session);
  const extra=columnSetup({structure:LEGEND,units:LEGEND_UNITS,auto:false,cache:legCache({...LEG_KO,[LEG_A]:LEG_KO[LEG_A]+'. d, 원문에 없는 패널.'})});
  await extra.lt.setMode(extra.session,'column');await sleep(40);
@@ -2043,4 +2045,102 @@ test('a caption\'s translation is cut only where it names the panels its origina
  assert.equal(hb.getAttribute('data-carry'),'c','the second half still goes on with c');
  assert.deepEqual([...dropped.logs,...extra.logs,...half.logs],[]);
  half.lt.detach(half.session);
+});
+
+/* ---- captions written in other ways, and the captions first (그림·표 캡션 맨 위로) ------------------------- */
+// A page of captions and text, each on a line far from the next, with its translation.
+const sayAll=rows=>new Map(rows.map(([,text,ko])=>['KO|'+text,ko]));
+const pageOf=rows=>twoPages(rows.map(([type,text],i)=>legLine(type,text,700-60*i)));
+async function captionColumn(rows,opts={}){
+ const structure=pageOf(rows),units=PSt.translationUnits(structure);
+ const s=columnSetup({structure,units,auto:false,cache:sayAll(rows),...opts});
+ await s.lt.setMode(s.session,'column');await sleep(40);
+ return {...s,units,node:i=>s.body.querySelector('[data-unit="'+units[i].key+'"]')};
+}
+
+test('a caption is cut however it writes its panels: a letter glued to the title\'s stop, words that lead in to a letter, letters behind their words, and a caption of one long sentence',async()=>{
+ const LONG='Fig. 5. '+'Charge of every sphere against the field it falls through, '.repeat(6)+'for glass.';
+ const rows=[
+  ['caption','Fig. 1. Charge on a sphere.(a) The set-up. (b) Its charge. The field is swept at (c) 1 kV.','그림 1. 구의 전하.(a) 장치. (b) 구의 전하. 전기장은 (c) 1 kV로 훑는다.'],
+  ['caption','Fig. 2. Charge of glass (a) and of quartz (b) against time. Bars, 1 mm.','그림 2. 유리(a)와 석영(b)의 시간에 따른 전하. 막대, 1 mm.'],
+  ['caption','Fig. 3. A sphere at rest. (a) The set-up. Then the charge of glass (b) and of quartz (c). (d) A model.','그림 3. 멈춘 구. (a) 장치. 이어서 유리(b)와 석영(c)의 전하. (d) 모형.'],
+  ['paragraph','Figure 4 shows the set-up in (a) and the charge in (b).','그림 4는 (a)의 장치와 (b)의 전하를 보여 준다.'],
+  ['caption',LONG,'그림 5. '+'모든 구가 지나는 전기장에 따른 전하를 나타내며 '.repeat(12)+'유리의 값이다.']];
+ const s=await captionColumn(rows);
+ const [one,two,three,four,five]=rows.map((_,i)=>s.node(i));
+ rows.forEach(([,,ko],i)=>assert.equal(s.node(i).textContent,ko,'every word once, in order'));
+ assert.equal(one.querySelector('.sc-tc-cap-title').textContent,'그림 1. 구의 전하.');
+ assert.deepEqual(panelsOf(one),[['a','(a)','(a) 장치. '],['b','(b)','(b) 구의 전하. '],['c','','전기장은 (c) 1 kV로 훑는다.']]);
+ const last=one.querySelector('[data-panel="c"]');
+ assert.equal(last.getAttribute('data-mark'),'(c)','the margin names a panel whose words do not begin with its letter');
+ assert.equal(last.querySelector('.sc-tc-pm').textContent,'(c)','and its letter is in bold where it stands');
+ assert.equal(one.querySelector('[data-panel="a"]').hasAttribute('data-mark'),false);
+ // Letters behind their words: the title and the rest, no boxes, the letters in bold.
+ assert.equal(two.getAttribute('data-sheet'),'true');assert.equal(two.querySelector('.sc-tc-panel'),null);
+ assert.deepEqual(Array.from(two.querySelectorAll('.sc-tc-pm')).map(n=>n.textContent),['(a)','(b)']);
+ assert.equal(two.querySelector('.sc-tc-cap-title').textContent,'그림 2. 유리(a)와 석영(b)의 시간에 따른 전하.');
+ assert.equal(two.querySelector('.sc-tc-cap-rest').textContent,' 막대, 1 mm.');
+ assert.deepEqual(panelsOf(three).map(p=>p[0]),['a','b,c','d']);
+ assert.equal(three.querySelector('[data-panel="b,c"]').getAttribute('data-mark'),'(b, c)');
+ assert.deepEqual(Array.from(three.querySelectorAll('.sc-tc-pm')).map(n=>n.textContent),['(b)','(c)']);
+ assert.equal(four.hasAttribute('data-sheet'),false,'a sentence of the body is running text');
+ assert.equal(five.querySelector('.sc-tc-cap-title').textContent,'그림 5.','a sentence longer than a title: the label alone in bold');
+ assert.deepEqual(s.logs,[]);s.lt.detach(s.session);
+});
+
+test('a sentence of the body that Zotero took for a caption ("Figure 6 shows …") is running text in the column',async()=>{
+ const rows=[['caption','Figure 6 shows the set-up (a) and the charge (b) of a sphere.','그림 6은 구의 장치(a)와 전하(b)를 보여 준다.'],['caption','Figure 6. The set-up.','그림 6. 장치.']];
+ const s=await captionColumn(rows,{extra:{columnCaptions:()=>true}});
+ assert.equal(s.node(0).hasAttribute('data-sheet'),false);assert.equal(s.node(1).getAttribute('data-sheet'),'true');
+ assert.deepEqual(colUnits(s.body).map(x=>x[0]),['1','0'],'and is not put first');
+ s.lt.detach(s.session);
+});
+
+test('그림·표 캡션 맨 위로: each page shows its captions before its text, the half that goes on with its first half, a copy in that order; off again, the page is as printed',async()=>{
+ const rows=[['paragraph','The first paragraph.','첫 문단.'],['caption','Fig. 1. The set-up.','그림 1. 장치.'],['paragraph','The second paragraph.','둘째 문단.'],['caption','Table 1. Four pairs.','표 1. 네 쌍.']];
+ const on={value:false};
+ const s=await captionColumn(rows,{extra:{columnCaptions:()=>on.value}});
+ const order=()=>colUnits(s.body).map(x=>x[0]),copied=()=>s.lt.pageTexts(s.session).map(x=>x.id);
+ assert.deepEqual(order(),['0','1','2','3']);assert.equal(s.body.querySelector('[data-up]'),null);
+ s.body.scrollTop=120;on.value=true;
+ assert.equal(s.lt.reorder(s.session),true);await sleep(40);
+ assert.deepEqual(order(),['1','3','0','2']);assert.deepEqual(copied(),['1','3','0','2'],'이 쪽 복사 copies what is shown');
+ assert.equal(s.body.scrollTop,0,'from the top, where the captions are');
+ assert.deepEqual(Array.from(s.body.querySelectorAll('[data-up]')).map(n=>[n.getAttribute('data-unit'),n.getAttribute('data-up')]),[['3','last']],'the last of them stands apart from the text');
+ on.value=false;s.lt.reorder(s.session);await sleep(40);
+ assert.deepEqual(order(),['0','1','2','3']);assert.deepEqual(copied(),['0','1','2','3']);
+ assert.equal(s.lt.reorder({}),false,'no column: nothing to draw');
+ s.lt.detach(s.session);
+ // A legend cut in two moves whole.
+ const legend=columnSetup({structure:twoPages([legLine('paragraph',LEG_P,600),legLine('caption',LEG_A,400,72,300),legLine('caption',LEG_B,400,320,540)]),auto:false,cache:legCache(),extra:{columnCaptions:()=>true},
+  units:PSt.translationUnits(twoPages([legLine('paragraph',LEG_P,600),legLine('caption',LEG_A,400,72,300),legLine('caption',LEG_B,400,320,540)]))});
+ await legend.lt.setMode(legend.session,'column');await sleep(40);
+ assert.deepEqual(colUnits(legend.body).map(x=>x[0]),['1','2','0']);
+ assert.equal(legend.body.querySelector('[data-unit="1"]').getAttribute('data-goes-on'),'true');
+ // A page of captions alone has nothing to stand apart from.
+ legend.lt.detach(legend.session);
+ const only=await captionColumn([['caption','Fig. 1. The set-up.','그림 1. 장치.']],{extra:{columnCaptions:()=>true}});
+ assert.equal(only.body.querySelector('[data-up]'),null);only.lt.detach(only.session);
+});
+
+test('with 그림·표 캡션 맨 위로 on, the captions of a page are asked for before its text',async()=>{
+ const rows=Array.from({length:14},(_,i)=>['paragraph','Paragraph number '+i+' of the page.','']);rows.push(['caption','Fig. 1. The set-up.','']);
+ const structure=twoPages(rows.map(([type,text],i)=>legLine(type,text,760-40*i))),units=PSt.translationUnits(structure);
+ const asked=async up=>{const s=columnSetup({structure,units,extra:{columnCaptions:()=>up}});await s.lt.setMode(s.session,'column');await sleep(40);const ids=s.service.calls[0].paragraphs.map(p=>p.unit.key);s.lt.detach(s.session);return ids;};
+ assert.equal((await asked(true))[0],'14');assert.equal((await asked(false))[0],'0');
+});
+
+test('전문용어는 영어 그대로 turned off or on: the column shows the texts of that wording, those it has at once',async()=>{
+ const text='Spheres charge on contact.',structure=pageOf([['paragraph',text]]),units=PSt.translationUnits(structure);
+ const s=columnSetup({structure,units,auto:false});
+ // One translator, two wordings of its texts.
+ let terms=true;const say={true:'Sphere는 contact할 때 대전된다.',false:'구는 접촉할 때 대전된다.'};
+ s.service.keepsTerms=()=>terms;s.service.resolved=list=>new Map(list.map(p=>[p.id,{text:say[terms],provider:'ai'}]));
+ await s.lt.setMode(s.session,'column');await sleep(40);
+ const shown=()=>s.body.querySelector('[data-unit]').textContent;
+ assert.equal(shown(),say.true);
+ s.lt.refresh(s.session);await sleep(40);assert.equal(shown(),say.true,'nothing changed');
+ terms=false;s.lt.refresh(s.session);await sleep(40);assert.equal(shown(),say.false);
+ terms=true;s.lt.refresh(s.session);await sleep(40);assert.equal(shown(),say.true);
+ assert.deepEqual(s.logs,[]);s.lt.detach(s.session);
 });

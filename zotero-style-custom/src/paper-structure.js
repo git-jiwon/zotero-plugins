@@ -108,6 +108,51 @@
   const sign=/^\s*[|.:\uff1a\uff5c]/.exec(s.slice(m[0].length));
   return m[0].length+(sign?sign[0].length:0);
  }
+ // Whether a block's words are a figure's or a table's caption. "Figure 2 shows the set-up" is a sentence of the body, which Zotero takes for a caption now and then.
+ const SAYS_OF=/^\s*(?:\([a-z](?:\s*[-\u2013,&]\s*[a-z])*\)\s*)?(?:also\s+|further\s+|clearly\s+)?(?:shows?|showed|presents?|illustrates?|explores?|describes?|depicts?|displays?|demonstrates?|compares?|gives?|plots?|summari[sz]es|reports|provides|indicates|reveals|lists|is|are|was|were|can|has|have)\b/;
+ function isCaption(text){
+  const s=String(text||''),m=CAPTION_LABEL.exec(s);
+  return !!m&&!SAYS_OF.test(s.slice(m[0].length));
+ }
+ /* A caption's words that go on in the blocks after it. Zotero takes a caption's first line for the caption and the lines
+    below it for a paragraph (or a caption without a label) now and then. They go on with a labelled caption whose words
+    have no end yet: right below its last line, at the distance of the lines, in the same size. A paragraph of the body
+    stands further off. The parts that go on, in order, as chainOf gives them. */
+ const CAPTION_END=/[.!?\u2026\u3002\uff0e\uff01\uff1f]["'\u201d\u2019)\]]*(?:\s*\d{1,3})?$/,CAPTION_REST=4;
+ function goesOnBelow(a,b){
+  const text=clean(textOf(a)),next=clean(textOf(b)),ra=rectsOf(a).pop(),rb=rectsOf(b)[0];
+  if(!text||!next||!ra||!rb||ra[0]!==rb[0]||captionLabel(next))return false;
+  const bare=captionLabelEnd(text)>=text.length;
+  if(!bare&&CAPTION_END.test(text))return false;
+  const sa=lineHeightOf(a),sb=lineHeightOf(b);
+  if(!(sa>0&&sb>0)||Math.abs(sa-sb)>0.08*sa)return false;
+  const A=shapeOf(lineEntries(a),ra),B=shapeOf(lineEntries(b),rb),pitch=B.pitch||A.pitch;
+  const step=ra[2]-rb[4]+((A.glyph||sa)+(B.glyph||sb))/2,wa=ra[3]-ra[1],wb=rb[3]-rb[1],shift=rb[1]-ra[1];
+  // Words that open no sentence go on as close as the lines stand, or closer; so does the title under a label on a line of its own.
+  const opens=/^[\p{Ll}\d(\[]/u.test(next),title=bare&&b.type==='caption';
+  if(step<1.02*sa||step>(pitch>0?1.12*pitch:opens?3*sa:title?1.8*sa:0))return false;
+  if(opens)return Math.abs(shift)<=0.25*Math.max(wa,wb);
+  // Others do as the lines of one block: from the same edge, after a full line or such a label, which may stand over the middle.
+  if(step<0.88*pitch)return false;
+  return Math.abs(shift)<=3?bare?title:wa>=0.85*wb:title&&Math.abs(shift+(wb-wa)/2)<=4;
+ }
+ function captionRest(structure,chain){
+  const blocks=content(structure),out=[];let last=chain[chain.length-1];
+  if(!last||!captionLabel(clean(textOf(chain[0].node))))return out;
+  for(let k=0;k<CAPTION_REST;k++){
+   const i=last.ref[0]+1,b=blocks[i];
+   if(!b||b.flowClass==='excluded'||b.reference||(b.type!=='paragraph'&&b.type!=='caption')||Array.isArray(b.previousPart)||!goesOnBelow(last.node,b))break;
+   const more=chainOf(structure,[i]);
+   out.push(...more);last=more[more.length-1];
+  }
+  return out;
+ }
+ // A caption's words, with those that go on from it.
+ function captionWords(structure,index){
+  const chain=chainOf(structure,[index]);let text='';
+  for(const part of chain.concat(captionRest(structure,chain)))text=joinParts(text,clean(textOf(part.node)));
+  return clean(text);
+ }
  function equationLabel(text){
   const m=/\(\s*([0-9]+[a-z]?|[A-Z][0-9]+)\s*\)\s*$/.exec(clean(text));
   return m?'('+m[1]+')':'';
@@ -115,7 +160,7 @@
  /* The caption of a figure: a caption block a few blocks away on the same page, the labelled one first ("Fig. 1."
     beats a stray panel letter "B"), the one after a figure and the one before a table preferred, as papers lay
     them out. */
- function captionFor(blocks,index,page,kind){
+ function captionFor(structure,blocks,index,page,kind){
   const order=kind==='table'?[-1,1,-2,2,-3,3]:[1,-1,2,-2,3,-3];
   let fallback=null;
   for(const d of order){
@@ -124,7 +169,7 @@
    if(!rectsOf(b).some(r=>r[0]===page))continue;
    const text=clean(textOf(b));
    if(!text)continue;
-   if(captionLabel(text))return {index:j,text};
+   if(captionLabel(text))return {index:j,text:captionWords(structure,j)};
    if(!fallback&&text.length>=12)fallback={index:j,text};
   }
   return fallback;
@@ -185,7 +230,7 @@
    for(const [page,rect] of unionByPage(rectsOf(b))){
     const w=rect[2]-rect[0],h=rect[3]-rect[1];
     if(kind==='equation'?(w<minSide||h<minEquationHeight):(w<minSide||h<minSide))continue;
-    const caption=kind==='equation'?null:captionFor(blocks,i,page,kind);
+    const caption=kind==='equation'?null:captionFor(structure,blocks,i,page,kind);
     const inner=clean(textOf(b));
     const label=kind==='equation'?equationLabel(inner):(caption?captionLabel(caption.text):'');
     const mentions=(caption&&Array.isArray(blocks[caption.index].backRefs)?blocks[caption.index].backRefs:Array.isArray(b.backRefs)?b.backRefs:[]).filter(Array.isArray);
@@ -198,9 +243,10 @@
    let text=clean(textOf(b));
    const label=captionLabel(text);
    if(!label)return;
-   // A caption that goes on in the next column is the next caption block without a label of its own.
-   const skip=new Set([i]);
-   for(let j=i+1;j<blocks.length&&j<=i+2;j++){
+   // A caption goes on in the lines right below it, or in the next column: the next caption block without a label of its own.
+   const skip=new Set([i]),chain=[{ref:[i],node:b}];
+   for(const part of captionRest(structure,chain)){skip.add(part.ref[0]);text=joinParts(text,clean(textOf(part.node)));}
+   for(let j=Math.max(...skip)+1,end=j+1;j<blocks.length&&j<=end;j++){
     const n=blocks[j];
     if(!n||n.type!=='caption'||captionLabel(textOf(n)))break;
     skip.add(j);text=joinParts(text,clean(textOf(n)));
@@ -209,7 +255,7 @@
    const capByPage=unionByPage([].concat(...[...skip].map(j=>rectsOf(blocks[j]))));
    const first=[...capByPage.keys()].sort((a,c)=>a-c)[0];
    if(first==null)return;
-   const own=unionByPage(rectsOf(b)).get(first)||capByPage.get(first);
+   const own=(skip.size>1&&captionRest(structure,chain).length?capByPage:unionByPage(rectsOf(b))).get(first)||capByPage.get(first);
    const rect=inferRegion(structure,blocks,first,own,kind,skip);
    if(!rect)return;
    const mentions=(Array.isArray(b.backRefs)?b.backRefs:[]).filter(Array.isArray);
@@ -453,11 +499,12 @@
     Running heads and footers, figures, equations, tables, code and the reference list keep the original.
     A unit keeps all its text, however long: its parts' lengths share the translation back out (layoutBoxes), and a
     text cut short gave the end of one column's translation to the next and left the paragraph's end untranslated
-    under its box. The translator splits a long text into requests itself (paper-translate.js). */
+    under its box. The translator splits a long text into requests itself (paper-translate.js).
+    A caption is one unit with the blocks that go on from it (captionRest). */
  function translationUnits(structure){
-  const blocks=content(structure),units=[];
+  const blocks=content(structure),units=[],taken=new Set();
   blocks.forEach((b,i)=>{
-   if(!b||b.flowClass==='excluded'||b.reference)return;
+   if(!b||b.flowClass==='excluded'||b.reference||taken.has(i))return;
    if(b.type==='list'){
     if(!Array.isArray(b.content)||b.content.some(item=>item&&item.reference))return;
     b.content.forEach((item,j)=>{
@@ -470,6 +517,7 @@
    }
    if(!TEXT_TYPES.has(b.type)||Array.isArray(b.previousPart))return;
    const chain=chainOf(structure,[i]);
+   if(b.type==='caption')for(const part of captionRest(structure,chain)){chain.push(part);taken.add(part.ref[0]);}
    let text='';const parts=[];
    for(const part of chain){
     const t=textOf(part.node);
@@ -1235,7 +1283,7 @@ ${shape} Use the caption and the citing sentences for what the authors claim; re
  }
 
  const api={textOf,nodeAt,rectsOf,runLines,unionByPage,pageView,pageCount,sectionOf,
-  captionLabel,captionLabelEnd,equationLabel,figures,figureAt,figureMentions,
+  captionLabel,captionLabelEnd,isCaption,equationLabel,figures,figureAt,figureMentions,
   sentences,flatten,joinParts,chainOf,contextOfRun,
   referenceItems,citations,markerNumbers,citationAt,citationDetail,lineHeightOf,emWidth,fitFontSize,layoutBoxes,
   lineEntries,shapeOf,familyOf,faceOf,faceWidths,faceFrom,pageFaces,mixedFlags,styleIn,sameText,lineRoom,takeByWidth,

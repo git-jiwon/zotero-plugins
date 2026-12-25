@@ -54,11 +54,13 @@
   return a.toString(16).padStart(8,'0')+b.toString(16).padStart(8,'0')+s.length.toString(16);
  }
  /* The key also carries a revision of the settings that change the result (provider, target, formality, and for the
-    AI provider its model and endpoint), never a secret: a new model or a formal register is a new translation. */
+    AI provider its model and endpoint, and whether it keeps the technical terms in English), never a secret: a new
+    model or a formal register is a new translation. */
  const cacheKey=(provider,target,text,revision='')=>provider+'|'+target+'|'+(revision?revision+'|':'')+hash(clean(text));
- function settingsRevision({provider,target,formality='',model='',endpoint='',service='',protect=''}){
+ function settingsRevision({provider,target,formality='',model='',endpoint='',service='',protect='',terms=false}){
   const parts=[provider,target,formality&&formality!=='default'?formality:''];
   if(provider==='ai')parts.push(String(model||'').trim(),String(endpoint||'').trim());
+  if(provider==='ai'&&terms)parts.push('terms');
   if(provider==='pdftranslate'&&service)parts.push('service:'+service);
   if(protect)parts.push('protect:'+protect);
   return hash(parts.join('\u0001')).slice(0,10);
@@ -227,6 +229,9 @@
    return targetFromLocale(pdftTarget())?'pdftranslate':'ui';
   };
   const ownTerms=()=>termList(pref('translateProtect'));
+  /* Technical terms stay in English as the paper writes them (전문용어는 영어 그대로, on unless turned off). Only the AI
+     can be told so, and a translation into English has nothing to keep. */
+  const keepsTerms=(t=target())=>{const v=pref('translateKeepTerms');return v!==false&&v!=='false'&&!/^EN/.test(t.code);};
   const formality=()=>String(pref('translateFormality')||'');
   /* DeepL, then Translate for Zotero, then the AI endpoint (which may cost per token). */
   const providers=()=>{
@@ -237,9 +242,9 @@
   };
   /* What a job is fixed to when it starts. */
   const settingsFor=(provider,targetCode)=>{
-   const t=TARGETS.find(x=>x.code===targetCode)||target(),f=formality(),service=provider==='pdftranslate'?pdftService():'',own=ownTerms();
-   return {provider,target:t,formality:f,service,own,
-    revision:settingsRevision({provider,target:t.code,formality:f,model:pref('aiModel'),endpoint:pref('aiEndpoint'),service,protect:own.join('\u0001')})};
+   const t=TARGETS.find(x=>x.code===targetCode)||target(),f=formality(),service=provider==='pdftranslate'?pdftService():'',own=ownTerms(),terms=provider==='ai'&&keepsTerms(t);
+   return {provider,target:t,formality:f,service,own,terms,
+    revision:settingsRevision({provider,target:t.code,formality:f,model:pref('aiModel'),endpoint:pref('aiEndpoint'),service,protect:own.join('\u0001'),terms})};
   };
   const keyFor=(settings,text)=>cacheKey(settings.provider,settings.target.code,text,settings.revision);
   const SERVICE_NAMES={deeplfree:'DeepL Free',deeplpro:'DeepL Pro',deeplcustom:'DeepL'};
@@ -351,7 +356,7 @@
    return make('pdft','Translate for Zotero가 번역하지 못했습니다. Translate for Zotero 설정에서 번역 서비스를 확인하세요.');
   }
   // The AI gets the user's own list as an instruction (placeholders would confuse it); genes, species and units it keeps by its prompt.
-  async function viaAI(texts,settings,signal){check(signal);const out=await ai.translate(texts,{language:settings.target.ai,signal,protect:settings.own||[]});check(signal);return out;}
+  async function viaAI(texts,settings,signal){check(signal);const out=await ai.translate(texts,{language:settings.target.ai,signal,protect:settings.own||[],terms:!!settings.terms});check(signal);return out;}
   async function runBatch(settings,texts,signal){
    const provider=settings.provider;
    if(provider==='deepl')return deeplBatch(texts,settings,signal);
@@ -456,7 +461,7 @@
   }
   /* Stops the run and any single re-translation: the request in flight, a back-off sleep, and everything after. */
   const cancel=()=>{for(const t of [...tokens])t.cancel();};
-  return {providers,providerLabel,pickProvider,nextProvider,usage,pdftUsage,refreshUsage,estimate,translateOne,translateAll,cancel,target,autoTarget,targetOrigin,formality,resolved,
+  return {providers,providerLabel,pickProvider,nextProvider,usage,pdftUsage,refreshUsage,estimate,translateOne,translateAll,cancel,target,autoTarget,targetOrigin,formality,keepsTerms:()=>keepsTerms(),resolved,
    get busy(){return !!running;},get runningTarget(){return running?running.target:null;},
    cached:(provider,text,targetCode=null)=>store.get(keyFor(settingsFor(provider,targetCode||target().code),text))};
  }

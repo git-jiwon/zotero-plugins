@@ -68,7 +68,7 @@ function installAdvice(kind,Z){const pair=ADVICE[kind];return pair?withCommand(p
  const BRIDGE_OWN_LEVEL_FROM='1.5.0';
  /* The bridge this plugin carries: VERSION in bridge/ai-bridge.mjs, which a test keeps the same. Installing a newer
     plugin leaves the bridge on the computer as it was, so the settings say when that one is older. */
- const BRIDGE_LATEST='1.6.0';
+ const BRIDGE_LATEST='1.6.1';
  /* The ChatGPT models a bridge lists, in its order: {id, name, efforts, defaultEffort}. Only names that can be asked
     for again the way "직접 입력" takes a Codex model, each once, at most 40. defaultEffort (bridge 1.5.0): the level the
     model thinks at on 자동, null when the bridge does not say. */
@@ -142,10 +142,14 @@ function installAdvice(kind,Z){const pair=ADVICE[kind];return pair?withCommand(p
   }
   // Look once at start, so the panel knows before the first request; failures stay silent.
   try{if(!explicitEndpoint())detectBridge().catch(()=>{});}catch(_){}
+  /* A translation keeps the technical terms in English as the paper writes them (설정 → 전문용어는 영어 그대로), so they
+     can be looked up and searched for; everything else is in the reader's language. */
+  const termsRule=language=>/^english/i.test(String(language))?'':` Keep the technical terms of the paper's field in English, exactly as the source writes them: the names of phenomena, devices, materials, methods, models and specialised quantities (such as "contact electrification", "knockout mice" or "attention head"). Put no ${language} rendering beside them, and attach the particles or endings ${language} needs to the English words. Translate everything else into natural ${language}: verbs and ordinary adjectives (such as "redundant" or "bare"), general academic words (such as "result", "sample", "parameter" or "scale bar") and everyday quantities (such as "temperature", "pressure" or "time").`;
+  const keepsTerms=()=>{const v=runtime.pref('translateKeepTerms',true);return v!==false&&v!=='false';};
   async function run(task,item,{language='Korean'}={}){
    if(!active)throw new Error('플러그인이 꺼져 있습니다. 도구 → Plugins에서 Zotelier를 켜세요.');
    if(task==='paperSummary')return paperSummary(item,{language});
-   const prompts={translate:`Translate the supplied title into ${language}. Preserve scientific names, identifiers, negation and numbers. Return only the translation.`,summary:`Summarize only the supplied abstract in ${language}, up to 5 short bullet points. Preserve uncertainty and do not invent findings.`,tags:'Suggest 3 to 8 concise topical tags for this abstract. Return only a JSON array of strings.',remark:`Write a concise research reading remark in ${language}, based solely on the provided title and abstract. Separate findings from limitations.`};
+   const prompts={translate:`Translate the supplied title into ${language}. Preserve scientific names, identifiers, negation and numbers.${keepsTerms()?termsRule(language):''} Return only the translation.`,summary:`Summarize only the supplied abstract in ${language}, up to 5 short bullet points. Preserve uncertainty and do not invent findings.`,tags:'Suggest 3 to 8 concise topical tags for this abstract. Return only a JSON array of strings.',remark:`Write a concise research reading remark in ${language}, based solely on the provided title and abstract. Separate findings from limitations.`};
    /* Several papers side by side: what each one claims, how it gets there,
       and where they pull against each other. The model is asked to keep to
       the abstracts given, to mark what it is unsure of, and to name the
@@ -406,7 +410,9 @@ Do not invent findings; where the abstracts are silent, say so. Preserve numbers
    const texts=parsed.map(x=>typeof x==='string'?x:x&&typeof x.text==='string'?x.text:null);
    return texts.some(x=>x===null||!x.trim())?null:texts.map(x=>x.trim());
   }
-  async function translateParagraphs(texts,{language='Korean',signal=null,protect=[]}={}){
+  /* terms: the technical terms stay in English (termsRule). The letters of a figure's panels stay where they are, so
+     the translation column can set each panel apart. */
+  async function translateParagraphs(texts,{language='Korean',signal=null,protect=[],terms=false}={}){
    const stopped=()=>{if(signal&&signal.cancelled)throw new Error('요청이 중지되었습니다.');};
    if(!Array.isArray(texts)||!texts.length)return [];
    const out=[];let group=[],size=0;const groups=[];
@@ -415,11 +421,12 @@ Do not invent findings; where the abstracts are silent, say so. Preserve numbers
    // The reader's own list (설정 → 번역하지 않을 용어) is kept as written, as DeepL and Translate for Zotero keep it.
    const own=(Array.isArray(protect)?protect:[]).map(x=>String(x||'').trim()).filter(Boolean).slice(0,200);
    const keep=own.length?` Also keep these terms exactly as written, untranslated: ${own.map(x=>JSON.stringify(x)).join(', ')}.`:'';
-   const single=`Translate the supplied paragraph into ${language}. Keep numbers, units, DOIs, gene, species and chemical names and abbreviations as written.${keep} Return only the translation.`;
+   const rules=`Keep numbers, units, DOIs, gene, species and chemical names and abbreviations as written.${terms?termsRule(language):''} Keep the letters that name a figure's panels, such as "(a)" or "a,", as written, in the same order, each before the words it introduces.${keep}`;
+   const single=`Translate the supplied paragraph into ${language}. ${rules} Return only the translation.`;
    for(const g of groups){
     stopped();
     if(g.length>1){
-     const reply=await transport([{role:'system',content:`Translate each numbered paragraph into ${language}. Keep numbers, units, DOIs, gene, species and chemical names and abbreviations as written.${keep} Return ONLY a JSON array of ${g.length} strings, in the same order, nothing else.`},{role:'user',content:JSON.stringify(g.map((text,i)=>({n:i+1,text})))}],{signal});
+     const reply=await transport([{role:'system',content:`Translate each numbered paragraph into ${language}. ${rules} Return ONLY a JSON array of ${g.length} strings, in the same order, nothing else.`},{role:'user',content:JSON.stringify(g.map((text,i)=>({n:i+1,text})))}],{signal});
      const parsed=parseTranslations(reply,g.length);if(parsed){out.push(...parsed);continue;}
     }
     for(const text of g){stopped();out.push(await transport([{role:'system',content:single},{role:'user',content:text}],{signal}));}

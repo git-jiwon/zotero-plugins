@@ -392,10 +392,17 @@ test('what a caption says of a panel', () => {
   assert.equal(FIG.panelCaption(cell, ['B']), '(B) Charge against time (n = 3).');
   assert.equal(FIG.panelCaption(cell, ['e']), '', 'a panel it does not name');
   assert.equal(FIG.panelCaption('Fig. 1 | One picture.', ['a']), '');
+  const glued = 'Fig. 2. Charge on a sphere.(a) The set-up. (b) Its charge. The field is swept at (c) 1 kV and (d) 2 kV.';
+  assert.equal(FIG.panelCaption(glued, 'a'), '(a) The set-up.', 'the letter right after the title\'s stop');
+  assert.equal(FIG.panelCaption(glued, ['c']), 'The field is swept at (c) 1 kV and', 'with the words that lead in to it');
+  assert.equal(FIG.panelCaption(glued, ['D']), '(d) 2 kV.');
+  const long = 'Fig. 3. Title. (a) ' + 'The sphere falls through the field. '.repeat(20) + '(b) Its charge.';
+  const cut = FIG.panelCaption(long, 'a');
+  assert.ok(cut.length <= 320 && cut.startsWith('(a) The sphere') && cut.endsWith('field.'), 'a long one is cut at a sentence');
 });
 
 test('where a caption\'s panels begin, as printed and in a translation: a letter or a run with a comma, a bracket or a colon, at the start or after a sentence, in order from a', () => {
-  const marks = (text, opts) => FIG.captionMarks(text, opts).map(m => [m.letters.join(''), text.slice(m.at, m.mark), text.slice(m.end, m.end + 4)]);
+  const marks = (text, opts) => FIG.captionPanels(text, opts).panels.map(m => [m.letters.join(''), text.slice(m.at, m.mark), text.slice(m.end, m.end + 4)]);
   const nature = 'Fig. 3 | Charge on grains. a, The set-up. b,c, Charge against time. d–f, Models. Scale bars: a, 1 mm; b, 2 mm.';
   assert.deepEqual(marks(nature), [['a', 'a,', 'The '], ['bc', 'b,c,', 'Char'], ['def', 'd–f,', 'Mode']], 'scale bars named after the panels are words');
   assert.deepEqual(marks('Figure 2. Charge. (A) The set-up. (B and C) Close up. (D) A model.'), [['A', '(A)', 'The '], ['BC', '(B and C)', 'Clos'], ['D', '(D)', 'A mo']]);
@@ -413,6 +420,61 @@ test('where a caption\'s panels begin, as printed and in a translation: a letter
   assert.deepEqual(marks('Fig. 9 | One picture. Data are mean ± s.d. (n = 3).'), []);
   assert.deepEqual(marks('Results in a, b and c show it. As in (a) and (b), the charge grows.'), [], 'letters inside sentences name panels, they do not begin them');
   assert.deepEqual(marks(''), []);
+});
+
+/* A caption cut at its panels: [the letters it names, the words from there to the next panel]. */
+const cutUp = (text, opts) => { const {panels} = FIG.captionPanels(text, opts); return panels.map((p, i) => [p.letters.join(''), text.slice(p.from, i + 1 < panels.length ? panels[i + 1].from : text.length)]); };
+const named = (text, opts) => FIG.captionPanels(text, opts).mentions.map(m => [m.letters.join(''), text.slice(m.at, m.end)]);
+
+test('a caption is cut at its panels however it writes them: right after the title\'s stop, in one sentence, after the label alone, with a full stop, bare before a capital, as a run', () => {
+  const say = [
+    ['Fig. 2. Charge on a sphere.(a) The set-up. (b) Its charge.(c) The field.', [['a', '(a) The set-up. '], ['b', '(b) Its charge.'], ['c', '(c) The field.']]],
+    ['Fig. 3 (a) A sphere, (b) a plate and (c) a cone.', [['a', '(a) A sphere, '], ['b', '(b) a plate and '], ['c', '(c) a cone.']]],
+    ['Figure 4: (a) The set-up; (b) its charge; (c)–(e) three fields.', [['a', '(a) The set-up; '], ['b', '(b) its charge; '], ['cde', '(c)–(e) three fields.']]],
+    ['FIG. 5. a. A sphere over a plate. b. Its charge. c. A model.', [['a', 'a. A sphere over a plate. '], ['b', 'b. Its charge. '], ['c', 'c. A model.']]],
+    ['Fig. 6 Charge on grains. a Sphere on a plate. b Charge against time. c–e Fields.', [['a', 'a Sphere on a plate. '], ['b', 'b Charge against time. '], ['cde', 'c–e Fields.']]],
+    ['Fig. 7. Fields at (a) 1 kV (b) 2 kV (c) 3 kV.', [['a', '(a) 1 kV '], ['b', '(b) 2 kV '], ['c', '(c) 3 kV.']]],
+    ['Fig. 8. Steps. a) Clean. b) to d) Heat, hold and cool. e) Read.', [['a', 'a) Clean. '], ['bcd', 'b) to d) Heat, hold and cool. '], ['e', 'e) Read.']]],
+    ['Fig. 9. Pairs. (a, c) Glass. (b, d) Quartz.', [['ac', '(a, c) Glass. '], ['bd', '(b, d) Quartz.']]],
+    ['그림 3 (a) 구, (b) 판, 그리고 (c) 원뿔.', [['a', '(a) 구, '], ['b', '(b) 판, 그리고 '], ['c', '(c) 원뿔.']]],
+    ['그림 4. 구의 전하.(a) 장치. (b) 전하. (c)의 화살표는 전기장이다. (c) 모형.', [['a', '(a) 장치. '], ['b', '(b) 전하. (c)의 화살표는 전기장이다. '], ['c', '(c) 모형.']]]
+  ];
+  for (const [text, want] of say) assert.deepEqual(cutUp(text), want, text);
+});
+
+test('a letter before the name of a species is the panel\'s, the initial of the genus is not', () => {
+  assert.deepEqual(cutUp('Fig. 1 | Growth. a, E. coli on glass. b, E. coli on quartz vs. time. c, d, S. aureus.').map(x => x[0]), ['a', 'b', 'cd']);
+  assert.deepEqual(cutUp('Figure 1. Growth. A, E. coli on glass. B, S. aureus. C, D, C. elegans. E, the field.'), [['A', 'A, E. coli on glass. '], ['B', 'B, S. aureus. '], ['CD', 'C, D, C. elegans. '], ['E', 'E, the field.']]);
+  assert.deepEqual(cutUp('Fig. 1 Growth. a E. coli on glass. b A. thaliana.').map(x => x[0]), ['a', 'b']);
+});
+
+test('letters behind their words name panels and begin none; words that lead in to a letter go with it, and a sentence that names the next letters is theirs', () => {
+  const behind = 'Fig. 5. Charge of glass (a) and of quartz (b) against time.';
+  assert.deepEqual(cutUp(behind), []);assert.deepEqual(named(behind), [['a', '(a)'], ['b', '(b)']]);
+  const ko = '그림 5. 유리(a)와 석영(b)의 시간에 따른 전하.';
+  assert.deepEqual(cutUp(ko), []);assert.deepEqual(named(ko), [['a', '(a)'], ['b', '(b)']]);
+  const lead = 'Fig. 6. A sphere at rest. (a) The set-up. (b) Its charge. The field is swept at (c) 1 kV and (d) 2 kV.';
+  assert.deepEqual(cutUp(lead).slice(1), [['b', '(b) Its charge. '], ['c', 'The field is swept at (c) 1 kV and '], ['d', '(d) 2 kV.']]);
+  const c = FIG.captionPanels(lead).panels[2];
+  assert.ok(c.from < c.at, 'its words begin before its letter');assert.equal(lead.slice(c.at, c.mark), '(c)');
+  assert.deepEqual(cutUp('Fig. 7. A sphere at rest. (a) The set-up. The traces in (b) and (c) are for glass. (d) A model.'), [['a', '(a) The set-up. '], ['bc', 'The traces in (b) and (c) are for glass. '], ['d', '(d) A model.']]);
+  const group = 'Fig. 7. A sphere at rest. (a) The set-up. Then the charge of glass (b) and of quartz (c). (d) A model.';
+  assert.deepEqual(cutUp(group), [['a', '(a) The set-up. '], ['bc', 'Then the charge of glass (b) and of quartz (c). '], ['d', '(d) A model.']]);
+  assert.equal(FIG.captionPanels(group).panels[1].at, -1, 'its letters stand behind its words');
+  assert.deepEqual(cutUp('Fig. 8. Q(t) of a sphere, with f(x) = a(b). Data are means.'), [], 'a formula names nothing');
+  assert.deepEqual(cutUp('Fig. 9. A sphere (top, a: at rest). (a) At rest. (b) Falling.'), [['a', '(a) At rest. '], ['b', '(b) Falling.']], 'a list in brackets is words');
+  assert.deepEqual(cutUp('Fig. 1 | Title. a, A sphere. b, A plate.', {letters: new Set(['a'])}), [['a', 'a, A sphere. b, A plate.']], 'only the letters asked for');
+});
+
+test('the title of a caption: its first sentence after its label, a stop after a short form or with no space after it told apart', () => {
+  const title = text => { const t = FIG.captionTitle(text); return [text.slice(0, t.head), text.slice(t.head, t.end)]; };
+  assert.deepEqual(title('Fig. 1 | Charge on grains. (a) The set-up.'), ['Fig. 1 | ', 'Charge on grains.']);
+  assert.deepEqual(title('Fig. 2. Charge on a sphere.(a) The set-up.'), ['Fig. 2. ', 'Charge on a sphere.']);
+  assert.deepEqual(title('Supplementary Fig. S3 | Charge vs. time in E. coli, as in Fig. 2. Data are means.'), ['Supplementary Fig. S3 | ', 'Charge vs. time in E. coli, as in Fig. 2.']);
+  assert.deepEqual(title('그림 4. 구와 판의 전하. (a) 장치.'), ['그림 4. ', '구와 판의 전하.']);
+  assert.deepEqual(title('図1｜装置。a、シリカ球。'), ['図1｜', '装置。']);
+  assert.deepEqual(title('TABLE III'), ['TABLE III', '']);
+  assert.deepEqual(title('Charge of four pairs'), ['', 'Charge of four pairs'], 'no label: the first sentence, or all of it');
 });
 
 test('a notch of a wheel zooms a quarter, a trackpad as far as the fingers go, and a swipe to the side nothing', () => {

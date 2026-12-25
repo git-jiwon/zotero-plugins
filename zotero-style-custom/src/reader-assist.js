@@ -399,6 +399,8 @@
   const DICT=need('CustomStyleDictionary','./dictionary.js');
   // 인포그래픽 of a selection: the question, the reading of the answer and the card.
   const IG=need('CustomStyleInfographic','./infographic.js');
+  // The panel's own words, selected: what is copied and the menu beside them.
+  const PT=need('CustomStylePanelText','./panel-text.js');
   const t=value=>typeof runtime.t==='function'?runtime.t(value):value;
   const T=(key,...values)=>t(key).replace(/\{(\d+)\}/g,(m,i)=>values[Number(i)]);
   const log=error=>{try{Z.logError?.(error);}catch(_){}};
@@ -411,6 +413,8 @@
   const sessions=new Map();let stopped=false,cssPromise=null,sequence=0,probing=0,guard=null;
   // The text selected in each reader while its selection popup is open: what the dictionary's key looks up.
   const selections=new WeakMap();
+  // The words selected in the panel (panel-text.js), made once with what this module lends it.
+  let texts=null;
   // Readers a live self-check opened for itself: sync() leaves them alone, so no ordinary session (one that may save) is made.
   const reserved=new WeakSet();
   const setting=(key,fallback)=>{try{const v=runtime.getSetting(key);return v===undefined||v===null?fallback:v;}catch(_){return fallback;}};
@@ -709,7 +713,7 @@
        answer, and its place on the file before goes. So does the listening place's page: its sentence is found by its words. */
     if(sig&&saved.fp&&String(saved.fp).split('|')[0]!==sig){dropKeptPlaces(session);dropListenPage(session.data);}
     // Also what the study tabs made from the old file's text; the reader's own (notes, pins, kept explanations) stays.
-    if(stale){session.data.summary={};session.data.chat=[];session.data.tr={};session.data.autoSummary=false;session.data.brief={};session.data.quiz=null;session.data.cite={};}
+    if(stale){session.data.summary={};session.data.chat=(Array.isArray(session.data.chat)?session.data.chat:[]).filter(m=>modeOf(m)==='general');session.data.tr={};session.data.autoSummary=false;session.data.brief={};session.data.quiz=null;session.data.cite={};}
     // Pages were taken out of this file while it was open (dropPlaces): what the study tabs made before that goes.
     else dropPrior(session.data);
    }
@@ -736,7 +740,8 @@
    if(data.summary&&typeof data.summary==='object')for(const k of Object.keys(data.summary))mark(data.summary[k]);
    // A question asked after the reload, while the new file's length was not known yet, is read from the new file
    // (chatSince): it and its answer stay.
-   if(Array.isArray(data.chat))data.chat.forEach(m=>{if(!(since&&since.has(m)))mark(m);});
+   // Nothing of the file went with a general question (일반 대화): it stays too.
+   if(Array.isArray(data.chat))data.chat.forEach(m=>{if(!(since&&since.has(m))&&modeOf(m)!=='general')mark(m);});
    if(data.brief&&typeof data.brief==='object')for(const kind of Object.keys(data.brief)){const all=data.brief[kind];if(all&&typeof all==='object')for(const lang of Object.keys(all))mark(all[lang]);}
    mark(data.quiz);
   }
@@ -744,8 +749,8 @@
    if(!data)return;
    const prior=x=>!!(x&&typeof x==='object'&&x.prior);let summaries=0;
    if(data.summary&&typeof data.summary==='object')for(const k of Object.keys(data.summary))if(prior(data.summary[k])){delete data.summary[k];summaries++;}
-   // The conversation from the first question asked after it: an answer to an earlier question goes with that question.
-   if(Array.isArray(data.chat)&&data.chat.some(prior)){const from=data.chat.findIndex(m=>m&&m.role==='user'&&!m.prior);data.chat=from<0?[]:data.chat.slice(from);}
+   // A question asked before it goes, and its answer with it.
+   if(Array.isArray(data.chat)&&data.chat.some(prior)){let stays=false;data.chat=data.chat.filter(m=>{if(m&&m.role==='user')stays=!m.prior;return stays;});}
    if(data.brief&&typeof data.brief==='object')for(const kind of Object.keys(data.brief)){const all=data.brief[kind];if(all&&typeof all==='object')for(const lang of Object.keys(all))if(prior(all[lang]))delete all[lang];}
    if(prior(data.quiz))data.quiz=null;
    // The summary made on opening went with the old file: the new file's is made on opening again.
@@ -1064,6 +1069,7 @@
       - With Figure Rail open: [ / ] step figures; inside Rail: 1/2/3 switch tabs, / focuses search. */
    session.onKey=event=>{
     if(session.destroyed||stopped||!event||event.isComposing)return;
+    try{if(texts&&texts.key(session,event))return;}catch(error){log(error);}
     // E and C for the figure under the pointer, when the keys reach the reader's own document rather than the
     // PDF's (the hover hears those itself).
     try{if(figureHover&&event.target&&event.target.ownerDocument===session.doc&&figureHover.key(session,event))return;}catch(error){log(error);}
@@ -1295,6 +1301,10 @@
       shortcut unless isTextBox(target) — <input type="text"> or contenteditable="true" — so in a textarea "r" or
       "l" started Zotero's Read Aloud and the arrows moved focus. Its window listeners run in the capture phase
       before anything on this panel, so the box has to be one Zotero recognises. */
+   // What the next question is about, when it is some words of an answer (quoteText).
+   ui.quote=el(doc,'div',{'class':'sc-ra-quote',hidden:true},composer);
+   ui.quoteText=el(doc,'span',{'class':'sc-ra-quote-text'},ui.quote);
+   button(session,ui.quote,{title:'인용 빼기',iconName:'close',cls:'sc-ra-icon',mark:'view',onClick:()=>{setQuote(session,null);ui.input.focus();}});
    ui.input=el(doc,'div',{'class':'sc-ra-input',contenteditable:'true',role:'textbox','aria-multiline':'true',spellcheck:'false','data-placeholder':t('이 논문에 대해 물어보세요'),'aria-label':t('질문 입력')},composer);
    // Only plain text goes in: a paste or a drop of formatted text would otherwise bring its markup along.
    const plain=(event,data)=>{
@@ -1313,22 +1323,55 @@
    ui.input.addEventListener('blur',()=>{ui.composing=false;ui.clearOnCommit=false;});
    // Send is dead on an empty box, so it looks dead: a click that does nothing and says nothing is a bug.
    ui.input.addEventListener('input',()=>syncSend(session));
-   // Under the words: the model the question goes to, and Send at the far end.
+   // Under the words: what the question is about, the model it goes to, and Send at the far end.
    const bar=el(doc,'div',{'class':'sc-ra-composer-bar'},composer);
+   buildModeSwitch(session,bar);
    ui.model=buildModelPicker(session,bar);
    ui.send=button(session,bar,{title:'보내기',iconName:'send',cls:'sc-ra-send',mark:'ai',onClick:()=>sendTyped(session)});
    ui.input.addEventListener('keydown',event=>{
     // Enter sends; Shift+Enter is a new line; Enter that confirms a Korean/Japanese composition does not send.
     if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing&&event.keyCode!==229){event.preventDefault();sendTyped(session);}
    });
-   ui.askHint=el(doc,'p',{'class':'sc-ra-hint',text:t('Enter 전송 · Shift+Enter 줄바꿈 · AI 답은 원문에서 확인하세요')},area);
+   ui.askHint=el(doc,'p',{'class':'sc-ra-hint',text:t(HINTS.paper)},area);
    // While exchanges are picked to go (startSelect), this line stands where the question box is, the rest hidden (paintSelect).
    const sel=ui.selbar=group(el(doc,'div',{'class':'sc-ra-selbar',hidden:true},area));
    ui.selCount=el(doc,'span',{'class':'sc-ra-selcount',role:'status','aria-live':'polite'},sel);
    ui.selAll=button(session,sel,{label:'모두 고르기',cls:'sc-ra-link',mark:'view',onClick:()=>selectAll(session)});
    button(session,sel,{label:'취소',cls:'sc-ra-link',mark:'view',onClick:()=>endSelect(session)});
    ui.selDrop=button(session,sel,{label:'삭제',iconName:'trash',cls:'sc-ra-seldrop',mark:'cache',onClick:()=>dropSelected(session)});
-   syncSend(session);syncModel(session);
+   syncSend(session);syncModel(session);syncMode(session);
+  }
+  /* 이 논문 · 일반 대화, beside the model: what a question typed here is about. 이 논문 sends the paper's excerpts and
+     summary with it, and the answer keeps to them. 일반 대화 sends nothing of the paper, so the answer is about the
+     question alone, and the quick questions, all about the paper, step aside. Each goes on from its own turns only.
+     Kept with this paper's conversation; a paper opened for the first time starts on 이 논문. The switch follows what is
+     asked by a press (a follow-up, a passage of the page): it always says how the next typed question goes. */
+  const CHAT_MODES=[['paper','이 논문','이 논문의 본문과 요약을 함께 보내, 논문 안에서 답합니다'],['general','일반 대화','논문을 보내지 않고, 무엇이든 묻고 답합니다']];
+  const HINTS={paper:'Enter 전송 · Shift+Enter 줄바꿈 · AI 답은 원문에서 확인하세요',general:'Enter 전송 · Shift+Enter 줄바꿈 · 이 논문의 내용은 보내지 않습니다'};
+  const chatMode=session=>session.data&&session.data.chatMode==='general'?'general':'paper';
+  const modeOf=m=>m&&m.mode==='general'?'general':'paper';
+  function buildModeSwitch(session,parent){
+   const doc=session.doc,seg=session.ui.modes=el(doc,'div',{'class':'sc-ra-seg sc-ra-modes',role:'group','aria-label':t('무엇에 대해 물을지')},parent);
+   for(const [id,label,tip] of CHAT_MODES){
+    const b=el(doc,'button',{type:'button','class':'sc-ra-seg-btn','data-writes':'cache','data-mode':id,'aria-pressed':'false',title:t(tip),text:t(label)},seg);
+    // Pressed with the mouse, the next thing is the question: the words go straight to the box.
+    b.addEventListener('click',event=>{event.stopPropagation();setChatMode(session,id);if(event.detail>0)try{session.ui.input.focus();}catch(_){}});
+   }
+  }
+  function setChatMode(session,mode){
+   if(chatMode(session)===mode)return;
+   if(mode==='general')session.data.chatMode='general';else delete session.data.chatMode;
+   if(session.data.chat.length)syncMode(session);else renderChat(session);
+   saveSoon(session);tabstops(session);
+  }
+  function syncMode(session){
+   const ui=session.ui;if(!ui||!ui.modes)return;
+   const mode=chatMode(session);
+   for(const b of ui.modes.querySelectorAll('.sc-ra-seg-btn'))b.setAttribute('aria-pressed',String(b.getAttribute('data-mode')===mode));
+   slideIndicator(ui.modes);
+   ui.input.setAttribute('data-placeholder',t(session.quote?'이 부분에 대해 물어보세요':mode==='general'?'무엇이든 물어보세요':'이 논문에 대해 물어보세요'));
+   ui.askHint.textContent=t(HINTS[mode]);
+   ui.askChips.hidden=mode==='general'||!!session.chatSelect;
   }
   /* The model and the reasoning level the AI bridge is asked for, chosen where the question is asked: the
      choices of 설정 → 번역·AI → 로컬 AI 모델 and 추론 수준 (settings-schema.js; a test keeps the two lists the same),
@@ -1469,13 +1512,18 @@
   /* What scrollTop brings a node to the top of a scroller: where it is, measured from the scroller's top. */
   const topIn=(scroller,node)=>Number(node.getBoundingClientRect().top)-Number(scroller.getBoundingClientRect().top)+(Number(scroller.scrollTop)||0);
   const QUESTION_GAP=8;
+  // The question brought to the top, with the line that names its conversation when it is the first of it.
+  const anchorNode=session=>{
+   const at=session.chatAnchor,q=at===null||at===undefined?null:session.ui.chatList.querySelector(`.sc-ra-msg[data-index="${at}"]`),over=q&&q.previousElementSibling;
+   return over&&over.classList.contains('sc-ra-turn')?over:q;
+  };
   /* The newest question is brought to the top of the panel (renderChat 'question') and its answer comes in under it,
      where it is read from its start. When what follows the question is shorter than the panel, the room at the end of
      the tab makes up the difference: it shrinks as the answer grows and is gone once the answer fills the panel. */
   function fitChatRoom(session){
    const ui=session.ui,room=ui&&ui.chatRoom,body=ui&&ui.body;if(!room||!body)return;
    if(ui.panes&&ui.panes.ask&&ui.panes.ask.hidden)return;
-   const at=session.chatAnchor,q=at===null||at===undefined?null:ui.chatList.querySelector(`.sc-ra-msg[data-index="${at}"]`);
+   const q=anchorNode(session);
    let need=0;
    try{
     // A folded conversation has nothing on screen to make room for.
@@ -1617,7 +1665,8 @@
    if(session.summaryState==='loading'||language()===lang)return;
    Promise.resolve(runtime.setSetting('aiLanguage',lang,{apply:false})).then(()=>{if(!session.destroyed){renderSummary(session);if(study)study.languageChanged(session);}}).catch(log);
   }
-  function renderSummary(session){
+  function renderSummary(session){return keepSelected(session,session.ui.summaryBody,()=>drawSummary(session));}
+  function drawSummary(session){
    const ui=session.ui,entry=summaryEntry(session),state=session.summaryState||'idle';
    const configured=!!runtime.assist?.available?.();
    ui.summaryBody.replaceChildren();ui.summaryNote.textContent='';ui.summaryNote.removeAttribute('title');
@@ -1670,10 +1719,15 @@
 
   /* -- chat -- */
   const MESSAGE_ROLE={user:'user',assistant:'assistant'},LONG_ANSWER=900;
+  // "(p. 4)" in an answer goes to the paper's page; in a general one it is no page of this paper.
+  const pageLinks=(session,m)=>modeOf(m)==='general'?{}:{pages:pageCount(session.reader),onPage:page=>goToPage(session,page)};
+  // What a memo or a note is headed: beside the paper, a general answer says it was not read from it.
+  const answerName=m=>t(modeOf(m)==='general'?'AI 답변 (일반 대화)':'AI 답변');
   /* scroll: 'keep' (the default) leaves the list where the reader put it, also while an answer streams in, so a long
      answer is read from its start; 'question' brings a question just sent to the top; 'bottom' is for a conversation
      shown again. An answer longer than LONG_ANSWER is folded unless it is the newest, with a button to unfold it. */
-  function renderChat(session,{scroll='keep'}={}){
+  function renderChat(session,options){return keepSelected(session,session.ui.chatList,()=>drawChat(session,options));}
+  function drawChat(session,{scroll='keep'}={}){
    const ui=session.ui,doc=session.doc,list=ui.chatList,body=ui.body;
    let kept=0;try{kept=Number(body.scrollTop)||0;}catch(_){}
    list.replaceChildren();
@@ -1683,13 +1737,17 @@
    const choosing=session.chatSelect||null;
    if(ui.chatClear)ui.chatClear.hidden=!messages.length||!!choosing;
    if(ui.selToggle)ui.selToggle.hidden=!messages.length||!!session.chatBusy;
-   if(!messages.length){el(doc,'p',{'class':'sc-ra-muted',text:t('아직 대화가 없습니다. 아래 버튼을 누르거나 질문을 입력하세요.')},list);}
+   if(!messages.length){el(doc,'p',{'class':'sc-ra-muted',text:t(chatMode(session)==='general'?'아직 대화가 없습니다. 아래에 질문을 입력하세요.':'아직 대화가 없습니다. 아래 버튼을 누르거나 질문을 입력하세요.')},list);}
    let newest=-1;messages.forEach((m,i)=>{if(m.role==='assistant')newest=i;});
    const open=session.unfolded||(session.unfolded=new Set());
    // Picking, each exchange is a group with its round mark: a press on the mark or anywhere on the group picks it.
    const holder=new Map();
+   // Where the conversation turns from the paper to anything else, or back, a quiet line names what follows.
+   let mode='paper';
+   const turn=m=>{if(modeOf(m)===mode)return;mode=modeOf(m);el(doc,'div',{'class':'sc-ra-turn','data-mode':mode},list).appendChild(el(doc,'span',{text:t(mode==='general'?'일반 대화':'이 논문')}));};
    if(choosing)for(const g of exchangesOf(messages)){
     const key=messages[g[0]],on=choosing.has(key);
+    turn(key);
     const box=el(doc,'div',{'class':'sc-ra-selgroup','data-selected':String(on)},list);
     const mark=button(session,box,{title:'이 대화 고르기',iconName:'check',cls:'sc-ra-selmark',mark:'view',onClick:()=>toggleSelect(session,key,box,mark)});
     mark.setAttribute('role','checkbox');mark.setAttribute('aria-checked',String(on));
@@ -1697,11 +1755,12 @@
     for(const i of g)holder.set(i,box);
    }
    messages.forEach((m,index)=>{
+    if(!choosing)turn(m);
     const bubble=el(doc,'article',{'class':'sc-ra-msg sc-ra-msg-'+(MESSAGE_ROLE[m.role]||'assistant'),'data-index':index},holder.get(index)||list);
     const long=m.role==='assistant'&&!m.streaming&&String(m.content||'').length>LONG_ANSWER;
     if(long)bubble.setAttribute('data-folded',String(index!==newest&&!open.has(m.at)));
     const body=el(doc,'div',{'class':'sc-ra-md'},bubble);
-    if(m.role==='assistant')renderMarkdown(doc,body,(m.streaming?PC.splitFollowUps(m.content).body:m.content)||(m.streaming?'…':''),{pages:pageCount(session.reader),onPage:page=>goToPage(session,page)});
+    if(m.role==='assistant')renderMarkdown(doc,body,(m.streaming?PC.splitFollowUps(m.content).body:m.content)||(m.streaming?'…':''),pageLinks(session,m));
     else body.textContent=m.content;
     if(m.error)el(doc,'p',{'class':'sc-ra-error',text:m.error},bubble);
     else if(m.role==='assistant'&&m.incomplete&&!m.streaming)el(doc,'p',{'class':'sc-ra-error',text:t('답변이 중간에 끊겼습니다. 다시 물어보세요.')},bubble);
@@ -1721,12 +1780,12 @@
      if(index===newest&&Array.isArray(m.followUps)&&m.followUps.length){
       const next=group(el(doc,'div',{'class':'sc-ra-chips sc-ra-followups','aria-label':t('이어서 물어보기')},bubble));
       bubble.insertBefore(next,actions);
-      for(const q of m.followUps)button(session,next,{label:q,cls:'sc-ra-chip',mark:'ai',onClick:()=>ask(session,q,{})});
+      for(const q of m.followUps)button(session,next,{label:q,cls:'sc-ra-chip',mark:'ai',onClick:()=>askIn(session,modeOf(m),q)});
      }
      button(session,actions,{title:'답변 복사',iconName:'copy',cls:'sc-ra-icon',mark:'view',onClick:()=>copyText(session,m.content)});
-     button(session,actions,{title:'메모에 넣기',iconName:'note',cls:'sc-ra-icon',mark:'memo',onClick:()=>toMemo(session,m.content,t('AI 답변'))});
+     button(session,actions,{title:'메모에 넣기',iconName:'note',cls:'sc-ra-icon',mark:'memo',onClick:()=>toMemo(session,m.content,answerName(m))});
      const asked=messages.slice(0,index).reverse().find(x=>x.role==='user');
-     button(session,actions,{title:'하위 노트로 저장',iconName:'noteAdd',cls:'sc-ra-icon',mark:'note',onClick:()=>toNote(session,{heading:t('AI 답변'),question:asked?asked.content:'',text:m.content,by:m.by,model:m.model})});
+     button(session,actions,{title:'하위 노트로 저장',iconName:'noteAdd',cls:'sc-ra-icon',mark:'note',onClick:()=>toNote(session,{heading:answerName(m),question:asked?asked.content:'',text:m.content,by:m.by,model:m.model})});
     }
    });
    const busy=!!session.chatBusy;
@@ -1734,7 +1793,7 @@
    const waiting=session.queued;
    ui.queued.hidden=!waiting;ui.queuedText.textContent=waiting?t('다음 질문')+': '+waiting.shown:'';
    ui.askState.hidden=!busy&&!waiting;
-   paintSelect(session);
+   syncMode(session);paintSelect(session);
    setBadge(session,'ask',messages.length);tabstops(session);
    /* The panel's scroller holds the conversation. 'question' brings the question just sent to the top, with
       room under it for the answer (fitChatRoom); 'keep' leaves the panel where the reader put it, also while an answer
@@ -1743,7 +1802,7 @@
    if(scroll==='question'){const q=[...list.querySelectorAll('.sc-ra-msg-user')].at(-1);session.chatAnchor=q?q.getAttribute('data-index'):null;}
    fitChatRoom(session);
    try{
-    const q=scroll==='question'&&session.chatAnchor!==null?list.querySelector(`.sc-ra-msg[data-index="${session.chatAnchor}"]`):null;
+    const q=scroll==='question'?anchorNode(session):null;
     body.scrollTop=q?Math.max(0,topIn(body,q)-QUESTION_GAP):kept;
    }catch(_){}
   }
@@ -1759,22 +1818,24 @@
   function renderStreaming(session,answer){
    const index=session.data.chat.indexOf(answer),box=index>=0?session.ui.chatList.querySelector('.sc-ra-msg[data-index="'+index+'"] > .sc-ra-md'):null;
    if(!box){renderChat(session);return;}
-   keepingPlace(session.ui.body,()=>{
-    renderMarkdown(session.doc,box,PC.splitFollowUps(answer.content).body||'…',{pages:pageCount(session.reader),onPage:page=>goToPage(session,page)});
+   // Words being dragged over wait for the next piece of the answer.
+   if(texts&&texts.holding(session,box))return;
+   keepSelected(session,box,()=>keepingPlace(session.ui.body,()=>{
+    renderMarkdown(session.doc,box,PC.splitFollowUps(answer.content).body||'…',pageLinks(session,answer));
     for(const n of box.querySelectorAll(ITEMS))n.setAttribute('tabindex','-1');
     fitChatRoom(session);
-   });
+   }));
   }
   function trimChat(session){
    const clean_=session.data.chat.filter(m=>!m.streaming);
-   session.data.chat=clean_.slice(-MAX_CHAT).map(m=>({role:m.role,content:String(m.content||'').slice(0,CHAT_LIMIT*3),at:m.at,prior:m.prior||undefined,error:m.error||undefined,model:m.model||undefined,by:m.by||undefined,incomplete:m.incomplete||undefined,picked:Array.isArray(m.picked)?m.picked.slice(0,12):undefined,followUps:Array.isArray(m.followUps)&&m.followUps.length?m.followUps.slice(0,3).map(q=>String(q).slice(0,200)):undefined}));
+   session.data.chat=clean_.slice(-MAX_CHAT).map(m=>({role:m.role,content:String(m.content||'').slice(0,CHAT_LIMIT*3),at:m.at,prior:m.prior||undefined,mode:modeOf(m)==='general'?'general':undefined,error:m.error||undefined,model:m.model||undefined,by:m.by||undefined,incomplete:m.incomplete||undefined,picked:Array.isArray(m.picked)?m.picked.slice(0,12):undefined,followUps:Array.isArray(m.followUps)&&m.followUps.length?m.followUps.slice(0,3).map(q=>String(q).slice(0,200)):undefined}));
   }
   /* The question box is an editable <div> (see buildAsk): its text, line breaks included. */
   const inputText=session=>{const n=session.ui.input;const v=typeof n.innerText==='string'?n.innerText:n.textContent;return String(v||'');};
   const setInputText=(session,text)=>{session.ui.input.textContent=text||'';syncSend(session);};
   /* An empty box cannot be sent, so the button says so rather than swallowing the click. Kept current by every
      path that writes the box: typing, a composition committing, a clear, and a question put back after a failure. */
-  const syncSend=session=>{const b=session.ui&&session.ui.send;if(b)b.disabled=!clean(inputText(session));};
+  const syncSend=session=>{const b=session.ui&&session.ui.send;if(b)b.disabled=!clean(inputText(session))&&!session.quote;};
   /* Emptying the box is not enough while a Korean or Japanese composition is still open. Gecko can deliver the
      Enter that confirms one with isComposing false, and fire compositionend only afterwards: the send cleared the
      box and the input method then wrote the pending word straight back into it, so every question left its last
@@ -1790,24 +1851,57 @@
    say(session,t('답변이 끝나면 바로 보냅니다.'));renderChat(session);
   };
   const ask=(session,question,opts={})=>session.chatBusy?queueAsk(session,question,opts):sendQuestion(session,question,opts);
-  const sendTyped=session=>{const q=clean(inputText(session));if(!q)return;clearInput(session);return ask(session,q,{});};
-  const sendQuick=(session,id)=>{const q=PC.quickPrompt(id,t);return ask(session,q.question,{forcePage:q.forcePage,mine:q.mine,intent:q.intent});};
+  // A question asked by a press goes the way of what was pressed, and the switch with it.
+  const askIn=(session,mode,question,opts={})=>{setChatMode(session,mode);return ask(session,question,{...opts,mode});};
+  /* What is typed, about the words quoted over the box when there are some (setQuote); those alone are explained. Not
+     answered, both go back where they were (`back`). */
+  const sendTyped=session=>{
+   const typed=clean(inputText(session)),quote=session.quote||null,mode=chatMode(session);if(!typed&&!quote)return;
+   const q=typed||explainQuestion(mode==='general');
+   clearInput(session);setQuote(session,null);
+   return ask(session,q,quote?{mode,passage:quote,shown:quoted(quote.text,q),back:{typed,quote}}:{mode});
+  };
+  // A question as the conversation shows it: the words it is about, then the question.
+  const quoted=(text,question)=>'“'+text.slice(0,240)+(text.length>240?'…':'')+'”\n'+question;
+  function setQuote(session,quote){
+   const ui=session.ui;session.quote=quote||null;if(!ui||!ui.quote)return;
+   ui.quote.hidden=!quote;ui.quoteText.textContent=quote?'“'+clip(quote.text,240)+'”':'';
+   syncMode(session);syncSend(session);tabstops(session);
+  }
+  const sendQuick=(session,id)=>{const q=PC.quickPrompt(id,t);return askIn(session,'paper',q.question,{forcePage:q.forcePage,mine:q.mine,intent:q.intent});};
   /* A passage selected in the PDF, asked about from the selection popup: the question names it, the model is given
      it whole with its page. While another answer is still coming, it waits rather than being lost. */
   function askPassage(session,text,page){
    const passage={text:clean(text).slice(0,2500),page};if(!passage.text)return;
    setOpen(session,true);showTab(session,'ask');
    const q=PC.quickPrompt('passage',t);
-   return ask(session,q.question,{passage,shown:'“'+passage.text.slice(0,240)+(passage.text.length>240?'…':'')+'”\n'+q.question});
+   return askIn(session,'paper',q.question,{passage,shown:quoted(passage.text,q.question)});
   }
-  async function sendQuestion(session,question,{forcePage=false,mine=false,intent=null,passage=null,shown=''}={}){
+  /* A question about the paper, as it goes to the model: the excerpts it is about, the summary and the page read. When
+     the text cannot be read the abstract stands in for it, and `notice` says so. */
+  async function paperQuestion(session,question,{history,language,token,forcePage=false,mine=false,intent=null,passage=null,at=0}){
+   let structured=null,notice='';
+   try{structured=(await untilCancelled(structure(session),token)).structured;}catch(error){if(isCancel(error,token))throw error;log(error);notice=t('본문을 읽지 못해 초록만 참고했습니다.');}
+   if(token.cancelled)throw cancelledError();
+   const item=itemOf(session.reader);
+   const doc=structured||{title:fieldOf(item,'title'),abstract:fieldOf(item,'abstractNote'),sections:[]};
+   session.chunks=session.chunks||PC.buildChunks(doc,{pageBase:PAGE_BASE});
+   const page=at||currentPage(session.reader),sectionIndex=structured?PC.sectionAtPage(structured,page||1,{pageBase:PAGE_BASE}):-1;
+   const viewing={page,sectionIndex,section:sectionIndex>=0?clean(structured.sections[sectionIndex].heading):''};
+   const own=mine?{memo:String(runtime.entry?.(item)?.remark||''),tags:(item?.getTags?.()||[]).map(x=>String(x.tag||x))}:null;
+   const entry=summaryEntry(session),library=mine?libraryContext(item):'';
+   return {notice,...PC.chatMessages({question,history,chunks:session.chunks,summary:entry?entry.text:'',language:language(),viewing,mine:own,forcePage,intent,passage,library})};
+  }
+  async function sendQuestion(session,question,{mode='paper',forcePage=false,mine=false,intent=null,passage=null,shown='',back=null}={}){
    if(session.chatBusy)return;
    // The conversation the question belongs to: the answer is written there, even if the panel's conversation is
    // cleared or replaced meanwhile.
-   const thread=session.data.chat;
-   const history=thread.filter(m=>!m.error).slice();
+   const thread=session.data.chat,general=mode==='general';
+   // The paper's conversation and the general one each go on from their own turns.
+   const history=thread.filter(m=>!m.error&&(modeOf(m)==='general')===general);
    // What the conversation shows and sends back later: the question, with the passage it was about.
    const user={role:'user',content:(shown||question).slice(0,CHAT_LIMIT),at:Date.now()},answer={role:'assistant',content:'',streaming:true,at:Date.now()};
+   if(general)user.mode=answer.mode='general';
    // The job and the busy state start at the click, so Stop works while the paper's text is still being read:
    // Stop cancels this question only, not a summary or a translation beside it.
    const chatToken=session.chatToken=TR.token();
@@ -1819,21 +1913,11 @@
    let timer=null;const refresh=()=>{timer=null;if(!session.destroyed)renderStreaming(session,answer);};
    try{
     if(!runtime.assist?.available?.())throw Object.assign(new Error(noAIText()),{own:true});
-    let structured=null,notice='';
-    try{structured=(await untilCancelled(structure(session),chatToken)).structured;}catch(error){if(isCancel(error,chatToken))throw error;log(error);notice=t('본문을 읽지 못해 초록만 참고했습니다.');}
-    if(chatToken.cancelled)throw cancelledError();
-    const item=itemOf(session.reader);
-    const doc=structured||{title:fieldOf(item,'title'),abstract:fieldOf(item,'abstractNote'),sections:[]};
-    session.chunks=session.chunks||PC.buildChunks(doc,{pageBase:PAGE_BASE});
-    const page=currentPage(session.reader),sectionIndex=structured?PC.sectionAtPage(structured,page||1,{pageBase:PAGE_BASE}):-1;
-    const viewing={page,sectionIndex,section:sectionIndex>=0?clean(structured.sections[sectionIndex].heading):''};
-    const own=mine?{memo:String(runtime.entry?.(item)?.remark||''),tags:(item?.getTags?.()||[]).map(x=>String(x.tag||x))}:null;
-    const entry=summaryEntry(session);
-    // Frozen as the request starts: the answer records the model and server it was asked of.
-    const frozen=aiSettings();answer.model=frozen.model;
-    const library=mine?libraryContext(item):'';
-    const {messages,picked}=PC.chatMessages({question,history,chunks:session.chunks,summary:entry?entry.text:'',language:frozen.language,viewing,mine:own,forcePage,intent,passage,library});
-    answer.picked=picked.map(c=>c.id);
+    // Frozen as the request starts (the paper read by then): the answer records the model and server it was asked of.
+    const language=()=>{const frozen=aiSettings();answer.model=frozen.model;return frozen.language;};
+    const {messages,picked,notice=''}=general?PC.generalMessages({question,history,language:language(),passage})
+     :await paperQuestion(session,question,{history,language,token:chatToken,forcePage,mine,intent,passage});
+    if(picked.length||!general)answer.picked=picked.map(c=>c.id);
     session.ui.chatNote.textContent=[notice,bridgeNotice()].filter(Boolean).join(' ');
     if(session.destroyed||chatToken.cancelled)throw cancelledError();
     const text=await runtime.assist.chat(messages,{signal:chatToken,onFinish:f=>{if(f&&f.incomplete)answer.incomplete=f.incomplete;},onDelta:(piece,all)=>{answer.content=all;if(timer===null&&!session.destroyed&&session.doc.defaultView)timer=session.doc.defaultView.setTimeout(refresh,90);}});
@@ -1845,7 +1929,7 @@
    if(!answer.content&&answer.error){
     for(const m of [answer,user]){const i=thread.indexOf(m);if(i>=0)thread.splice(i,1);}
     session.ui.chatNote.textContent=answer.error;
-    if(thread===session.data.chat&&!clean(inputText(session)))setInputText(session,question);
+    if(thread===session.data.chat&&!clean(inputText(session))&&!session.quote){setInputText(session,back?back.typed:question);if(back)setQuote(session,back.quote);}
    }
    if(thread===session.data.chat)trimChat(session);
    saveSoon(session);if(!session.destroyed)renderChat(session);
@@ -1893,7 +1977,8 @@
    const ui=session.ui;if(!ui||!ui.selbar)return;
    const set=session.chatSelect||null,on=!!set;
    ui.selbar.hidden=!on;
-   for(const n of [ui.askChips,ui.chatNote,ui.composer,ui.askHint])if(n)n.hidden=on;
+   for(const n of [ui.chatNote,ui.composer,ui.askHint])if(n)n.hidden=on;
+   ui.askChips.hidden=on||chatMode(session)==='general';
    if(ui.selToggle)ui.selToggle.setAttribute('aria-pressed',String(on));
    if(!on)return;
    const keys=exchangeKeys(session.data.chat),count=keys.filter(k=>set.has(k)).length,all=count>0&&count===keys.length;
@@ -1925,7 +2010,7 @@
    const stamp=new Date().toISOString().slice(0,10);
    const next=(base?base.replace(/\s+$/,'')+'\n\n':'')+'--- '+heading+' · '+stamp+' ---\n'+String(text).trim()+'\n';
    const result=await library.setRemark(item.id,next,{base});
-   if(result&&result.stale){say(session,t('메모가 그 사이 바뀌었습니다. 연구 작업 패널에서 확인한 뒤 다시 눌러 주세요.'),true);return;}
+   if(result&&result.stale){say(session,t('메모가 그 사이 바뀌었습니다. 연구 작업 패널에서 확인한 뒤 다시 눌러 주세요.'),true);return false;}
    say(session,t('메모에 넣었습니다.'));
   }
   /* A summary or an answer as a child note of the paper (the memo is the other place, see toMemo). An infographic's
@@ -2004,6 +2089,8 @@
   const tcSize=()=>{const n=Number(tcState().size);return TC_SIZES.includes(n)?n:TC_SIZES[1];};
   // 머문 쪽 자동 번역: on unless the reader turned it off in the ⋯ menu.
   const tcAuto=()=>tcState().auto!==false;
+  // 그림·표 캡션 맨 위로: off unless the reader turned it on in the ⋯ menu.
+  const tcCaptions=()=>tcState().captions===true;
   function buildColumn(session){
    const doc=session.doc,c=session.ui.tc={};
    const root_=c.root=el(doc,'aside',{'class':'sc-tc','data-sc-ra':'1',role:'complementary','aria-label':t('번역'),hidden:true});
@@ -2207,8 +2294,15 @@
    try{if(layoutTr){if(on)layoutTr.translatePage(session);else layoutTr.relink(session);}}catch(error){log(error);}
    columnNote(session,t(on?'머문 쪽을 자동으로 번역합니다.':'이 쪽 번역을 눌러야 번역합니다.'));
   }
+  // The captions of each page before its text, in every open reader's column.
+  function setColumnCaptions(session,on){
+   tcState().captions=!!on;
+   if(!session.probing)persistUI();
+   for(const s of sessions.values())try{if(layoutTr)layoutTr.reorder(s);}catch(error){log(error);}
+   columnNote(session,t(on?'쪽마다 그림·표 캡션을 맨 위에 보여 줍니다.':'캡션을 원문 순서대로 보여 줍니다.'));
+  }
   /* ⋯: what the 번역 tab held, once each. The language (automatic first, naming what it resolves to now) unfolds in
-     place; 머문 쪽 자동 번역; the page copied; the note; DeepL's own count. The translation laid out like the original is
+     place; 전문용어는 영어 그대로 (with the AI); 머문 쪽 자동 번역; 그림·표 캡션 맨 위로; the page copied; the note; DeepL's own count. The translation laid out like the original is
      the head's 원문 배치. */
   function toggleColumnMenu(session){
    const c=session.ui.tc,open=c.menu.hidden;
@@ -2239,7 +2333,13 @@
    item(langs,T('자동 ({0})',service.autoTarget().label),{role:'menuitemradio',checked:!explicit,onPick:()=>setTarget(session,'auto')});
    for(const x of TR.TARGETS)item(langs,x.label,{role:'menuitemradio',checked:explicit&&x.code===chosen,onPick:()=>setTarget(session,x.code)});
    if(service.targetOrigin()==='pdftranslate')el(doc,'p',{'class':'sc-tc-menu-note',text:t('번역 언어는 Translate for Zotero 설정을 따릅니다')},langs);
+   // Only the AI can be told to keep the technical terms, and into English there is nothing to keep.
+   if(service.pickProvider(session.trProvider)==='ai'&&!/^EN/.test(service.target().code)){
+    const kept=service.keepsTerms();
+    item(list,t('전문용어는 영어 그대로'),{role:'menuitemcheckbox',checked:kept,mark:'ai',onPick:()=>setKeepTerms(session,!kept)});
+   }
    item(list,t('머문 쪽 자동 번역'),{role:'menuitemcheckbox',checked:tcAuto(),mark:'ai',onPick:()=>setColumnAuto(session,!tcAuto())});
+   item(list,t('그림·표 캡션 맨 위로'),{role:'menuitemcheckbox',checked:tcCaptions(),onPick:()=>setColumnCaptions(session,!tcCaptions())});
    el(doc,'div',{'class':'sc-tc-menu-rule',role:'separator'},list);
    item(list,t('이 쪽 복사'),{onPick:()=>copyPage(session)});
    item(list,t('노트로 저장'),{mark:'note',onPick:()=>saveTranslationNote(session)});
@@ -2250,6 +2350,12 @@
    // The module sees the other language and draws the page in it: from the cache first, then from the translator.
    try{if(layoutTr&&!session.destroyed)layoutTr.refresh(session);}catch(error){log(error);}
    if(!session.destroyed)columnNote(session,T('번역 언어: {0}',layoutService(session).target().label));
+  }
+  // The page in the other wording, as another language is drawn: from the cache first, then from the AI.
+  async function setKeepTerms(session,on){
+   try{await runtime.setSetting('translateKeepTerms',!!on,{apply:false});}catch(error){log(error);}
+   try{if(layoutTr&&!session.destroyed)layoutTr.refresh(session);}catch(error){log(error);}
+   if(!session.destroyed)columnNote(session,t(on?'전문용어를 영어 그대로 두고 번역합니다.':'전문용어까지 번역합니다.'));
   }
   // 이 쪽 복사: the page's paragraphs, each original over its translation.
   async function copyPage(session){
@@ -3246,6 +3352,8 @@
    /* The words are read across the page's line breaks (dictionary.js joinSelection): a word broken at the end of a line
       is one word again. Every label whole: a line never cuts its name short with "…". */
    const selected=readSelection(reader,params&&params.annotation&&params.annotation.text);
+   // One selection at a time: what was selected in the panel gives way.
+   try{const s=sessions.get(reader);if(s&&texts)texts.close(s,{drop:true});}catch(error){log(error);}
    let row=null,more=null;
    if(selected){
     const passage=passageOf(params.annotation,selected);
@@ -3363,6 +3471,8 @@
      while a selection popup of this reader is open, so each is the reader's own the rest of the time. */
   function onMenuKey(session,event){
    if(session.destroyed||stopped||!event||event.defaultPrevented)return false;
+   // The menu of the panel's words is the later one: while it is open the keys are its own.
+   if(texts&&texts.isOpen(session))return texts.key(session,event);
    const sel=selections.get(session.reader);
    if(!sel||!sel.node||!sel.node.isConnected||!Array.isArray(sel.keys))return false;
    const hit=sel.keys.find(k=>{try{return !!k.matches(event);}catch(_){return false;}});
@@ -3400,6 +3510,77 @@
    Promise.resolve(study.saveHighlight(session,{...passage,color})).catch(error=>sayVisibly(session,describe(error),true));
   }
 
+  /* ---- the panel's own words, selected ---------------------------------------
+     panel-text.js lets the summary, the answers, the card and the translation column be selected, copies them, and
+     opens a menu beside them; what they are, and what the menu does with them, is said here. The AI's lines answer in
+     the same card a selection on the page gets, beside the panel; 이 부분에 대해 묻기 quotes the words over the
+     question box. Words of the general conversation go on as one: nothing of the paper is sent with them. */
+  const keepSelected=(session,host,draw)=>texts?texts.keep(session,host,draw):draw();
+  // `all` names the whole of the text, for a menu opened with nothing selected; `written` is it as the AI wrote it.
+  function textSource(session,node){
+   const paper={mode:'paper',heading:t('AI 답변'),all:t('이 글 전체'),from:'panel'},bubble=node.closest('.sc-ra-msg'),m=bubble&&session.data.chat[Number(bubble.getAttribute('data-index'))];
+   if(m){
+    const mine=m.role==='user',asked=mine?null:session.data.chat.slice(0,session.data.chat.indexOf(m)).reverse().find(x=>x.role==='user');
+    return {...paper,mode:modeOf(m),heading:answerName(m),all:t(mine?'질문 전체':'답변 전체'),from:mine?'question':'answer',written:m.content,question:asked?asked.content:'',by:m.by,model:m.model};
+   }
+   if(node.closest('.sc-ra-summary')){const e=summaryEntry(session);return {...paper,heading:t('AI 요약'),all:t('요약 전체'),from:'summary',written:e&&session.summaryState!=='loading'?e.text:'',by:e&&e.by,model:e&&e.model};}
+   if(node.closest('.sc-tc'))return {...paper,heading:t('번역'),all:t('문단 전체'),from:'translation',page:currentPage(session.reader)};
+   const card=session.inline;
+   if(card&&card.root.contains(node))return {...paper,mode:card.general?'general':'paper',heading:t(card.kind==='translate'?'번역':card.general?'AI 답변 (일반 대화)':'AI 답변'),anchor:card.anchor};
+   if(node.closest('.sc-st-brief')){const h=node.closest('.sc-st-brief').querySelector('.sc-ra-h3');return {...paper,heading:clean(h&&h.textContent)||paper.heading,from:'summary'};}
+   return paper;
+  }
+  /* The language a text of the panel is translated to: the reader's own, or English when it is written in that one
+     already. '' when that is English too, and there is nothing to translate. */
+  const OWN_SCRIPT={KO:/[\uac00-\ud7a3]/,JA:/[\u3040-\u30ff]/,'ZH-HANS':/[\u4e00-\u9fff]/};
+  function translatesTo(session,text){
+   let code='';try{code=translator(session).service.target().code;}catch(error){log(error);return null;}
+   const words=String(text).split(/\s+/).filter(w=>/\p{L}/u.test(w)),letters=[...String(text)].filter(c=>/\p{L}/u.test(c)),own=OWN_SCRIPT[code]||(/^EN/.test(code)?/[a-z]/i:null);
+   if(!own||!letters.length)return null;
+   const here=letters.filter(c=>own.test(c)).length>=letters.length*(code==='KO'||/^EN/.test(code)?0.6:0.3)||(code==='KO'&&words.filter(w=>own.test(w)).length>=words.length*0.4);
+   return !here?null:/^EN/.test(code)?'':'EN-US';
+  }
+  function textLines(session,s){
+   const mac=isMacOS(),said=s.whole&&s.written?s.written:s.text,to=s.from==='translation'?'':translatesTo(session,s.text);
+   const letter=key=>event=>letterKey(event,key);
+   // Done, the line says so for a moment where the reader is looking: the panel's own line may be out of sight.
+   const told=(run,word)=>async b=>{if(await run()!==false)texts.done(session,b,t(word));else texts.close(session);};
+   const line=(id,label,iconName,tip,mark,run,more={})=>({id,label:t(label),iconNode:icon(session.doc,iconName),mark,run,title:more.keyText?t(tip)+' ('+T('단축키 {0}',more.keyText)+')':t(tip),...more});
+   const inPlace=(kind,key)=>{
+    const [,label,tip,iconName]=INLINE_BUTTONS.find(b=>b[0]===kind);
+    return line(kind,label,iconName,s.whole?label:tip,['data-opens','ai'],()=>openText(session,kind,s,to),key||{key:letter(MENU_KEYS[kind]),keyText:MENU_KEYS[kind],ariaKey:MENU_KEYS[kind]});
+   };
+   const dict={key:dictKey()?event=>DICT.keyMatches(dictKey(),event):null,keyText:dictKeyLabel(),ariaKey:''};
+   return [
+    [!s.whole&&inPlace('explain'),inPlace('infographic'),to!==''&&inPlace('translate'),!s.whole&&DICT&&inPlace('dict',dict),
+     line('ask','이 부분에 대해 묻기','message','질문창 위에 인용해 두고 이어서 묻습니다',['data-safe','view'],()=>quoteText(session,s),{key:event=>letterKey(event,MENU_KEYS.chat)||enterKey(event),keyText:MENU_KEYS.chat,ariaKey:MENU_KEYS.chat})],
+    [line('copy','복사','copy','선택한 글 복사',['data-safe','view'],told(()=>copyText(session,said),'복사됨'),{keyText:mac?'⌘C':'Ctrl+C',ariaKey:mac?'Meta+C':'Control+C',keep:true}),
+     line('memo','메모에 넣기','note','메모에 넣기',['data-writes','memo'],told(()=>toMemo(session,said,s.heading),'저장됨'),{keep:true}),
+     line('note','하위 노트로 저장','noteAdd','하위 노트로 저장',['data-writes','note'],told(()=>toNote(session,{heading:s.heading,text:said,question:s.whole?s.question:'',by:s.by,model:s.model}),'저장됨'),{keep:true})],
+   ].map(lines=>lines.filter(Boolean));
+  }
+  /* Beside the panel, level with the words (positionInline puts it 8 px under an anchor's foot, or as much over its
+     top); for a panel at the foot of the window, on top of it. */
+  function textAnchor(session,s){
+   if(s.anchor)return s.anchor;
+   const host=s.block&&s.block.isConnected&&s.block.closest('.sc-ra,.sc-tc'),box=host&&rectOf(host),r=s.rect;if(!box||!r)return null;
+   const at={left:box.left,right:box.left,width:0,height:0};
+   return host.classList.contains('sc-ra')&&atBottom(session)?{...at,cx:(r.left+r.right)/2,top:box.top,bottom:box.top,prefer:'above'}:{...at,top:r.bottom+8,bottom:r.top-8};
+  }
+  function openText(session,kind,s,to){
+   const passage={text:s.text.slice(0,INLINE_TEXT),page:s.page||null,position:null,from:s.from,around:s.around||''},more={anchor:textAnchor(session,s),general:s.mode==='general'};
+   if(to)passage.to=to;
+   texts.close(session,{drop:true});
+   return kind==='dict'?openDictionary(session,passage,more):openInline(session,{...more,kind,passage});
+  }
+  // The words quoted over the question box, and the next question about them, in the conversation they are from.
+  function quoteText(session,s){
+   setOpen(session,true);showTab(session,'ask');if(session.chatSelect)endSelect(session);
+   setChatMode(session,s.mode);setQuote(session,{text:clean(s.text).slice(0,2500),page:s.page||null,from:s.from});
+   texts.close(session,{drop:true});
+   try{session.ui.input.focus();}catch(_){}
+  }
+
   /* ---- the answer card over the paper --------------------------------------
      설명 · 번역 · 질문 in the selection popup, and 영역 설명 from the toolbar, answer in a small card that floats
      beside what was selected, so the eye stays on the paper and the side panel can stay shut. One card per
@@ -3421,7 +3602,9 @@
   /* The saved work of this paper is read once, in the background. What writes to it waits for that read. */
   async function whenLoaded(session){for(let i=0;i<120&&!session.loaded&&!session.destroyed;i++)await sleepIn(session.doc.defaultView,25);}
   /* The question behind 설명: the reader's own (설정 → 번역·AI → 고른 부분 설명 지시문), else the standing one. */
-  const explainQuestion=()=>clean(setting('aiExplainPrompt','')).slice(0,1000)||PC.quickPrompt('passage',t).question;
+  const explainQuestion=(general=false)=>clean(setting('aiExplainPrompt','')).slice(0,1000)||(general?t(EXPLAIN_PLAIN):PC.quickPrompt('passage',t).question);
+  // Of words that are not the paper's (일반 대화): nothing is asked about its claims.
+  const EXPLAIN_PLAIN='선택한 부분을 쉽게 풀어 설명해 주세요.';
   /* What was selected, as plain data: nothing of the reader's own objects is kept past the popup. */
   function passageOf(annotation,text){
    const p=annotation.position,rects=list=>Array.from(list||[]).map(r=>Array.from(r).map(Number)).filter(r=>r.length>=4&&r.every(Number.isFinite));
@@ -3679,6 +3862,7 @@
      and while an answer is still coming (닫기 and Esc close it then): neither is lost to a press meant for the page.
      Folded, it was put aside to work on the page, and stays. */
   function paperDown(session,event){
+   if(texts)texts.close(session,{drop:true});
    const card=session.inline;
    if(!card||!card.root||card.root.hidden||card.busy||card.folded)return;
    if(event&&event.button!==undefined&&event.button!==0)return;
@@ -3702,7 +3886,7 @@
    if(card.folded)paintFold(session,false);
    card.barAt=null;card.openAt=null;
    card.root.hidden=true;card.root.removeAttribute('data-tabstop');card.root.removeAttribute('data-figure');
-   card.thread=[];card.passage=null;card.image=null;card.figure=null;card.anchor=null;card.busy=false;card.token=null;card.line='';card.note.textContent='';card.recordId=null;card.placeGone=false;
+   card.thread=[];card.passage=null;card.image=null;card.figure=null;card.anchor=null;card.busy=false;card.token=null;card.line='';card.note.textContent='';card.recordId=null;card.placeGone=false;card.general=false;
    // Each opening is its own: a save still under way when the card is closed or opened again lets the card be.
    card.openId=(card.openId||0)+1;
    try{card.shot.replaceChildren();card.body.replaceChildren();}catch(_){}
@@ -3712,8 +3896,10 @@
   /* kind: explain | translate | ask (a selection: `passage`) or region (a drawn box: `image`). `notice` opens the
      card with one line and asks nothing — why a region could not be read. comment: the reader's own words on the
      selection, saved as an annotation, with no AI in it. `resume` is an answer kept on the 설명 tab, opened again
-     with its thread so the next question goes on from it (a kept region has its place but no longer its picture). */
-  function openInline(session,{kind,passage=null,image=null,figure=null,anchor=null,notice='',resume=null,placeGone=false}){
+     with its thread so the next question goes on from it (a kept region has its place but no longer its picture).
+     general: words of the general conversation (일반 대화); nothing of the paper is sent with them, nor is the answer
+     kept among the paper's. */
+  function openInline(session,{kind,passage=null,image=null,figure=null,anchor=null,notice='',resume=null,placeGone=false,general=false}){
    const card=session.inline;if(!card||session.destroyed)return;
    // A comment its place refused (pages taken out) keeps its words for the next 주석 달기 on the file as it is now: the
    // words of the card still open, or of one closed while its comment waited (saveInlineComment).
@@ -3725,7 +3911,7 @@
     if(kind==='region'||kind==='figure'){passage=null;image={page:resume.page,position:resume.position||null,top:Number(resume.top)||0};figure=kind==='figure'?{kind:resume.figureKind||'figure',label:String(resume.label||'')}:null;}
     else{image=null;passage={text:String(resume.text||''),page:resume.page,position:resume.position||null,sortIndex:String(resume.sortIndex||''),color:String(resume.color||'')};}
    }
-   card.kind=INLINE_KINDS[kind]?kind:'explain';card.passage=passage;card.image=image;card.anchor=anchor||null;card.moved=false;
+   card.kind=INLINE_KINDS[kind]?kind:'explain';card.passage=passage;card.image=image;card.anchor=anchor||null;card.moved=false;card.general=!!general;
    // From a popup made before a reload: the words are kept, their place on the file before is not (dropInlinePlace).
    if(placeGone){
     if(card.passage&&(card.passage.position||card.passage.page))card.passage=Object.assign({},card.passage,{position:null,page:null});
@@ -3761,8 +3947,10 @@
    if(card.kind==='ask'){try{card.input.focus();}catch(_){}return;}
    if(card.kind==='region')return image&&image.url?askInline(session,PC.quickPrompt('region',t).question,{auto:true}):undefined;
    if(card.kind==='figure')return card.figure&&card.figure.rect?askFigure(session,card.figure):undefined;
-   return askInline(session,explainQuestion(),{auto:true});
+   return askInline(session,explainQuestion(card.general),{auto:true});
   }
+  // A page named in the card's answer is a page of the paper, unless the answer is about something else.
+  const pagesOfCard=session=>session.inline.general?{}:{pages:pageCount(session.reader),onPage:page=>goToPage(session,page)};
   const canAnnotate=card=>!!((card.passage&&card.passage.position)||(card.image&&card.image.position));
   const PLACE_GONE='파일이 다시 열려 이 카드는 PDF의 그 자리에 주석으로 저장할 수 없습니다.';
   // A save waiting to learn whether a reload took pages out (placesSettled).
@@ -3787,9 +3975,9 @@
   /* What a button of the card does, with its failure said in the card: the panel's status line, where button()
      reports one, is out of sight while the panel is shut. */
   const inCard=(session,work)=>async()=>{try{await work();}catch(error){log(error);if(!session.destroyed)inlineSay(session,describe(error));}};
-  function renderInline(session){
-   const card=session.inline;if(!card)return;
-   const doc=session.doc,body=card.body;
+  function renderInline(session){const card=session.inline;if(card)keepSelected(session,card.body,()=>drawInline(session));}
+  function drawInline(session){
+   const card=session.inline,doc=session.doc,body=card.body;
    let kept=0;try{kept=Number(body.scrollTop)||0;}catch(_){}
    body.replaceChildren();
    const thread=card.thread;let newest=-1;thread.forEach((m,i)=>{if(m.role==='assistant')newest=i;});
@@ -3805,7 +3993,7 @@
     else if(m.kind==='dictionary'&&m.streaming)text.textContent=t('사전에서 찾는 중…');
     else if(graphicOf(m))IG.render(doc,text,graphicOf(m),{t,drawing:!!m.drawing});
     else if(m.kind==='infographic'&&m.streaming)text.textContent=t('인포그래픽을 만드는 중…');
-    else renderMarkdown(doc,text,(m.streaming?PC.splitFollowUps(m.content).body:m.content)||(m.streaming?t('답을 쓰는 중…'):''),{pages:pageCount(session.reader),onPage:page=>goToPage(session,page)});
+    else renderMarkdown(doc,text,(m.streaming?PC.splitFollowUps(m.content).body:m.content)||(m.streaming?t('답을 쓰는 중…'):''),pagesOfCard(session));
     if(m.error)el(doc,'p',{'class':'sc-ra-error',text:m.error},bubble);
     else if(!mine&&m.incomplete&&!m.streaming)el(doc,'p',{'class':'sc-ra-error',text:t('답변이 중간에 끊겼습니다. 다시 물어보세요.')},bubble);
     if(!mine&&m.by==='codex'&&!m.streaming)el(doc,'p',{'class':'sc-ra-msg-by',text:t(FALLBACK_NOTE)},bubble);
@@ -3848,10 +4036,11 @@
   function renderInlineStreaming(session,answer){
    const card=session.inline,boxes=card.body.querySelectorAll('.sc-ra-inline-answer > .sc-ra-md'),box=boxes[boxes.length-1];
    if(!box||!answer.streaming||answer.kind||card.thread[card.thread.length-1]!==answer||!clean(answer.content)){renderInline(session);return;}
-   keepingPlace(card.body,()=>{
-    renderMarkdown(session.doc,box,PC.splitFollowUps(answer.content).body||t('답을 쓰는 중…'),{pages:pageCount(session.reader),onPage:page=>goToPage(session,page)});
+   if(texts&&texts.holding(session,box))return;
+   keepSelected(session,box,()=>keepingPlace(card.body,()=>{
+    renderMarkdown(session.doc,box,PC.splitFollowUps(answer.content).body||t('답을 쓰는 중…'),pagesOfCard(session));
     for(const n of box.querySelectorAll(ITEMS))n.setAttribute('tabindex','-1');
-   });
+   }));
   }
   const clearInlineInput=session=>{const card=session.inline;setInlineText(session,'');if(card.composing)card.clearOnCommit=true;};
   function sendInlineTyped(session){
@@ -3915,7 +4104,7 @@
   /* Every answer the card gives is kept with the paper and listed on the 설명 tab (reader-study.js): the thread as it
      stands, under one record per card. Written once the paper's saved work has been read, never over it. */
   function keepInline(session,thread){
-   const card=session.inline;if(!study||!card||session.probing)return;
+   const card=session.inline;if(!study||!card||session.probing||card.general)return;
    whenLoaded(session).then(()=>{if(!session.destroyed&&session.loaded&&session.inline===card&&card.thread===thread)study.keepExplanation(session,card);}).catch(log);
   }
   /* Who answered, for the line under the card: the account or the model, and the reasoning level when one is set. */
@@ -3930,19 +4119,12 @@
    let timer=null;const refresh=()=>{timer=null;if(!session.destroyed&&card.thread===thread&&!card.root.hidden)renderInlineStreaming(session,answer);};
    try{
     if(!runtime.assist?.available?.())throw Object.assign(new Error(noAIText()),{own:true});
-    let structured=null,notice='';
-    try{structured=(await untilCancelled(structure(session),token)).structured;}catch(error){if(isCancel(error,token))throw error;log(error);notice=t('본문을 읽지 못해 초록만 참고했습니다.');}
-    if(token.cancelled)throw cancelledError();
-    const item=itemOf(session.reader);
-    const doc=structured||{title:fieldOf(item,'title'),abstract:fieldOf(item,'abstractNote'),sections:[]};
-    session.chunks=session.chunks||PC.buildChunks(doc,{pageBase:PAGE_BASE});
-    const passage=card.passage&&card.passage.text?{text:card.passage.text,page:card.passage.page}:null,image=card.image&&card.image.url?card.image:null;
-    const page=(passage&&passage.page)||(card.image&&card.image.page)||currentPage(session.reader),sectionIndex=structured?PC.sectionAtPage(structured,page||1,{pageBase:PAGE_BASE}):-1;
-    const viewing={page,sectionIndex,section:sectionIndex>=0?clean(structured.sections[sectionIndex].heading):''};
-    const entry=summaryEntry(session),frozen=aiSettings();answer.model=frozen.model;
+    const passage=card.passage&&card.passage.text?{text:card.passage.text,page:card.passage.page,from:card.passage.from}:null,image=card.image&&card.image.url?card.image:null;
+    const language=()=>{const frozen=aiSettings();answer.model=frozen.model;return frozen.language;};
     // A drawn region is about that page: its caption and the text beside it are what the model reads with the picture.
-    const {messages,picked}=PC.chatMessages({question:q,history,chunks:session.chunks,summary:entry?entry.text:'',language:frozen.language,viewing,forcePage:!!card.image,intent:image&&!history.length?{parts:['caption']}:null,passage});
-    answer.picked=picked.map(c=>c.id);
+    const {messages,picked,notice=''}=card.general?PC.generalMessages({question:q,history,language:language(),passage})
+     :await paperQuestion(session,q,{history,language,token,forcePage:!!card.image,intent:image&&!history.length?{parts:['caption']}:null,passage,at:(passage&&passage.page)||(card.image&&card.image.page)||0});
+    if(!card.general)answer.picked=picked.map(c=>c.id);
     // The picture rides on the question, every time: the turns before it go back as words only.
     if(image){const last=messages[messages.length-1];messages[messages.length-1]={role:'user',content:[{type:'image_url',image_url:{url:image.url}},{type:'text',text:String(last.content)}]};}
     inlineLine(session,[notice,bridgeNotice()].filter(Boolean).join(' '));
@@ -3973,7 +4155,7 @@
     await untilCancelled(whenLoaded(session),token);
     if(session.destroyed||token.cancelled)throw cancelledError();
     const service=translator(session).service;
-    const result=await service.translateOne({text:card.passage.text.slice(0,INLINE_TRANSLATE)},{provider:service.pickProvider(session.trProvider),signal:token});
+    const result=await service.translateOne({text:card.passage.text.slice(0,INLINE_TRANSLATE)},{provider:service.pickProvider(session.trProvider),target:card.passage.to||null,signal:token});
     answer.content=String(result&&result.text||'');answer.source=service.providerLabel(result.provider);
    }catch(error){answer.error=describe(error);}
    answer.streaming=false;if(card.token===token){card.busy=false;card.token=null;}
@@ -4005,6 +4187,8 @@
   // The sentence of the paper the selection is in, on its page or one beside it: which sense the reader met.
   function contextOf(session,passage){
    if(!DICT||!passage||!passage.text)return '';
+   // Words of an answer stand in a sentence of it.
+   if(typeof passage.around==='string')return DICT.sentenceAround(passage.text,passage.around);
    const page=Number(passage.page)-1;
    for(const x of paperSentences(session)){
     if(page>=0&&Number.isFinite(x.page)&&Math.abs(x.page-page)>1)continue;
@@ -4015,10 +4199,10 @@
   const dictKey=()=>{const v=setting('dictionaryKey',DICT?DICT.DEFAULT_KEY:'');return typeof v==='string'?v:'';};
   const dictKeyLabel=()=>{try{return DICT?DICT.keyLabel(dictKey(),{mac:isMacOS()}):'';}catch(_){return '';}};
   // A word or a phrase gets its entry; a sentence (or more) is translated.
-  function openDictionary(session,passage,{anchor=null,placeGone=false}={}){
+  function openDictionary(session,passage,more={}){
    const kind=DICT&&passage?DICT.classify(passage.text):null;
    if(!kind)return;
-   return openInline(session,{kind:kind==='sentence'?'translate':'dict',passage,anchor,placeGone});
+   return openInline(session,{...more,kind:kind==='sentence'?'translate':'dict',passage});
   }
   async function lookupInline(session){
    const card=session.inline;if(!card||card.busy||!card.passage||!card.passage.text)return;
@@ -4054,7 +4238,7 @@
     if(!runtime.assist?.available?.())throw Object.assign(new Error(noAIText()),{own:true});
     const frozen=aiSettings();answer.model=frozen.model;
     const text=card.passage.text;
-    let paperTitle='';try{const item=itemOf(session.reader);paperTitle=item&&typeof item.getField==='function'?String(item.getField('title')||''):'';}catch(_){}
+    let paperTitle='';try{const item=card.general?null:itemOf(session.reader);paperTitle=item&&typeof item.getField==='function'?String(item.getField('title')||''):'';}catch(_){}
     // A few words are read in their sentence; a passage of its own is read as it is.
     const context=text.length<200?contextOf(session,card.passage):'';
     inlineLine(session,bridgeNotice()||'');
@@ -4081,7 +4265,7 @@
    try{
     if(!runtime.assist?.available?.())throw Object.assign(new Error(noAIText()),{own:true});
     const frozen=aiSettings(),text=card.passage.text;
-    let paperTitle='';try{paperTitle=titleOf(session);}catch(_){paperTitle='';}
+    let paperTitle='';try{paperTitle=card.general?'':titleOf(session);}catch(_){paperTitle='';}
     const context=text.length<200?contextOf(session,card.passage):'';
     inlineLine(session,bridgeNotice()||'');
     const raw=await runtime.assist.chat(IG.messages({text,page:card.passage.page||0,context,paperTitle,language:frozen.language,picture:true,about:m.graphic}),{signal:token});
@@ -4198,7 +4382,7 @@
     renderInline(session);inlineSay(session,t(!graphic.svg?'하위 노트로 저장했습니다.':picture?'그림과 함께 하위 노트로 저장했습니다.':'그림을 넣지 못해 글만 하위 노트로 저장했습니다.'));
     return;
    }
-   await toNote(session,{heading:translated?t('번역'):t('AI 답변'),question:[about,asked&&!translated?asked.content:''].filter(Boolean).join('\n'),text:message.content,by:message.by,model:translated?message.source:message.model});
+   await toNote(session,{heading:translated?t('번역'):t(card.general?'AI 답변 (일반 대화)':'AI 답변'),question:[about,asked&&!translated?asked.content:''].filter(Boolean).join('\n'),text:message.content,by:message.by,model:translated?message.source:message.model});
    inlineSay(session,t('하위 노트로 저장했습니다.'));
   }
   /* An infographic as a child note: the passage it came from, its picture and its words (toNote). */
@@ -4242,14 +4426,16 @@
    const turns=card.thread.filter(m=>!m.streaming&&!m.error&&m.kind!=='translation'&&clean(m.content));
    if(!turns.some(m=>m.role==='assistant'))return;
    await whenLoaded(session);if(session.destroyed)return;
+   const mode=card.general?'general':undefined;
    const lead=card.passage&&card.passage.text?'“'+clip(card.passage.text,240)+'”':card.image?(card.image.page?T('[{0}쪽에서 고른 영역]',card.image.page):'['+t('고른 영역')+']'):'';
    let first=true;
    for(const m of turns){
     const content=m.role==='user'&&first&&lead?lead+'\n'+m.content:m.content;if(m.role==='user')first=false;
-    session.data.chat.push({role:m.role,content:String(content).slice(0,CHAT_LIMIT*3),at:m.at,model:m.model,by:m.by,incomplete:m.incomplete,picked:m.picked,followUps:m.followUps});
+    session.data.chat.push({role:m.role,content:String(content).slice(0,CHAT_LIMIT*3),at:m.at,mode,model:m.model,by:m.by,incomplete:m.incomplete,picked:m.picked,followUps:m.followUps});
    }
    // A question running in the panel owns its array until it ends; it trims and saves when it does.
    if(!session.chatBusy)trimChat(session);
+   setChatMode(session,mode||'paper');
    saveSoon(session);closeInline(session);
    setOpen(session,true);showTab(session,'ask');renderChat(session,{scroll:'bottom'});
   }
@@ -4572,6 +4758,7 @@
   function dropPlaces(session){
    session.placesGone=(session.placesGone||0)+1;
    try{dropInlinePlace(session);}catch(error){log(error);}
+   if(session.quote)session.quote.page=null;
    try{dropKeptPlaces(session);}catch(error){log(error);}
    // The rail's way back to the page that was being read names a page of the old file.
    try{setReturnPage(session,0);}catch(error){log(error);}
@@ -5831,13 +6018,14 @@
   function captionParts(text){
    const s=clean(text).replace(CAPTION_NAME,'');
    if(!s)return {lead:'',rest:''};
-   const re=/[.?!](?=\s|$)/g;let m;
+   // The next sentence may begin without a space ("on a plate.(a) A sphere").
+   const re=/[.?!](?=\s|$|[A-Z(])/g;let m;
    while((m=re.exec(s))){
     const at=m.index,head=s.slice(0,at);
     if(at<8)continue;
     if(at>260)break;
     // An abbreviation or an initial ("J. Smith") is not the end of the title.
-    if(NOT_AN_END.test(head)||/(?:^|\s)[A-Z]$/.test(head))continue;
+    if(NOT_AN_END.test(head)||/(?:^|[\s.])[A-Z]$/.test(head))continue;
     return {lead:s.slice(0,at+1),rest:s.slice(at+1).trim()};
    }
    return {lead:'',rest:s};
@@ -8067,6 +8255,8 @@
      on(session,vdoc,'dblclick',session.onDbl,true);
      session.onPaperDown=session.onPaperDown||(event=>{try{paperDown(session,event);}catch(error){log(error);}});
      on(session,vdoc,'pointerdown',session.onPaperDown,true);
+     session.onPaperUp=session.onPaperUp||(()=>{try{if(texts)texts.release(session);}catch(error){log(error);}});
+     on(session,vdoc,'mouseup',session.onPaperUp,true);
      for(const name of ACTIVITY)on(session,vdoc,name,session.onActivity,true);
      if(session.onShortcut)on(session,vdoc,'keydown',session.onShortcut,true);
      if(session.onKey)on(session,vdoc,'keydown',session.onKey,true);
@@ -8089,6 +8279,8 @@
      on(session,second,'dblclick',session.onDbl2,true);
      session.onPaperDown=session.onPaperDown||(event=>{try{paperDown(session,event);}catch(error){log(error);}});
      on(session,second,'pointerdown',session.onPaperDown,true);
+     session.onPaperUp=session.onPaperUp||(()=>{try{if(texts)texts.release(session);}catch(error){log(error);}});
+     on(session,second,'mouseup',session.onPaperUp,true);
      /* A citation card can be opened from this pane too (Zotero's citation links are hooked in both), and a press here
         never reaches the reader's document: it closes the card itself, as a press in the first pane does. */
      session.onDown2=session.onDown2||(event=>{
@@ -8144,6 +8336,7 @@
    for(const name of ACTIVITY)on(session,doc,name,session.onActivity,true);
    session.onShortcut=event=>onShortcut(session,event);
    on(session,doc,'keydown',session.onShortcut,true);
+   if(texts)texts.attach(session);
    attachViewer(session);
    watchContainerResize(session);
    // Any window or Zotero right-pane resize updates our panels AND responsively refits & centres the PDF.
@@ -8217,6 +8410,7 @@
    try{session.pin&&session.pin.root&&session.pin.root.remove();}catch(_){}
    try{session.lb&&session.lb.root&&session.lb.root.remove();}catch(_){}
    try{closeGraphicView(session);}catch(_){}
+   try{texts&&texts.detach(session);}catch(_){}
    try{session.citePop&&session.citePop.remove();}catch(_){}
    try{dropPeek(session);}catch(_){}
    try{hideRailNote(session);session.railNoteEl&&session.railNoteEl.remove();}catch(_){}session.railNoteEl=null;
@@ -8738,6 +8932,10 @@
   function setGuard(fn){guard=typeof fn==='function'?fn:null;}
   /* The study tabs (reader-study.js) with what this module lends them. Made once; every session's tabs go through it. */
   const RS=need('CustomStyleReaderStudy','./reader-study.js');
+  texts=PT&&typeof PT.create==='function'?PT.create({el,on,log,t,top:TOP,isMac:isMacOS,menuItem,lines:textLines,sourceOf:textSource,
+   failed:(session,error)=>{log(error);sayVisibly(session,describe(error),true);},
+   // The page's selection, and Zotero's popup on it, give way to this one; so does an open menu of the panel.
+   opening:session=>{for(const m of session.menus)m.close();const s=selections.get(session.reader);if(s&&s.node&&s.node.isConnected)putAway(session.reader);}}):null;
   const study=RS&&typeof RS.create==='function'?RS.create({headTitle,Z,runtime,t,T,log,describe,el,button,group,menu,clean,renderMarkdown,say,copyText,toNote,structure,goToPage,jumpWithReturn,saveSoon,whenLoaded,
    aiSettings,answeredBy,byLabel,tagLabel,localLine,bridgeNotice,noAI:noAIText,untilCancelled,isCancel,newToken:()=>TR.token(),attachmentOf,itemOf,fieldOf,pageLabelOf,pageCount,
    tabstops,slideIndicator,uiState,persistUI,PAGE_BASE,openExternalURL,openInline,startSnip,cyclePages,loadFigures,setBadge,summaryInput:(structured,options)=>PC.summaryInput(structured,options),pagesWatch,openEditor,editing,showEdited,editedTip,confirmRedo,
@@ -8760,8 +8958,8 @@
   layoutTr=LT&&typeof LT.create==='function'?LT.create({...toolCtx,isMac:isMacOS,layoutService,pageText:pageLook,layoutFont:()=>setting('layoutFont','match'),trProvider:session=>session.trProvider,
    // The translation's citations and figure numbers link as the original's.
    linkTargets:session=>({refs:Array.isArray(session.refs)?session.refs:[],figures:allFigItems(session)}),openLink:(session,info)=>openTranslatedLink(session,info),
-   // The translation column (mode 'column'): the body it fills, and 머문 쪽 자동 번역.
-   columnBody:session=>session.ui&&session.ui.tc?session.ui.tc.body:null,columnAuto:()=>tcAuto(),
+   // The translation column (mode 'column'): the body it fills, 머문 쪽 자동 번역 and 그림·표 캡션 맨 위로.
+   columnBody:session=>session.ui&&session.ui.tc?session.ui.tc.body:null,columnAuto:()=>tcAuto(),columnCaptions:()=>tcCaptions(),
    // The control on the translation laid out like the original goes back to the column in one press.
    openColumn:session=>openColumnView(session),
    onStatus:(session,status)=>{try{paintSwitches(session);paintLayoutButton(session);paintColumnHead(session,status);noteLayoutStatus(session,status);}catch(error){log(error);}}}):null;

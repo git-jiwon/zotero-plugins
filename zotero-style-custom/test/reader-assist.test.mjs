@@ -17,6 +17,8 @@ I18N.load(Strings.en);I18N.use('en-US');
 
 const realSetTimeout=globalThis.setTimeout.bind(globalThis),realClearTimeout=globalThis.clearTimeout.bind(globalThis),RealBlob=globalThis.Blob;
 const settle=async(n=8)=>{for(let i=0;i<n;i++)await new Promise(r=>setImmediate(r));};
+// Until `check` holds: reading a file takes longer on a busy computer than any one length of wait. What it waited for is asserted after it.
+const until=async(check,ms=20000)=>{for(const end=Date.now()+ms;Date.now()<end&&!check();)await new Promise(r=>setTimeout(r,20));};
 const inputOf=f=>f.panel().querySelector('.sc-ra-input');
 // The conversation's Stop, on the line over the box: the translation tab has a Stop of its own.
 const chatStop=f=>f.byText('Stop',f.panel().querySelector('.sc-ra-askbar'));
@@ -1716,7 +1718,7 @@ test('the question box is at the foot of the panel, under its scroller and only 
  assert.equal(bar.querySelector('.sc-ra-selbar').hidden,true);
  const box=bar.querySelector('.sc-ra-composer');
  assert.ok(box.querySelector(':scope > .sc-ra-input'),'the words');
- assert.deepEqual([...box.querySelector('.sc-ra-composer-bar').children].map(n=>n.getAttribute('class').split(' ').pop()),['sc-ra-model','sc-ra-send'],'then the model, and Send at the far end');
+ assert.deepEqual([...box.querySelector('.sc-ra-composer-bar').children].map(n=>n.getAttribute('class').split(' ').pop()),['sc-ra-modes','sc-ra-model','sc-ra-send'],'then what the question is about, the model, and Send at the far end');
  assert.equal(bar.querySelectorAll('.sc-ra-chips .sc-ra-chip').length,5,'the quick questions the cards above do not answer');
  assert.equal(bar.querySelector('.sc-ra-hint').textContent,'Enter sends · Shift+Enter new line · Check answers in the paper');
  assert.equal(bar.hidden,false,'shown with the AI tab');
@@ -1731,6 +1733,192 @@ test('the question box is at the foot of the panel, under its scroller and only 
  assert.equal(f.panel().querySelector('.sc-ra-chat').getAttribute('data-folded'),'false');
  assert.match(f.panel().querySelector('.sc-ra-messages').textContent,/Because of M7\./);
  f.stop();
+});
+
+test('일반 대화 beside the model: nothing of the paper goes with the question, the quick questions step aside, page numbers go nowhere, and each conversation goes on from its own turns; the switch follows what is pressed and is kept with the paper',async()=>{
+ const f=fixture();await f.open();
+ const bar=f.panel().querySelector('.sc-ra-askbar'),modes=bar.querySelector('.sc-ra-modes'),input=bar.querySelector('.sc-ra-input');
+ const buttons=[...modes.querySelectorAll('.sc-ra-seg-btn')];
+ const pressed=()=>buttons.filter(b=>b.getAttribute('aria-pressed')==='true').map(b=>b.textContent);
+ assert.deepEqual(buttons.map(b=>b.textContent),['This paper','General']);assert.deepEqual(pressed(),['This paper'],'a paper starts on itself');
+ assert.deepEqual(ReaderAssist.unmarkedButtons(bar),[]);
+ assert.equal(input.getAttribute('data-placeholder'),'Ask about this paper');
+ const sent=()=>f.requests.filter(r=>r.body).map(r=>r.body.messages),ask=async(text,reply)=>{f.aiReplies.push(reply);typeText(f,text);f.press(f.byText('Send'));await settle(30);};
+ await ask('Why M7?','It is stable (Results, p. 2).\n\nFOLLOW-UPS: How stable is it? | What limits it?');
+ assert.match(sent()[0][0].content,/EXCERPTS:/);
+ // General: the box and the line under it say so.
+ f.press(buttons[1]);await settle();
+ assert.deepEqual(pressed(),['General']);assert.equal(input.getAttribute('data-placeholder'),'Ask anything');
+ assert.equal(bar.querySelector('.sc-ra-chips').hidden,true,'the quick questions are all about the paper');
+ assert.match(bar.querySelector('.sc-ra-hint').textContent,/Nothing of this paper is sent$/);
+ await ask('What is a COVID test kit?','A lateral flow test (see a textbook, p. 2).\n\nFOLLOW-UPS: How accurate is it? | How is it stored?');
+ const [rules,...turns]=sent()[1];
+ assert.equal(rules.role,'system');assert.doesNotMatch(rules.content,/EXCERPT|SUMMARY OF THE PAPER|looking at page|ONE paper/);
+ assert.deepEqual(turns,[{role:'user',content:'What is a COVID test kit?'}],'the paper\'s turns stay out of it');
+ // In the conversation: a line where it turns, and no page of this paper to go to.
+ const list=f.panel().querySelector('.sc-ra-messages');
+ assert.deepEqual([...list.children].map(n=>n.classList.contains('sc-ra-turn')?'['+n.textContent+']':n.querySelector('.sc-ra-md').textContent.slice(0,12)),['Why M7?','It is stable','[General]','What is a CO','A lateral fl']);
+ const answers=[...list.querySelectorAll('.sc-ra-msg-assistant')];
+ assert.equal(answers[0].querySelectorAll('.sc-ra-cite').length,1);assert.equal(answers[1].querySelectorAll('.sc-ra-cite').length,0);
+ // A follow-up goes the way of its answer, whatever the switch says by then, and the switch goes with it.
+ f.press(buttons[0]);await settle();assert.equal(bar.querySelector('.sc-ra-chips').hidden,false);
+ f.aiReplies.push('About 80 to 90 per cent.');
+ f.press([...list.querySelectorAll('.sc-ra-followups .sc-ra-chip')].find(b=>/How accurate/.test(b.textContent)));await settle(30);
+ assert.deepEqual(pressed(),['General']);assert.doesNotMatch(sent()[2][0].content,/EXCERPT/);
+ assert.deepEqual(sent()[2].slice(1).map(m=>m.role+': '+m.content.slice(0,24)),['user: What is a COVID test kit','assistant: A lateral flow test (see','user: How accurate is it?']);
+ // Back to the paper: its own turns only.
+ f.press(buttons[0]);await settle();await ask('And its limits?','Heat (Results, p. 1).');
+ assert.deepEqual(sent()[3].slice(1).map(m=>m.content.slice(0,14)),['Why M7?','It is stable (','And its limits']);
+ assert.deepEqual([...list.querySelectorAll('.sc-ra-turn')].map(n=>n.textContent),['General','This paper']);
+ // Kept: which questions were general, and how the switch stood.
+ f.press(buttons[1]);await settle();
+ const saved=f.sessionOf().data;
+ assert.equal(saved.chatMode,'general');assert.deepEqual(saved.chat.map(m=>m.mode||'paper'),['paper','paper','general','general','general','general','paper','paper']);
+ // Notes and memos of a general answer say it was not read from the paper.
+ const told=[...list.querySelectorAll('.sc-ra-msg-assistant')].map(n=>n.querySelector('[data-writes="memo"]'));
+ f.press(told[1]);await settle(20);f.press(told[0]);await settle(20);
+ assert.deepEqual(f.memoCalls.map(c=>/--- (.*?) · \d{4}-\d\d-\d\d ---/.exec(c.text.slice(c.base.length))[1]),['AI answer (general)','AI answer']);
+ f.stop();
+});
+
+test('a question typed while an answer is written waits with the conversation it was typed for',async()=>{
+ const f=fixture();await f.open();
+ const bar=f.panel().querySelector('.sc-ra-askbar'),[paper,general]=bar.querySelectorAll('.sc-ra-modes .sc-ra-seg-btn');
+ const sent=()=>f.requests.filter(r=>r.body).map(r=>r.body.messages);
+ f.press(general);await settle();
+ let release;f.aiReplies.push(()=>new Promise(r=>{release=()=>r({status:200,response:{choices:[{message:{content:'First.'}}]}});}),'Second.');
+ typeText(f,'One?');f.press(f.byText('Send'));await settle(10);
+ typeText(f,'Two?');f.press(f.byText('Send'));await settle(10);
+ f.press(paper);await settle(10);release();await settle(60);
+ assert.equal(sent().length,2);assert.doesNotMatch(sent()[1][0].content,/EXCERPT/,'typed as a general question');
+ assert.deepEqual(f.sessionOf().data.chat.map(m=>m.mode),['general','general','general','general']);
+ assert.equal(paper.getAttribute('aria-pressed'),'true','the switch stays where the reader put it');
+ f.stop();
+});
+
+/* Words of the panel selected, as a drag leaves them: linkedom has no selection, so the page is given one that holds
+   the part of a text (from `words` to its end). Returns what the menu then offers. */
+async function selectWords(f,node,words){
+ const all=n=>[...n.childNodes].flatMap(c=>c.nodeType===3?[c]:c.nodeType===1?all(c):[]),text=all(node).find(t=>t.data.includes(words));
+ assert.ok(text,'“'+words+'” stands there');
+ const at=text.data.indexOf(words),fire=type=>text.parentNode.dispatchEvent(Object.assign(new f.win.Event(type,{bubbles:true,cancelable:true}),{button:0,clientX:900,clientY:300}));
+ let ranges=[];
+ f.doc.getSelection=()=>({get isCollapsed(){return !ranges.length;},get rangeCount(){return ranges.length;},getRangeAt:i=>ranges[i],removeAllRanges(){ranges=[];},addRange(r){ranges=[r];}});
+ f.doc.createRange=()=>({setStart(){},setEnd(){},toString:()=>''});
+ fire('pointerdown');
+ ranges=[{startContainer:text,startOffset:at,endContainer:text,endOffset:at+words.length,getClientRects:()=>[{left:850,right:950,top:290,bottom:306,width:100,height:16}],intersectsNode:n=>n.contains(text),toString:()=>words}];
+ fire('mouseup');await new Promise(r=>setTimeout(r,2));await settle();
+ return f.doc.querySelector('.sc-tm');
+}
+const menuLines=menu=>[...menu.querySelectorAll('button')].map(b=>b.getAttribute('data-do'));
+const menuLine=(f,id)=>f.doc.querySelector('.sc-tm [data-do="'+id+'"]');
+
+test('words of an answer selected: the menu the page\'s selection gets, its lines answered in the card, copied, put in the memo and kept as a note, and asked about over the question box',async()=>{
+ const f=fixture();await f.open();
+ const sent=()=>f.requests.filter(r=>r.body).map(r=>r.body.messages),answer=()=>f.panel().querySelector('.sc-ra-msg-assistant .sc-ra-md');
+ f.aiReplies.push('Variant M7 keeps 80 percent (Results, p. 4). A rigid thumb domain holds it together.');
+ typeText(f,'Why M7?');f.press(f.byText('Send'));await settle(30);
+ let menu=await selectWords(f,answer(),'rigid thumb domain');
+ assert.deepEqual(menuLines(menu),['explain','infographic','translate','dict','ask','copy','memo','note']);
+ assert.deepEqual(ReaderAssist.unmarkedButtons(menu),[]);
+ assert.deepEqual([...menu.querySelectorAll('.sc-ra-mi-label')].map(n=>n.textContent),['Explain','Infographic','Translation','Dictionary','Ask about this','Copy','Add to memo','Save as a child note']);
+ assert.deepEqual([...menu.querySelectorAll('kbd')].map(n=>n.textContent),['E','I','T','D','A','⌘C']);
+ f.press(menuLine(f,'copy'));await settle(12);assert.equal(f.copied.at(-1),'rigid thumb domain');assert.match(menu.textContent,/Copied/,'said where the reader looks');
+ f.press(menuLine(f,'memo'));await settle(20);assert.match(f.memoCalls.at(-1).text,/--- AI answer · \d{4}-\d\d-\d\d ---\nrigid thumb domain/);
+ f.press(menuLine(f,'note'));await settle(20);assert.match(f.notes.at(-1).html,/AI answer[\s\S]*rigid thumb domain/);assert.doesNotMatch(f.notes.at(-1).html,/Why M7/,'a part of an answer is not the answer to the question');
+ // 설명 by its key: the words go with where they are from, and no page is claimed for them.
+ menu=await selectWords(f,answer(),'rigid thumb domain');
+ const keydown=(code,more={})=>{const e=Object.assign(new f.win.Event('keydown',{bubbles:true,cancelable:true}),{code,key:code.replace('Key','').toLowerCase()},more);f.doc.dispatchEvent(e);return e;};
+ f.aiReplies.push('A part that does not bend.');assert.equal(keydown('KeyE').defaultPrevented,true);await settle(30);
+ const card=f.doc.querySelector('.sc-ra-inline');assert.equal(card.hidden,false);assert.equal(f.doc.querySelector('.sc-tm'),null);
+ assert.match(sent()[1][0].content,/SELECTED PASSAGE \(the reader selected this in an earlier answer and asks about it\):\n"rigid thumb domain"/);assert.match(sent()[1][0].content,/EXCERPTS:/);
+ assert.match(sent()[1].at(-1).content,/what role it plays in the paper's argument/);
+ assert.match(card.textContent,/A part that does not bend\./);
+ assert.equal(f.sessionOf().data.ex.length,1,'kept with the paper, as an explanation of its words is');
+ // Words of the card: the same menu, and the dictionary knows the sentence they stand in.
+ menu=await selectWords(f,card.querySelector('.sc-ra-inline-answer .sc-ra-md'),'bend');
+ f.aiReplies.push('{"headword":"bend","meanings":["to curve"]}');f.press(menuLine(f,'dict'));await settle(30);
+ assert.match(sent()[2].at(-1).content,/A part that does not bend\./);
+ // 이 부분에 대해 묻기: over the box, with the press that lets it go; then the question goes with it.
+ await selectWords(f,answer(),'rigid thumb domain');f.press(menuLine(f,'ask'));await settle(12);
+ const bar=f.panel().querySelector('.sc-ra-askbar'),quote=bar.querySelector('.sc-ra-quote'),input=bar.querySelector('.sc-ra-input'),send=bar.querySelector('.sc-ra-send');
+ assert.equal(quote.hidden,false);assert.equal(quote.textContent,'“rigid thumb domain”');assert.equal(input.getAttribute('data-placeholder'),'Ask about this part');assert.equal(send.disabled,false,'on its own it is explained');
+ assert.deepEqual(ReaderAssist.unmarkedButtons(bar),[]);
+ f.press(quote.querySelector('button'));await settle();assert.equal(quote.hidden,true);assert.equal(send.disabled,true);assert.equal(input.getAttribute('data-placeholder'),'Ask about this paper');
+ await selectWords(f,answer(),'rigid thumb domain');f.press(menuLine(f,'ask'));await settle(12);
+ f.aiReplies.push('It is bound to the palm (Results, p. 4).');typeText(f,'Where is it?');f.press(send);await settle(30);
+ assert.equal(quote.hidden,true);assert.match(sent()[3][0].content,/in an earlier answer and asks about it\):\n"rigid thumb domain"/);assert.equal(sent()[3].at(-1).content,'Where is it?');
+ assert.equal([...f.panel().querySelectorAll('.sc-ra-msg-user .sc-ra-md')].at(-1).textContent,'“rigid thumb domain”\nWhere is it?');
+ f.stop();
+});
+
+test('words of a general answer go on as general ones: nothing of the paper is sent with them, the card\'s answer is not kept among the paper\'s, and it joins the general conversation',async()=>{
+ const f=fixture();await f.open();
+ const modes=[...f.panel().querySelectorAll('.sc-ra-modes .sc-ra-seg-btn')],pressed=()=>modes.filter(b=>b.getAttribute('aria-pressed')==='true').map(b=>b.textContent),sent=()=>f.requests.filter(r=>r.body).map(r=>r.body.messages);
+ const PAPER=/EXCERPT|SUMMARY OF THE PAPER|Thermostable polymerase evolution|looking at page/;
+ f.press(modes[1]);await settle();f.aiReplies.push('A test kit is a lateral flow assay (see p. 2 of any manual).');
+ typeText(f,'What is a test kit?');f.press(f.byText('Send'));await settle(30);
+ f.press(modes[0]);await settle();
+ const answer=()=>f.panel().querySelector('.sc-ra-msg-assistant .sc-ra-md');
+ await selectWords(f,answer(),'lateral flow assay');f.aiReplies.push('A strip that draws the sample along (p. 3).');f.press(menuLine(f,'explain'));await settle(30);
+ assert.equal(sent().length,2);assert.doesNotMatch(JSON.stringify(sent()[1]),PAPER);
+ assert.match(sent()[1][0].content,/in an earlier answer and asks about it\):\n"lateral flow assay"/);assert.equal(sent()[1].at(-1).content,'Explain the selected passage in plain terms.');
+ const card=f.doc.querySelector('.sc-ra-inline');assert.equal(card.querySelectorAll('.sc-ra-cite').length,0,'its page numbers are not this paper\'s');
+ assert.equal((f.sessionOf().data.ex||[]).length,0);
+ f.press([...card.querySelectorAll('[data-writes="note"]')][0]);await settle(20);assert.match(f.notes.at(-1).html,/AI answer \(general\)/);
+ f.press(f.byText('Send to the panel chat',card)||[...card.querySelectorAll('[data-writes="cache"]')].at(-1));await settle(30);
+ assert.deepEqual(pressed(),['General']);assert.deepEqual(f.sessionOf().data.chat.map(m=>m.mode),['general','general','general','general']);
+ // The infographic and the dictionary say nothing of the paper either.
+ await selectWords(f,answer(),'lateral flow assay');f.press(menuLine(f,'infographic'));await settle(30);assert.doesNotMatch(JSON.stringify(sent()[2]),PAPER);
+ await selectWords(f,answer(),'assay');f.press(menuLine(f,'dict'));await settle(30);assert.doesNotMatch(JSON.stringify(sent()[3]),PAPER);assert.match(sent()[3].at(-1).content,/A test kit is a lateral flow assay/);
+ // Asked about: the switch goes to the conversation the words are from.
+ f.press(modes[0]);await settle();await selectWords(f,answer(),'lateral flow assay');f.press(menuLine(f,'ask'));await settle(12);
+ assert.deepEqual(pressed(),['General']);
+ f.stop();
+});
+
+test('a question about quoted words that is not answered comes back with them; one that waits behind an answer takes them along',async()=>{
+ const f=fixture();await f.open();
+ const bar=f.panel().querySelector('.sc-ra-askbar'),quote=bar.querySelector('.sc-ra-quote'),input=bar.querySelector('.sc-ra-input'),sent=()=>f.requests.filter(r=>r.body).map(r=>r.body.messages),answer=()=>f.panel().querySelector('.sc-ra-msg-assistant .sc-ra-md');
+ f.aiReplies.push('Variant M7 keeps 80 percent.');typeText(f,'Why M7?');f.press(f.byText('Send'));await settle(30);
+ await selectWords(f,answer(),'80 percent');f.press(menuLine(f,'ask'));await settle(12);
+ f.aiReplies.push(()=>Promise.reject(new Error('down')));typeText(f,'Of what?');f.press(bar.querySelector('.sc-ra-send'));await settle(30);
+ assert.equal(input.textContent,'Of what?');assert.equal(quote.hidden,false);assert.equal(quote.textContent,'“80 percent”');
+ // The next one waits behind an answer still being written.
+ let release;f.aiReplies.push(()=>new Promise(r=>{release=()=>r({status:200,response:{choices:[{message:{content:'Of its activity.'}}]}});}),'After heating.');
+ f.press(bar.querySelector('.sc-ra-send'));await settle(10);assert.equal(quote.hidden,true);
+ await selectWords(f,answer(),'Variant M7');f.press(menuLine(f,'ask'));await settle(12);typeText(f,'When?');f.press(f.byText('Send'));await settle(10);
+ assert.equal(quote.hidden,true);release();await settle(60);
+ assert.match(sent().at(-1)[0].content,/asks about it\):\n"Variant M7"/);assert.equal(sent().at(-1).at(-1).content,'When?');
+ f.stop();
+});
+
+test('번역 of the panel\'s words goes to the reader\'s language, and to English when they are in it already; none is offered when that is English too',async()=>{
+ const f=fixture();await f.open();
+ const answer=()=>[...f.panel().querySelectorAll('.sc-ra-msg-assistant .sc-ra-md')].at(-1),prompts=()=>f.requests.filter(r=>r.body).map(r=>r.body.messages[0].content);
+ const ask=async reply=>{f.aiReplies.push(reply);typeText(f,'?');f.press(f.byText('Send'));await settle(30);};
+ await ask('The thumb domain is rigid.');await selectWords(f,answer(),'thumb domain');f.aiReplies.push('엄지 도메인');f.press(menuLine(f,'translate'));await settle(30);
+ assert.match(prompts().at(-1),/Korean/);assert.match(f.doc.querySelector('.sc-ra-inline').textContent,/엄지 도메인/);
+ await ask('엄지 도메인이 단단해서 95 C에서도 모양이 유지됩니다.');await selectWords(f,answer(),'엄지 도메인이 단단해서');f.aiReplies.push('because the thumb domain is rigid');f.press(menuLine(f,'translate'));await settle(30);
+ assert.match(prompts().at(-1),/English/);assert.doesNotMatch(prompts().at(-1),/Korean/);
+ // Read in English: an English text has nothing to translate.
+ f.allPrefs.translateTarget='EN-US';await ask('The thumb domain is rigid.');
+ assert.deepEqual(menuLines(await selectWords(f,answer(),'thumb domain')),['explain','infographic','dict','ask','copy','memo','note']);
+ f.stop();
+});
+
+test('the right button on an answer with nothing selected is about the whole of it, as the AI wrote it',async()=>{
+ const f=fixture();await f.open();
+ f.aiReplies.push('**M7** keeps 80 percent (Results, p. 4).\n\n- It is rigid.\n- It is stable.');typeText(f,'Why M7?');f.press(f.byText('Send'));await settle(30);
+ const bubble=f.panel().querySelector('.sc-ra-msg-assistant'),right=node=>{const e=Object.assign(new f.win.Event('contextmenu',{bubbles:true,cancelable:true}),{button:2,clientX:900,clientY:300});node.dispatchEvent(e);return e.defaultPrevented;};
+ assert.equal(right(bubble.querySelector('li')),true);
+ let menu=f.doc.querySelector('.sc-tm');assert.equal(menu.querySelector('.sc-tm-about').textContent,'The whole answer');assert.deepEqual(menuLines(menu),['infographic','translate','ask','copy','memo','note']);
+ f.press(menuLine(f,'copy'));await settle(12);assert.equal(f.copied.at(-1),'**M7** keeps 80 percent (Results, p. 4).\n\n- It is rigid.\n- It is stable.');
+ f.press(menuLine(f,'note'));await settle(20);assert.match(f.notes.at(-1).html,/Why M7\?/,'with the question it answers');
+ right(f.panel().querySelector('.sc-ra-msg-user .sc-ra-md'));assert.equal(f.doc.querySelector('.sc-tm-about').textContent,'The whole question');
+ // A press on the page, another tab, the panel put away: the menu goes.
+ f.doc.body.dispatchEvent(Object.assign(new f.win.Event('pointerdown',{bubbles:true}),{button:0}));assert.equal(f.doc.querySelector('.sc-tm'),null);
+ right(bubble.querySelector('li'));assert.ok(f.doc.querySelector('.sc-tm'));f.stop();assert.equal(f.doc.querySelector('.sc-tm'),null);
 });
 
 test('the first ▶ says what it is doing: reading the text page by page, then getting ready; a second press meanwhile is the same press',async()=>{
@@ -5975,7 +6163,7 @@ test('a question asked after Zotero reloads the file, before the new file\'s len
   // having had its file open, and what was asked in between is read from the file that opens.
   if(reloads===2){app={pdfDocument:null};f.core._primaryView={_iframeWindow:{document:emptyViewDoc().doc,PDFViewerApplication:app}};await f.sync();await settle(10);assert.ok(s.placesPending);}
   app.pdfDocument=pdfWithText(9,'NEW');
-  await new Promise(r=>setTimeout(r,700));await settle(40);
+  await until(()=>s.placesGone&&/Q1 answer/.test(s.data.chat.at(-1).content));await settle(40);
   const label=reloads+' reload'+(reloads>1?'s':'');
   assert.equal(s.placesGone,1,label+': pages were taken out');
   const last=f.requests.filter(r=>r.body&&r.body.messages).at(-1);
@@ -5988,6 +6176,26 @@ test('a question asked after Zotero reloads the file, before the new file\'s len
   assert.deepEqual(g.sessionOf().data.chat.map(m=>m.role+': '+String(m.content).trim()),['user: Q1 after the reload?','assistant: Q1 answer.'],label+', opened again: the conversation starts from the question asked after the reload');
   g.stop();
  }
+});
+
+test('일반 대화 is not about the file: when a reload took pages out, what was said about the paper goes at the next opening and the general conversation stays; a quote over the box no longer names its page',async()=>{
+ const io=memoryIO(),f=fixture({io});await f.open();
+ f.core._primaryView._iframeWindow.PDFViewerApplication={pdfDocument:pdfWithText(10,'OLD')};await f.sync();
+ const ask=async(q,reply)=>{f.aiReplies.push(reply);typeText(f,q);f.press(f.byText('Send'));await settle(30);},modes=()=>[...f.panel().querySelectorAll('.sc-ra-modes .sc-ra-seg-btn')];
+ await ask('About the paper?','Paper answer.');f.press(modes()[1]);await settle();await ask('About PCR?','General answer.');
+ const s=f.sessionOf();s.quote={text:'some words',page:4,from:'translation'};
+ const stat=io.stat;io.stat=async p=>p==='/lib/ATT.pdf'?{size:2222,lastModified:9}:stat(p);
+ f.core._primaryView={_iframeWindow:{document:emptyViewDoc().doc,PDFViewerApplication:{pdfDocument:pdfWithText(9,'NEW')}}};
+ await f.sync();await until(()=>s.placesGone);await settle(40);
+ assert.equal(s.placesGone,1,'pages were taken out');assert.equal(s.quote.page,null);
+ assert.deepEqual(s.data.chat.map(m=>[m.content.trim(),!!m.prior]),[['About the paper?',true],['Paper answer.',true],['About PCR?',false],['General answer.',false]]);
+ await new Promise(r=>setTimeout(r,900));f.stop();await settle(20);
+ const g=fixture({io,structCache:false});g.core._state.primaryViewStats.pagesCount=9;
+ g.core._primaryView._iframeWindow.PDFViewerApplication={pdfDocument:pdfWithText(9,'NEW')};
+ await g.open();await settle(20);
+ assert.deepEqual(g.sessionOf().data.chat.map(m=>m.mode+' '+m.role+': '+m.content.trim()),['general user: About PCR?','general assistant: General answer.']);
+ assert.equal([...g.panel().querySelectorAll('.sc-ra-modes .sc-ra-seg-btn')][1].getAttribute('aria-pressed'),'true','and the switch as it was left');
+ g.stop();
 });
 
 test('the figure the rail shows goes with the old file\'s lists when Zotero reloads the file: its card and its name in the head go while they are found again, a new file without captions says so alone, and one with the figure shows it at its new page',async()=>{

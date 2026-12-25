@@ -1537,6 +1537,14 @@
       ]
     },
     {
+      "key": "translateKeepTerms",
+      "category": "ai",
+      "label": "전문용어는 영어 그대로",
+      "type": "boolean",
+      "default": true,
+      "description": "AI가 번역할 때 그 분야의 전문용어(현상·장치·물질·방법·모형 이름)를 논문에 적힌 영어 그대로 두고, 나머지 문장은 번역 언어로 옮깁니다. 문단 번역과 제목 번역에 적용됩니다. DeepL과 Translate for Zotero에는 이 지시를 보낼 수 없으므로, 그대로 둘 용어를 아래 ‘번역하지 않을 용어’에 적으세요. 켤 때와 끌 때의 번역은 따로 저장됩니다."
+    },
+    {
       "key": "translateProtect",
       "category": "ai",
       "label": "번역하지 않을 용어",

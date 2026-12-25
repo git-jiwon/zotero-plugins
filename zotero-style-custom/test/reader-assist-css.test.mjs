@@ -207,6 +207,18 @@ test('the answer card and the region layer carry the panel\'s variables, readabl
  assert.match(css,/:where\([^)]*\.sc-ra-inline[^)]*\) button\{/);
 });
 
+test('the menu of selected words: the panel\'s variables and button reset, over whatever its words are in, readable, white and without an edge bar; the words it is for can be selected, a page number among them too',()=>{
+ const own=rules(css),px=v=>Number((/(-?[\d.]+)px/.exec(String(v||''))||[])[1]);
+ const decls=sel=>Object.assign({},...own.filter(r=>r.sel===sel&&!('--sc-card' in r.decls)).map(r=>r.decls));
+ assert.ok(own.some(r=>r.sel==='.sc-tm'&&'--sc-card' in r.decls),'without the variables every colour in it is empty');
+ assert.match(css,/:where\([^)]*\.sc-tm[^)]*\) button\{/);
+ const menu=decls('.sc-tm');assert.equal(menu.position,'fixed');assert.equal(menu.background,'var(--sc-card)');
+ for(const sel of ['.sc-ra','.sc-tc','.sc-ra-inline'])assert.ok(Number(menu['z-index'])>Number(decls(sel)['z-index']),'over '+sel);
+ assert.ok(!Object.keys(menu).some(k=>/^border-(inline-start|left|inline-end|right)$/.test(k)));
+ assert.ok(px(decls('.sc-tm-about')['font-size'])>=11);
+ for(const sel of ['.sc-ra-md','.sc-ra-md .sc-ra-cite','.sc-tc-body','.sc-st-terms'])assert.equal(decls(sel)['user-select'],'text',sel);
+});
+
 test('the tabs go down a 48 px rail of icons, their names in the tooltip, across the strip at the foot an icon over its name; a count on the icon\'s corner; the study tabs use the panel\'s tokens, no black fill, no edge bar, and no class without a rule',()=>{
  const all=rules(css),px=v=>Number((/(-?[\d.]+)px/.exec(String(v||''))||[])[1]);
  const declsOf=sel=>Object.assign({},...all.filter(r=>r.sel===sel).map(r=>r.decls)),decl=(sel,prop)=>declsOf(sel)[prop];
@@ -340,7 +352,7 @@ const ACCENTS={light:{'--accent-green':'#39bf68','--accent-orange':'#ff794c','--
 test('a caption\'s panels in the column: a box a panel, on lines of its own, on a soft tint of Zotero\'s accent colours over the sheet, its letters in bold; the text and the letters keep 4.5:1 on every tint in both themes; no edge bar; the halves of a legend drawn as one (written on a notepad: one sheet with a hairline all round, the title over a double rule, every line on a ruled line, the letters in bold hung in the margin, no tints)',()=>{
  const own=rules(css),decls=sel=>own.filter(r=>r.sel===sel).reduce((a,r)=>Object.assign(a,r.decls),{}),px=v=>Number((/(-?[\d.]+)px/.exec(String(v||''))||[])[1]);
  // The sheet: a hairline all round and no edge drawn apart (no bar), soft corners, the column's own white or dark.
- const sheet=decls('.sc-tc-p[data-panels]');
+ const sheet=decls('.sc-tc-p[data-sheet]');
  assert.equal(sheet.border,'1px solid var(--sc-hair)','a hairline all round');
  assert.ok(!Object.keys(sheet).some(k=>/^border-(left|right|inline|block|top|bottom)/.test(k)),'no edge drawn apart from the others');
  assert.ok(px(sheet['border-radius'])>=8,'soft corners');assert.equal(sheet.background,'var(--sc-card)');
@@ -348,18 +360,23 @@ test('a caption\'s panels in the column: a box a panel, on lines of its own, on 
  // Every line of a panel on a ruled line: a 1px rule at the foot of a tile one line tall, the caption's own line-height.
  const box=decls('.sc-tc-panel'),lh=decls('.sc-tc-p[data-type="caption"]')['line-height'];
  assert.equal(box.display,'block');assert.equal(decls('.sc-tc-cap-lead').display,'block');
+ assert.equal(decls('.sc-tc-cap-rest').background,box.background,'a caption without panels is written on the same lines');
  const tile=/^linear-gradient\(to top,var\(--sc-np-rule\) 1px,transparent 1px\) 0 (-?[\d.]+)em\/100% ([\d.]+)em repeat-y$/.exec(box.background);
  assert.ok(tile,'ruled lines: '+box.background);
  assert.equal(tile[2],lh,'a rule a line apart');
  assert.ok(Number(tile[1])<0&&Number(tile[1])>-0.5,'each rule just under the words of its line');
  assert.ok(!Object.keys(box).some(k=>/^border/.test(k)),'no box of its own');
  // The letters hung in the margin: a panel's first line starts a gutter to the left, and its letters fill the gutter.
- assert.equal(box['padding-inline-start'],'var(--sc-np-gutter,1.9em)');assert.equal(box['text-indent'],'calc(-1 * var(--sc-np-gutter,1.9em))');
- const pl=decls('.sc-tc-pl');
- assert.equal(pl['font-weight'],'700');assert.equal(pl.display,'inline-block');assert.equal(pl['min-width'],'var(--sc-np-gutter,1.9em)');assert.equal(pl['text-indent'],'0');
+ assert.ok(sheet['--sc-np-gutter']);
+ assert.equal(box['padding-inline-start'],'var(--sc-np-gutter)');assert.equal(box['text-indent'],'calc(-1 * var(--sc-np-gutter))');
+ const pl=decls('.sc-tc-pl'),margin=decls('.sc-tc-panel[data-mark]::before');
+ assert.equal(pl['font-weight'],'700');assert.equal(pl.display,'inline-block');assert.equal(pl['min-width'],'var(--sc-np-gutter)');assert.equal(pl['text-indent'],'0');
+ // A panel whose words do not begin with its letters has them drawn in the margin, not written into its words.
+ assert.equal(margin.content,'attr(data-mark)');for(const k of ['display','min-width','font-weight','color','text-indent'])assert.equal(margin[k],pl[k],k);
  assert.equal(decls('.sc-tc-p[data-carry]>.sc-tc-panel:first-child')['text-indent'],'0','the words that go on with a panel start where its lines do');
  assert.equal(decls('.sc-tc-cap-title')['font-weight'],'650');
- assert.equal(decls('.sc-tc-p[data-panels]>.sc-tc-cap-lead')['border-bottom'],'3px double var(--sc-np-head)','the head over a double rule');
+ assert.equal(decls('.sc-tc-cap-lead')['border-bottom'],'3px double var(--sc-np-head)','the head over a double rule');
+ assert.equal(decls('.sc-tc-cap-lead:last-child').border,'0','a title with nothing under it has no rule');
  // A legend Zotero cut in two is one sheet: no seam where its halves meet.
  const end=decls('.sc-tc-p[data-goes-on]');
  for(const k of ['margin-bottom','padding-bottom','border-bottom','border-end-start-radius','border-end-end-radius'])assert.equal(end[k],'0',k);

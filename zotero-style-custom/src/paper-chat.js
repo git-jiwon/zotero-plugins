@@ -373,6 +373,12 @@ Do not invent numbers, results or citations; every page you cite must be one of 
  function chatSystemPrompt(language='Korean'){
   return `You answer questions about ONE paper for the researcher reading it. Answer only from the excerpts supplied below (each starts with [E#] (Section, p. N)) and the summary. After each claim cite where it comes from as (Section, p. N), copying the section and page from the excerpt. If the excerpts do not answer the question, say plainly that the paper, as far as supplied, does not say, and suggest where to look; never fill the gap from general knowledge without labelling it "(general knowledge, not from this paper)". Quote numbers exactly. Answer in ${language}; keep it short unless asked for detail.${termsRule(language)} End with one last line "${FOLLOW_UPS} first question | second question": two short follow-up questions, in ${language}, that this paper can answer and that the researcher would plausibly ask next.`;
  }
+ /* 일반 대화: a question about anything, asked beside the paper and not about it. Nothing of the paper goes with it, and
+    the rules name none, so the answer is about the question alone. No summary is made with it: not in PROMPT_REVISION. */
+ function generalSystemPrompt(language='Korean'){
+  const terms=/^english$/i.test(String(language))?'':` Keep technical terms, gene, protein, species, strain and chemical names, method names, units and abbreviations in English; write the rest in ${language}.`;
+  return `You are a knowledgeable assistant talking with a researcher. Answer the question itself, on whatever subject it is, from what you know. No document comes with this conversation: never say what one does or does not contain, and cite no pages. Say so when you are unsure or when the facts may have changed since, and never invent a source, a citation or a number. Answer in ${language}; keep it short unless asked for detail.${terms} End with one last line "${FOLLOW_UPS} first question | second question": two short follow-up questions, in ${language}, on the same subject, that the researcher would plausibly ask next.`;
+ }
  /* The answer and its suggested follow-ups, apart. While the answer streams, a last line that is only the start
     of the marker ("FOLLOW-") is held back, so the marker never flickers into view. */
  function splitFollowUps(text){
@@ -413,15 +419,29 @@ Do not invent numbers, results or citations; every page you cite must be one of 
  /* `passage` is text the reader selected in the PDF ({text, page}): it is quoted to the model and steers retrieval.
     Earlier turns are kept newest first inside HISTORY_CHARS, so a long conversation does not grow every request. */
  const HISTORY_CHARS=9000,PASSAGE_CHARS=2500;
- function chatMessages({question,history=[],chunks=[],summary='',language='Korean',viewing={},mine=null,forcePage=false,intent=null,turns=HISTORY_TURNS,k=TOP_CHUNKS,passage=null,library=''}){
+ function recentTurns(history,turns){
   const kept=[];let used=0;
-  for(const m of history.filter(m=>m&&(m.role==='user'||m.role==='assistant')&&clean(m.content)&&!m.error).slice(-turns*2).reverse()){
+  for(const m of (history||[]).filter(m=>m&&(m.role==='user'||m.role==='assistant')&&clean(m.content)&&!m.error).slice(-turns*2).reverse()){
    const content=(m.role==='assistant'?splitFollowUps(m.content).body:String(m.content)).slice(0,kept.length<2?4000:1800);
    if(kept.length&&used+content.length>HISTORY_CHARS)break;
    kept.unshift({role:m.role,content});used+=content.length;
   }
   if(kept.length&&kept[0].role==='assistant')kept.shift();
-  const quoted=passage&&clean(passage.text)?clean(passage.text).slice(0,PASSAGE_CHARS):'';
+  return kept;
+ }
+ const quoteOf=passage=>passage&&clean(passage.text)?clean(passage.text).slice(0,PASSAGE_CHARS):'';
+ // Where the passage was selected: on a page, or (`from`) in what the panel shows.
+ const PASSAGE_FROM={answer:'in an earlier answer',question:'in an earlier question',summary:'in the summary',panel:'in an earlier explanation',translation:'in the translation'};
+ const passageFrom=(passage,page)=>{const from=PASSAGE_FROM[passage.from];return !from?'on p. '+(page||'?'):passage.from==='translation'&&page?from+' of p. '+page:from;};
+ const passageBlock=(passage,page)=>`SELECTED PASSAGE (the reader selected this ${passageFrom(passage,page)} and asks about it):\n"${quoteOf(passage)}"`;
+ /* The messages of a general question: its own rules, the turns of the general conversation, and the question. */
+ function generalMessages({question,history=[],language='Korean',turns=HISTORY_TURNS,passage=null}){
+  const parts=[generalSystemPrompt(language)];
+  if(quoteOf(passage))parts.push(passageBlock({...passage,from:PASSAGE_FROM[passage.from]?passage.from:'panel'}));
+  return {messages:[{role:'system',content:parts.join('\n\n')},...recentTurns(history,turns),{role:'user',content:String(question)}],picked:[]};
+ }
+ function chatMessages({question,history=[],chunks=[],summary='',language='Korean',viewing={},mine=null,forcePage=false,intent=null,turns=HISTORY_TURNS,k=TOP_CHUNKS,passage=null,library=''}){
+  const kept=recentTurns(history,turns),quoted=quoteOf(passage);
   const lastAsked=[...history].reverse().find(m=>m&&m.role==='user'&&clean(m.content)&&!m.error);
   // A quick prompt says what it is about; a typed question may lean on the one before it.
   const context=[quoted,!intent&&!forcePage&&lastAsked?String(lastAsked.content):''].filter(Boolean).join(' ');
@@ -430,7 +450,7 @@ Do not invent numbers, results or citations; every page you cite must be one of 
   const picked=rank(chunks,question+(mine?' '+(mine.tags||[]).join(' '):''),{k,page,sectionIndex:Number.isInteger(viewing.sectionIndex)?viewing.sectionIndex:-1,forcePage,intent,context,contextWeight:quoted?0.8:0.5,carry:lastAnswer?lastAnswer.picked:[]});
   const parts=[chatSystemPrompt(language)];
   if(viewing.page)parts.push(`The reader is looking at page ${viewing.page}${viewing.section?' ('+viewing.section+')':''}.`);
-  if(quoted)parts.push(`SELECTED PASSAGE (the reader selected this on p. ${page||'?'} and asks about it):\n"${quoted}"`);
+  if(quoted)parts.push(passageBlock(passage,page));
   if(clean(summary))parts.push('SUMMARY OF THE PAPER (generated earlier):\n'+splitFollowUps(summary).body.slice(0,3000));
   parts.push('EXCERPTS:\n'+(picked.length?picked.map(excerpt).join('\n\n'):'(none matched)'));
   if(mine&&(clean(mine.memo)||(mine.tags||[]).length))parts.push('THE USER\'S OWN NOTES ON THIS PAPER (not part of the paper):\nTags: '+(mine.tags||[]).join(', ')+'\nMemo: '+clean(mine.memo).slice(0,2000));
@@ -529,6 +549,6 @@ Do not invent numbers, results or citations; every page you cite must be one of 
   if(source||date)out.push('<p><em>'+escHTML([source,date].filter(Boolean).join(' · '))+'</em></p>');
   return '<div>'+out.join('')+'</div>';
  }
- const api={figureRefs,runsOf,PASSAGE,REGION,PROMPT_REVISION,libraryBlock,splitFollowUps,quantScore,HISTORY_CHARS,LANG_HEADINGS,noteHTML,tokenize,stem,expandQuery,partsOf,buildChunks,captionPieces,sectionAtPage,rank,summaryInput,summaryPrompt,chatSystemPrompt,quickPrompt,chatMessages,linkCitations,streamReader,isEventStream,QUICK,SUMMARY_BUDGET,TOP_CHUNKS,HISTORY_TURNS,excerpt};
+ const api={figureRefs,runsOf,PASSAGE,REGION,PROMPT_REVISION,libraryBlock,splitFollowUps,quantScore,HISTORY_CHARS,LANG_HEADINGS,noteHTML,tokenize,stem,expandQuery,partsOf,buildChunks,captionPieces,sectionAtPage,rank,summaryInput,summaryPrompt,chatSystemPrompt,generalSystemPrompt,quickPrompt,chatMessages,generalMessages,linkCitations,streamReader,isEventStream,QUICK,SUMMARY_BUDGET,TOP_CHUNKS,HISTORY_TURNS,excerpt};
  root.CustomStylePaperChat=api;if(typeof module!=='undefined'&&module.exports)module.exports=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

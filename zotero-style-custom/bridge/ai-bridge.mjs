@@ -42,7 +42,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
-const VERSION = '1.6.0';
+const VERSION = '1.6.1';
 const HOME = os.homedir();
 const WIN = process.platform === 'win32';
 const MAC = process.platform === 'darwin';
@@ -183,13 +183,27 @@ function loadConfig() {
   config0 = out;
   return out;
 }
-/* Written once the bridge listens, so what the plugin reads here is where the bridge answers. */
+/* Written once the bridge listens, so what the plugin reads here is where the bridge answers; not when it says so
+   already. Windows refuses (EPERM) to put a file in the place of one that is being read just then, by the plugin, by the
+   installer waiting for the port or by a virus scanner: the bridge answers meanwhile, and tries again until it may. */
+let wanted = '', writing = null;
 function saveConfig(config) {
   config.providers = providers();
-  const tmp = CONFIG + '.' + process.pid + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(config, null, 2) + '\n', {mode: 0o600});
-  fs.renameSync(tmp, CONFIG);
-  fs.chmodSync(CONFIG, 0o600);
+  wanted = JSON.stringify(config, null, 2) + '\n';
+  return writing || (writing = writeConfig().finally(() => { writing = null; }));
+}
+async function writeConfig(tries = 60) {
+  const tmp = CONFIG + '.' + process.pid + '.tmp', now = () => { try { return fs.readFileSync(CONFIG, 'utf8'); } catch (_) { return ''; } };
+  for (let i = 1; ; i++) {
+    try {
+      if (now() !== wanted) { fs.writeFileSync(tmp, wanted, {mode: 0o600}); fs.renameSync(tmp, CONFIG); }
+      fs.chmodSync(CONFIG, 0o600);
+      return true;
+    } catch (error) {
+      if (i >= tries) { log({event: 'config-error', code: error.code}); try { fs.unlinkSync(tmp); } catch (_) {} return false; }
+    }
+    await new Promise(resolve => setTimeout(resolve, Math.min(1000, 25 * i)));
+  }
 }
 /* Which install a bridge belongs to, for another one to ask at /health: made from the token, and tells nothing of it. */
 const bridgeID = token => crypto.createHash('sha256').update('style-custom-bridge:' + token).digest('hex').slice(0, 16);
@@ -815,7 +829,7 @@ async function handle(req, res, config, started, meta) {
   if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host) || (/:\d+$/.test(host) && Number(host.split(':').pop()) !== config.port)) { meta.status = 403; return fail(res, 403, 'Host not allowed', 'forbidden'); }
   if (meta.origin === 'web') { meta.status = 403; return fail(res, 403, 'Browser requests are not allowed', 'forbidden'); }
   // A tool found or gone since bridge.json was written is told there too.
-  if (providers().join() !== config.providers.join()) { try { saveConfig(config); } catch (error) { config.providers = providers(); log({event: 'config-error', code: error.code}); } }
+  if (providers().join() !== config.providers.join()) saveConfig(config);
   if (req.method === 'GET' && meta.path === '/health') { meta.status = 200; return sendJSON(res, 200, {ok: true, version: VERSION, providers: providers(), id: bridgeID(config.token)}); }
   const auth = String(req.headers.authorization || '');
   const given = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
@@ -892,16 +906,16 @@ function main() {
   server.requestTimeout = 0;          // long answers; the per-child inactivity timer is the limit
   server.headersTimeout = 30000;
   server.keepAliveTimeout = 5000;
-  const failed = error => { log({event: 'listen-error', code: error.code, port: config.port}); process.exitCode = 1; setTimeout(() => process.exit(1), 2000); };
+  const failed = event => error => { log({event, code: error.code, port: config.port}); process.exitCode = 1; setTimeout(() => process.exit(1), 2000); };
   listenOn(server, config, {fixed: askedPort() > 0}).then(() => {
-    server.on('error', failed);
+    server.on('error', failed('listen-error'));
     saveConfig(config);
     log({event: 'start', version: VERSION, port: config.port, providers: providers().join('+') || 'none', node: process.version});
     // Load the voices now, so the first sentence a reader asks for is not also the one that waits for the model.
     speechModule().then(async s => { if (!s) return null; const models = await s.engine.list(); await s.engine.warm(); return models; })
       .then(models => models && log({event: 'voices-ready', models: models.map(m => m.id + ':' + m.voices.length).join('+')}))
       .catch(error => log({event: 'voices-error', error: String(error && error.message || error).slice(0, 60)}));
-  }).catch(failed);
+  }, failed('listen-error')).catch(failed('start-error'));
   const stop = () => { server.close(); setTimeout(() => process.exit(0), 500).unref(); };
   process.on('SIGTERM', stop); process.on('SIGINT', stop);
 }

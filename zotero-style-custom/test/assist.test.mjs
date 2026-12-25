@@ -125,6 +125,21 @@ test('R19 translateParagraphs names the reader\'s protected terms in both the ba
  assert.match(JSON.parse(h.requests[0].options.body).messages[0].content,/"Notch", "sonic hedgehog"/);
  assert.match(JSON.parse(h.requests[1].options.body).messages[0].content,/untranslated: "Notch"/);
 });
+test('a translation is told to keep the technical terms in English when asked, never into English, and always to leave a figure\'s panel letters where they are; a title follows the setting',async()=>{
+ const h=harness();
+ h.respond(options=>{const user=JSON.parse(options.body).messages[1].content;return {status:200,response:{choices:[{message:{content:/^\[/.test(user)?JSON.stringify(JSON.parse(user).map(p=>p.text)):'x'}}]}};});
+ const said=async(texts,options)=>{const at=h.requests.length;await h.api.translateParagraphs(texts,options);return JSON.parse(h.requests[at].options.body).messages[0].content;};
+ for(const texts of [['One.'],['One.','Two.']]){
+  const on=await said(texts,{language:'Korean',terms:true}),off=await said(texts,{language:'Korean'});
+  assert.match(on,/Keep the technical terms of the paper's field in English/);assert.match(on,/Put no Korean rendering beside them/);
+  assert.doesNotMatch(off,/technical terms/);
+  for(const text of [on,off])assert.match(text,/Keep the letters that name a figure's panels/);
+  assert.doesNotMatch(await said(texts,{language:'English',terms:true}),/technical terms/,'nothing to keep');
+ }
+ const title=async()=>{const at=h.requests.length;await h.api.run('translate',{title:'Contact electrification'},{language:'Korean'});return JSON.parse(h.requests[at].options.body).messages[0].content;};
+ assert.match(await title(),/^Translate the supplied title into Korean\..*technical terms.*Return only the translation\.$/);
+ h.prefs.translateKeepTerms=false;assert.doesNotMatch(await title(),/technical terms/);
+});
 test('available() says whether an endpoint and model are set, without calling anything',()=>{
  assert.equal(harness().api.available(),true);assert.equal(harness({aiModel:''}).api.available(),false);
 });

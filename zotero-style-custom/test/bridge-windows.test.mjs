@@ -260,10 +260,18 @@ test('Claude Code keeps the two of its own names that are the person\'s: Git Bas
   assert.deepEqual(B.cleanEnv({...from, CLAUDECODE: '1'}), {PATH: '/bin', CLAUDE_CODE_GIT_BASH_PATH: 'D:\\Git\\bin\\bash.exe', CODEX_HOME: '/c'});
 });
 
+/* A port held by `server`, above every number `fetch` refuses to call (4190, 5060, 6000, 6665 to 6669, 10080 and others):
+   the bridge moves on from it to the next ones, where these tests ask it. */
+async function hold(server) {
+  for (;;) {
+    const port = 20000 + Math.floor(Math.random() * 40000);
+    if (await new Promise(resolve => { server.once('error', () => resolve(false)).listen(port, '127.0.0.1', () => resolve(true)); })) { server.removeAllListeners('error'); return port; }
+  }
+}
+
 test('a port that is taken, or that Windows keeps, moves the bridge to the next free one; the same install already there, or a port asked for by name, does not', async () => {
   const http = await import('node:http'), taken = http.createServer((req, res) => res.end('not a bridge')), servers = [taken];
-  await new Promise(resolve => taken.listen(0, '127.0.0.1', resolve));
-  const {port} = taken.address(), server = () => { const made = http.createServer(); servers.push(made); return made; };
+  const port = await hold(taken), server = () => { const made = http.createServer(); servers.push(made); return made; };
   try {
     const config = {port, token: 't'.repeat(43)}, moved = await B.listenOn(server(), config);
     assert.ok(moved > port && moved < port + 40);assert.equal(config.port, moved, 'and bridge.json will say so');
@@ -280,8 +288,7 @@ test('a port that is taken, or that Windows keeps, moves the bridge to the next 
 test('bridge.json is written once the bridge listens, with the port it got, and /health says which install answers without telling the token', {timeout: 40000}, async () => {
   const net = await import('node:net'), {spawn} = await import('node:child_process');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bridge-port-')), other = net.createServer(socket => socket.on('error', () => {}).end('HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n'));
-  await new Promise(resolve => other.listen(0, '127.0.0.1', resolve));
-  const {port} = other.address(), token = 'a'.repeat(43), file = path.join(dir, 'bridge.json');
+  const port = await hold(other), token = 'a'.repeat(43), file = path.join(dir, 'bridge.json');
   fs.writeFileSync(file, JSON.stringify({port, token, audioOut: '/audio'}));
   const env = {...process.env, STYLE_CUSTOM_BRIDGE_DIR: dir, STYLE_CUSTOM_BRIDGE_LOG: path.join(dir, 'bridge.log'), CLAUDE_BIN: path.join(dir, 'none.exe'), CODEX_BIN: path.join(dir, 'none.exe')};
   delete env.STYLE_CUSTOM_BRIDGE_PORT;
@@ -295,6 +302,34 @@ test('bridge.json is written once the bridge listens, with the port it got, and 
     assert.equal(config.token, token);assert.equal(config.audioOut, '/audio');assert.equal(config.version, health.version);
     assert.match(health.id, /^[0-9a-f]{16}$/);assert.doesNotMatch(JSON.stringify(health), /aaaa/);
   } finally { child.kill(); await exited; other.close(); fs.rmSync(dir, {recursive: true, force: true}); }
+});
+
+test('bridge.json being read by another program while the bridge starts does not stop it: it answers, and writes the file when it is let go; a file that says it all already is left as it is', {timeout: 40000}, async () => {
+  const net = await import('node:net'), {spawn} = await import('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bridge-held-')), file = path.join(dir, 'bridge.json'), token = 'h'.repeat(43), free = net.createServer(), port = await hold(free);
+  await new Promise(resolve => free.close(resolve));
+  const env = {...process.env, STYLE_CUSTOM_BRIDGE_DIR: dir, STYLE_CUSTOM_BRIDGE_LOG: path.join(dir, 'bridge.log'), CLAUDE_BIN: path.join(dir, 'none.exe'), CODEX_BIN: path.join(dir, 'none.exe')};
+  delete env.STYLE_CUSTOM_BRIDGE_PORT;
+  const until = async (what, ms = 15000) => { for (const end = Date.now() + ms; Date.now() < end; await new Promise(resolve => setTimeout(resolve, 40))) { const got = await what(); if (got) return got; } return null; };
+  const health = () => fetch(`http://127.0.0.1:${port}/health`).then(answer => answer.json(), () => null), said = () => JSON.parse(fs.readFileSync(file, 'utf8'));
+  const start = () => { const child = spawn(process.execPath, [fileURLToPath(new URL('../bridge/ai-bridge.mjs', import.meta.url))], {env, stdio: 'ignore', windowsHide: true}), gone = new Promise(resolve => child.once('exit', resolve)); return () => { child.kill(); return gone; }; };
+  let held = null, stop = null;
+  try {
+    fs.writeFileSync(file, JSON.stringify({port, token, version: '1.0.0'}));held = fs.openSync(file, 'r');
+    stop = start();
+    assert.ok(await until(health), 'it answers with the file held');
+    await new Promise(resolve => setTimeout(resolve, 2300));   // past the two seconds a start that failed takes to leave
+    const answer = await health();assert.ok(answer, 'and goes on answering');
+    fs.closeSync(held);held = null;
+    assert.ok(await until(() => said().version === answer.version), 'written once it is let go');
+    assert.deepEqual({port: said().port, token: said().token}, {port, token});
+    assert.deepEqual(fs.readdirSync(dir).filter(name => /\.tmp$/.test(name)), []);
+    assert.doesNotMatch(fs.readFileSync(path.join(dir, 'bridge.log'), 'utf8'), /-error/);
+    // Started again with nothing changed: nobody's reading is disturbed.
+    await stop();const before = fs.statSync(file).mtimeMs;
+    stop = start();assert.ok(await until(health));await new Promise(resolve => setTimeout(resolve, 150));
+    assert.equal(fs.statSync(file).mtimeMs, before);
+  } finally { if (held !== null) fs.closeSync(held); if (stop) await stop(); fs.rmSync(dir, {recursive: true, force: true}); }
 });
 
 test('the encoder of an audiobook is looked for when a bake gets to it, so an ffmpeg installed since is used', async () => {

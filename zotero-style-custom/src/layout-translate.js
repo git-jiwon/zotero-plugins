@@ -469,6 +469,8 @@
   const probe=session=>{try{return typeof ctx.isProbe==='function'?!!ctx.isProbe(session):!!(session&&(session.noSave||session.probing));}catch(_){return true;}};
   const serviceOf=session=>{try{return typeof ctx.layoutService==='function'?ctx.layoutService(session)||null:null;}catch(e){log(e);return null;}};
   // The language the service translates into now ('KO', 'EN-US' ...); '' when it cannot say.
+  // What makes other texts of the same translator: the language, and whether the AI keeps the technical terms in English.
+  const wantsOf=session=>{let terms=false;try{const s=serviceOf(session);terms=!!(s&&typeof s.keepsTerms==='function'&&s.keepsTerms());}catch(_){}return targetCode(session)+(terms?'|terms':'');};
   const targetCode=session=>{try{const s=serviceOf(session),c=s&&typeof s.target==='function'?s.target():null;return c&&c.code?String(c.code):'';}catch(_){return '';}};
   const core=session=>{try{return W(ctx.coreOf(session.reader))||null;}catch(_){return null;}};
   const viewOf=(session,which)=>{try{return ctx.viewOf(session.reader,which)||null;}catch(_){return null;}};
@@ -862,12 +864,14 @@
    const text=units.length&&units.every(u=>st.texts.has(u.key))?t('번역 완료'):'';
    if(text!==st.idle){st.idle=text;emit(session,st);}
   }
-  function takeBatch(st){
-   const units=[],seen=new Set();let page=null;
+  function takeBatch(session,st){
+   const units=[],seen=new Set(),up=st.mode==='column'&&captionsUp(session);let page=null;
    for(let q=st.queue.length-1;q>=0&&units.length<CAP;q--){
     const n=st.queue[q],todo=(st.byPage.get(n-1)||[]).filter(u=>!st.texts.has(u.key)&&!st.failed.has(u.key)&&!seen.has(u.key));
     if(!todo.length){st.queue.splice(q,1);continue;}
     if(page===null)page=n;
+    // Captions the column shows first come first.
+    if(up)todo.sort((a,b)=>Number(b.type==='caption')-Number(a.type==='caption'));
     for(const u of todo){if(units.length>=CAP)break;units.push(u);seen.add(u.key);}
    }
    return units.length?{page,units}:null;
@@ -875,7 +879,7 @@
   // One run at a time; each paragraph is painted the moment it comes back.
   async function pump(session,st){
    if(st.run||!canSend(session,st))return;
-   const batch=takeBatch(st);
+   const batch=takeBatch(session,st);
    if(!batch){
     // 모든 페이지 (the column): the next page with a paragraph still to translate, one page a batch.
     const next=st.mode==='column'&&st.all?nextAll(st,pageCount(st.recs[st.target])):0;
@@ -1365,6 +1369,8 @@
   const columnBody=session=>{try{return typeof ctx.columnBody==='function'?ctx.columnBody(session)||null:null;}catch(_){return null;}};
   // Whether the page the reader stays on is translated without a press (the column's 머문 쪽 자동 번역, on unless turned off).
   const columnAuto=session=>{try{return typeof ctx.columnAuto==='function'?ctx.columnAuto(session)!==false:true;}catch(_){return true;}};
+  // Whether the column shows the captions of the page before its text (the column's 그림·표 캡션 맨 위로, off unless turned on).
+  const captionsUp=session=>{try{return typeof ctx.columnCaptions==='function'&&ctx.columnCaptions(session)===true;}catch(_){return false;}};
   // The page the reader is on, from 0: the page number pdf.js shows in Zotero's toolbar.
   function pageNow(rec){
    try{const n=Number(rec.pv.currentPageNumber);if(Number.isInteger(n)&&n>=1)return n-1;}catch(_){}
@@ -1410,7 +1416,23 @@
    const c=st.col;if(!c||c.frame)return;
    c.frame=frame(st,hostWin(session),()=>{if(st.col!==c)return;c.frame=null;paintColumn(session,st);});
   }
-  /* The page's paragraphs in reading order: a translation as its sentences, a paragraph on its way as grey lines, one
+  /* The paragraphs of a page as the column shows them: {units, plans, up}. In reading order, or with the captions of the
+     figures and tables first (captionsUp), each with the block that goes on from it: a reader of the text alone finds
+     them at the top. `plans`: the panels each caption names (capPlan), by unit. `up`: how many of the units are captions put first. */
+  function columnUnits(session,st,index){
+   const units=st.byPage.get(index)||[],plans=new Map();let cap=null;
+   for(const u of units){
+    // A caption's panels, as its original names them (and the caption right before it, which it may go on).
+    let plan=null;if(u.type==='caption')try{plan=capPlan(u,cap);}catch(e){log(e);}
+    if(plan)plans.set(u.key,plan);
+    cap=plan;
+   }
+   if(!captionsUp(session))return {units,plans,up:0};
+   const lifted=new Set();
+   for(const u of units){const p=plans.get(u.key);if(p&&(p.label||(p.from&&lifted.has(p.from))))lifted.add(u.key);}
+   return {units:units.filter(u=>lifted.has(u.key)).concat(units.filter(u=>!lifted.has(u.key))),plans,up:lifted.size};
+  }
+  /* The page's paragraphs: a translation as its sentences, a paragraph on its way as grey lines, one
      not asked for (or that failed) as its original, greyed. A heading stays a heading. The words the column was
      scrolled to stay in place while translations come in; another page starts at its top. */
   function paintColumn(session,st){
@@ -1418,16 +1440,15 @@
    const body=c.body,doc=body.ownerDocument;if(!doc)return;
    const index=pageNow(rec),turned=index!==c.page,keep=turned?0:Number(body.scrollTop)||0;
    clearLink(st);
-   const units=st.byPage.get(index)||[],targets=targetsOf(session),auto=(columnAuto(session)||st.all)&&!st.halted&&!st.stopped;
-   const out=[];let todo=0,cap=null;
+   const {units,plans,up}=columnUnits(session,st,index),targets=targetsOf(session),auto=(columnAuto(session)||st.all)&&!st.halted&&!st.stopped;
+   const out=[];let todo=0;
    for(const u of units){
     const text=st.texts.get(u.key),node=make(doc,u.type==='heading'?'h3':'p','sc-tc-p');
     node.setAttribute('data-unit',u.key);node.setAttribute('data-type',String(u.type||'paragraph'));
     const pages=[...(st.pagesOf.get(u.key)||[])];
     if(pages.length&&Math.min(...pages)<index)node.setAttribute('data-cont','true');
-    // A caption's panels, as its original names them (and the caption right before it, which it may go on).
-    let plan=null;if(u.type==='caption')try{plan=capPlan(u,cap);}catch(e){log(e);}
-    cap=plan;
+    const plan=plans.get(u.key)||null;
+    if(up&&out.length===up-1&&units.length>up)node.setAttribute('data-up','last');
     if(text){
      node.setAttribute('data-state','done');if(st.lang)node.setAttribute('lang',st.lang);
      try{fillUnit(st,u,node,text,targets,plan);}catch(e){log(e);node.textContent=text;}
@@ -1460,17 +1481,16 @@
    try{body.scrollTop=keep;}catch(_){}
    if(turned)emit(session,st);
   }
-  /* A paragraph's translation, sentence by sentence (.sc-tc-s, data-s its index), its links inside them. A
-     caption that names its panels is cut into boxes, the words before the first panel (its title in bold) and a box a
-     panel (.sc-tc-panel, its letters in bold, written on a notepad's ruled lines, reader-assist.css); a
-     sentence that runs from one box into the next is put in both, its parts keeping its index. */
+  /* A paragraph's translation, sentence by sentence (.sc-tc-s, data-s its index), its links inside them. A caption is
+     cut into boxes (capBoxes), a panel of it to a box; a sentence that runs from one box into the next is put in both,
+     its parts keeping its index. */
   function fillUnit(st,u,node,text,targets,plan=null){
    const doc=node.ownerDocument,tr=transOf(st,u),spans=tr?tr.spans:[[0,text.length]];
    const found=st.cites.get(u.key),cites=found&&found.text===text?found.spans:[];
    const figs=figSpans(st,u,text,targets).filter(f=>!cites.some(c=>c.start<f.end&&f.start<c.end));
    const links=cites.map(c=>({...c,kind:'cite'})).concat(figs.map(f=>({...f,kind:'fig'}))).sort((a,b)=>a.start-b.start);
    const lay=capLayout(plan,text),boxes=lay?capBoxes(doc,node,text,lay):[{start:0,end:text.length,el:node}];
-   const letters=lay?lay.cuts.filter(c=>!links.some(x=>x.start<c.mark&&c.at<x.end)).map(c=>({start:c.at,end:c.mark,kind:'letter'})):[];
+   const letters=lay?lay.letters.filter(c=>!links.some(x=>x.start<c.end&&c.start<x.end)):[];
    const marks=letters.length?links.concat(letters).sort((a,b)=>a.start-b.start):links;
    // The words from a to b, in the boxes they fall in: as the parts of sentence j, or (j null) as the words between two.
    const put=(a,b,j)=>{
@@ -1482,7 +1502,7 @@
      for(const x of marks){
       const l=Math.max(lo,x.start),h=Math.min(hi,x.end);if(h<=l||l<k)continue;
       if(l>k)s.appendChild(doc.createTextNode(text.slice(k,l)));
-      if(x.kind==='letter')make(doc,'b','sc-tc-pl',s).textContent=text.slice(l,h);
+      if(x.kind==='letter')make(doc,'b',x.hung?'sc-tc-pl':'sc-tc-pm',s).textContent=text.slice(l,h);
       else{
        const link=make(doc,'span','sc-tc-ref',s);link.textContent=text.slice(l,h);link.setAttribute('role','link');link.setAttribute('tabindex','-1');
        linkAttrs(link,x,targets);
@@ -1495,49 +1515,65 @@
    let at=0;
    spans.forEach(([a,b],j)=>{put(at,a,null);put(a,b,tr?j:-1);at=b;});
    put(at,text.length,null);
-   if(lay){node.setAttribute('data-panels',String(lay.cuts.length+(lay.carry?1:0)));if(lay.carry)node.setAttribute('data-carry',lay.carry);}
+   if(!lay)return;
+   node.setAttribute('data-sheet','true');
+   const count=lay.panels.length+(lay.carry?1:0);if(count)node.setAttribute('data-panels',String(count));
+   if(lay.carry)node.setAttribute('data-carry',lay.carry);
   }
-  /* The panels of a caption in the column. A caption's original says which letters it names its panels by
-     (reader-figures.js captionMarks): two at least, or one or none in a caption without a label of its own that comes
-     right after a caption whose panels it goes on with (Zotero cuts a legend set in two columns into two blocks). The
-     translation is cut where it names the same panels in the same order; one that does not name them so stays running
-     text. Each panel is a block of its own, on lines of its own. The column writes the panels on a notepad
-     (reader-assist.css). */
-  const TITLE_MAX=300;
+  /* A caption in the column is a sheet of a notepad (reader-assist.css): the title of a figure or a table on its head,
+     and what the caption says on ruled lines, each panel it names on lines of its own.
+     Its original says which panels it names (reader-figures.js captionPanels), however it names them: before their words
+     ("(a) A sphere", "a, A sphere") or behind them ("glass (a) and quartz (b)"). A caption without a label of its own is
+     one when it names two at least, or when it comes right after a caption whose panels it goes on with (Zotero cuts a
+     legend set in two columns into two blocks). The translation is cut where it names the panels its original names,
+     two at least; one that names fewer keeps the title and its words as one. */
+  const TITLE_MAX=240;
   function capPlan(u,prev){
-   if(!FIG||typeof FIG.captionMarks!=='function')return null;
-   const text=String(u.text||''),carry=prev&&prev.last&&!PSt.captionLabel(text)?prev.last:'';
-   const marks=FIG.captionMarks(text,{after:carry});
-   if(!carry&&marks.length<2)return null;
-   const letters=new Set();for(const m of marks)for(const x of m.letters)letters.add(x.toLowerCase());
-   return {key:u.key,from:carry?prev.key:'',carry,letters,last:marks.length?marks[marks.length-1].letters.slice(-1)[0]:carry};
+   if(!FIG||typeof FIG.captionPanels!=='function')return null;
+   const text=String(u.text||''),label=!!PSt.captionLabel(text);
+   if(label&&!PSt.isCaption(text))return null;
+   const carry=prev&&prev.last&&!label?prev.last:'',{panels,mentions}=FIG.captionPanels(text,{after:carry});
+   const letters=new Set();for(const m of panels.concat(mentions))for(const x of m.letters)letters.add(x.toLowerCase());
+   if(!label&&!carry&&letters.size<2)return null;
+   return {key:u.key,from:carry?prev.key:'',carry,label,letters,last:panels.length?panels[panels.length-1].letters.slice(-1)[0]:carry};
   }
-  // Where the translation of a caption is cut: {cuts, carry, title}, or null to show it as running text.
+  /* How the translation of a caption is set: {panels, letters, carry, title}, or null to show it as running text.
+     `letters`: the panels' letters in the words, in bold: hung in the margin where they begin a panel's words. */
   function capLayout(plan,text){
    if(!plan)return null;
-   const cuts=FIG.captionMarks(text,{after:plan.carry}).filter(m=>m.letters.every(x=>plan.letters.has(x.toLowerCase())));
-   if(plan.carry?plan.letters.size&&!cuts.length:cuts.length<2)return null;
-   const first=cuts.length?cuts[0].at:text.length,lead=text.slice(0,first);
-   return {cuts,carry:plan.carry&&lead.trim()?plan.carry.toLowerCase():'',title:plan.carry?0:titleEnd(lead)};
+   const found=FIG.captionPanels(text,{after:plan.carry,letters:plan.letters});
+   if(plan.carry?plan.letters.size&&!found.panels.length:!plan.label&&found.panels.length<2)return null;
+   const panels=plan.carry||found.panels.length>1?found.panels:[],first=panels.length?panels[0].from:text.length;
+   const letters=panels.filter(p=>p.at>=0).map(p=>({start:p.at,end:p.mark,kind:'letter',hung:p.from===p.at}));
+   // Letters behind their words: those of a panel that has none before them, or of a caption that names all of them so.
+   const behind=panels.length?m=>panels.some((p,i)=>p.at<0&&m.at>=p.from&&(i+1===panels.length||m.at<panels[i+1].from)):()=>plan.letters.has('a')&&plan.letters.has('b');
+   for(const m of found.mentions)if(behind(m))letters.push({start:m.at,end:m.end,kind:'letter',hung:false});
+   return {panels,letters,carry:plan.carry&&text.slice(0,first).trim()?plan.carry.toLowerCase():'',title:plan.label?titleEnd(text,first):0};
   }
-  /* Where a caption's title ends in the words before its first panel: the end of the first sentence after its label
-     ("Fig. 1 |"), or all of them when they have no end of their own; 0 without a label, or for more than a title says. */
-  function titleEnd(lead){
-   const from=typeof PSt.captionLabelEnd==='function'?PSt.captionLabelEnd(lead):0;if(!from)return 0;
-   const re=/[.!?\u3002\uff0e\uff01\uff1f](?=\s|$)/g;re.lastIndex=from;
-   const m=re.exec(lead),end=m?m.index+1:lead.replace(/\s+$/,'').length;
-   return end<=TITLE_MAX?end:0;
+  /* Where the title of a caption ends, before `first`, where its first panel begins: its first sentence after its label
+     ("Fig. 1 |"), or the label alone for a sentence longer than a title. */
+  function titleEnd(text,first){
+   const {head,end}=FIG.captionTitle(text),at=end<=TITLE_MAX||first<=TITLE_MAX?Math.min(end,first):Math.min(head,first);
+   return text.slice(0,at).replace(/\s+$/,'').length;
   }
-  // The boxes of a caption cut into its panels, made in its node: [{start, end, el}] from its first word to its last.
+  // The boxes of a caption, made in its node: [{start, end, el}] from its first word to its last.
   function capBoxes(doc,node,text,lay){
-   const out=[],cuts=lay.cuts,first=cuts.length?cuts[0].at:text.length;
+   const out=[],{panels,title}=lay,first=panels.length?panels[0].from:text.length;
    if(lay.carry)out.push({start:0,end:first,el:panelBox(doc,node,[lay.carry])});
    else if(text.slice(0,first).trim()){
-    const lead=make(doc,'span','sc-tc-cap-lead',node);
-    if(lay.title>0)out.push({start:0,end:lay.title,el:make(doc,'strong','sc-tc-cap-title',lead)});
-    out.push({start:lay.title,end:first,el:lead});
+    const lead=title>0||panels.length?make(doc,'span','sc-tc-cap-lead',node):null;
+    if(title>0)out.push({start:0,end:title,el:make(doc,'strong','sc-tc-cap-title',lead)});
+    // What stands between the title and the first panel is in the head too; without panels it is the caption's words.
+    if(panels.length||!text.slice(title).trim())out.push({start:title,end:first,el:lead});
+    else out.push({start:title,end:first,el:make(doc,'span','sc-tc-cap-rest',node)});
    }else out.push({start:0,end:first,el:node});
-   cuts.forEach((c,i)=>out.push({start:c.at,end:i+1<cuts.length?cuts[i+1].at:text.length,el:panelBox(doc,node,c.letters)}));
+   const brackets=lay.letters.length>0&&/[(\uff08]/.test(text[lay.letters[0].start]);
+   panels.forEach((p,i)=>{
+    const el=panelBox(doc,node,p.letters);
+    // Its words do not begin with its letters: the margin names them.
+    if(p.from!==p.at)el.setAttribute('data-mark',marginLetters(p.letters,brackets));
+    out.push({start:p.from,end:i+1<panels.length?panels[i+1].from:text.length,el});
+   });
    return out;
   }
   // A panel's box: its letters (data-panel, "c" or "b,c").
@@ -1545,6 +1581,12 @@
    const el=make(doc,'span','sc-tc-panel',node);
    el.setAttribute('data-panel',letters.map(x=>x.toLowerCase()).join(','));
    return el;
+  }
+  // Letters as the margin writes them: "c", "b, d", "c\u2013e", in brackets when the caption puts them in brackets.
+  function marginLetters(letters,brackets){
+   const run=letters.length>2&&letters.every((x,i)=>!i||x.charCodeAt(0)===letters[i-1].charCodeAt(0)+1);
+   const say=run?letters[0]+'\u2013'+letters[letters.length-1]:letters.join(', ');
+   return brackets?'('+say+')':say;
   }
   // The letter of the last panel of a caption's node, '' when it does not end with a panel.
   const lastPanel=n=>{const el=n&&n.lastElementChild;return el&&el.classList&&el.classList.contains('sc-tc-panel')?String(el.getAttribute('data-panel')||'').split(',').pop():'';};
@@ -1671,11 +1713,17 @@
    repaint(session,st,[index]);emit(session,st);
    return !failure;
   }
-  /* The column's page, original and translation by paragraph (복사), and every translated paragraph of the paper with
+  // The column drawn again from its top, after the order of its paragraphs changed (그림·표 캡션 맨 위로).
+  function reorder(session){
+   const st=session&&states.get(session);if(!st||!st.col)return false;
+   st.col.page=-1;paintColumnSoon(session,st);
+   return true;
+  }
+  /* The column's page as it is shown, original and translation by paragraph (복사), and every translated paragraph of the paper with
      the heading it stands under and its first page (노트로 저장): {id, heading, page, text, translation}. */
   function pageTexts(session){
    const st=session&&states.get(session),rec=st&&st.mode==='column'?st.recs[st.target]:null;if(!rec)return [];
-   return (st.byPage.get(pageNow(rec))||[]).map(u=>({id:u.key,type:u.type||'paragraph',text:u.text,translation:st.texts.get(u.key)||''}));
+   return columnUnits(session,st,pageNow(rec)).units.map(u=>({id:u.key,type:u.type||'paragraph',text:u.text,translation:st.texts.get(u.key)||''}));
   }
   function translated(session,pageBase=1){
    const st=session&&states.get(session);if(!st)return [];
@@ -1784,7 +1832,7 @@
    st.texts=new Map();st.boxes=new Map();st.fit=new Map();st.fitted=new Set();st.pitch=new Map();st.flow=new Map();st.fitW=new Map();st.looks=new Map();st.looking=new Set();st.faces=new Map();
    st.marks=new Map();st.cites=new Map();st.figs=new Map();
    const service=serviceOf(session);
-   st.code=targetCode(session);
+   st.code=targetCode(session);st.wants=wantsOf(session);
    st.lang=st.code?({'ZH-HANS':'zh-Hans','ZH-HANT':'zh-Hant','PT-BR':'pt-BR','PT-PT':'pt-PT','EN-GB':'en-GB','EN-US':'en-US'}[st.code]||st.code.slice(0,2).toLowerCase()):'';
    try{
     const found=service&&typeof service.resolved==='function'?service.resolved(units.map(u=>({id:'lt:'+u.key,text:u.text}))):null;
@@ -1999,12 +2047,13 @@
       Object.assign(st,{mode:'off',error:'',errorCode:'',byPress:false,notice:t('분할 화면이 닫혀 레이아웃 번역을 껐습니다.')});emit(session,st);return;
      }
     }
-    /* A reload gives each view a new document; another target language in the settings, other cached texts. A new
+    /* A reload gives each view a new document; another target language in the settings, or the technical terms kept in
+       English or not, other cached texts. A new
        second pane under the same original was closed and opened again meanwhile, by someone else: no longer ours. A
        reload makes both panes again in the split it keeps, which stays ours: its new pane is the one to close. */
     const moved=Object.values(st.recs).filter(rec=>rec.doc!==docOf(session,rec.which)).map(rec=>rec.which);
     if(moved.includes('secondary')){if(moved.length===1)disown(st);else if(st.openedSplit)own(session,st,second);}
-    if(!st.target||moved.length||targetCode(session)!==st.code){go(session,st,st.mode,{follow:st.mode==='side'}).catch(log);return;}
+    if(!st.target||moved.length||wantsOf(session)!==st.wants){go(session,st,st.mode,{follow:st.mode==='side'}).catch(log);return;}
     // The column: a panel made again for the tab has a new body.
     if(st.mode==='column'){if(!st.col||st.col.body!==columnBody(session))hostColumn(session,st);return;}
     const rec=st.recs[st.target];
@@ -2026,7 +2075,7 @@
    st.gen++;leave(session,st);closeSplit(session,st);st.mode='off';
    states.delete(session);
   }
-  return {mode,setMode,refresh,stop,status,detach,relink,translatePage,translateAllPages,resume,retranslatePage,pageTexts,translated,VIEW_CSS,SELECTOR};
+  return {mode,setMode,refresh,stop,status,detach,relink,translatePage,translateAllPages,resume,retranslatePage,reorder,pageTexts,translated,VIEW_CSS,SELECTOR};
  }
 
  const api={create,VIEW_CSS,LINK_CSS,SELECTOR,pageAndFraction,scrollTopFor,visiblePages,orderPages,dominantColour,edgeColumns,zoomToRestore,paperInk,textColour,textInk,lineRows,boxCss,breakAt,fitLayer,token,MIN_FIT,FIT_STEPS,LINE_STEPS,LOOSE,LINE,SERIF,RESTORE_AFTER};

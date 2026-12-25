@@ -43,7 +43,7 @@
   const empty=node('p','검색에 맞는 설정이 없습니다. 검색어를 바꾸거나 지우세요.',content,{class:'scs-empty'});empty.hidden=true;
   // Whose work this is, at the foot of the page whatever is searched for or chosen above.
   const credit=node('div',null,host,{class:'scs-credit'});
-  node('p','Zotelier는 Jae Yoon Sung이 만든 Style Custom(MIT)을 바탕으로 합니다. 저널 IF 열과 기관 열, 연구 작업 패널은 Style Custom에서 왔습니다.',credit);
+  node('p','Zotelier는 Jae Yoon Sung이 만든 Style Custom(MIT)을 바탕으로 합니다. 저널 IF 열과 기관 열, 연구 작업 패널, AI 브리지, 논문 도우미의 읽어주기 · 요약 · 대화 · 문단 번역은 Style Custom에서 왔습니다.',credit);
   for(const [label,url]of[['Style Custom 저장소','https://github.com/JAEYOONSUNG/zotero-plugins'],['Zotelier 저장소','https://github.com/git-jiwon/zotero-plugins']])
    node('button',label,credit,{type:'button',class:'scs-link','data-opens':'browser',title:url}).addEventListener('click',()=>win.Zotero?.launchURL?.(url));
   const notify=(text,error=false)=>{if(destroyed)return;message.textContent=t(text);message.dataset.error=String(error);};

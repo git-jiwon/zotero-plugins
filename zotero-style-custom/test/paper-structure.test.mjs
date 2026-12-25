@@ -83,6 +83,42 @@ test('figures, tables and equations are found with their captions; a caption wit
  assert.equal(PSt.equationLabel('E = mc^2'),'');
 });
 
+/* A caption whose first line alone Zotero took for a caption: the lines below it are a paragraph (or a caption without a
+   label) at the distance of the lines. `textLine` is a line of 10 point type, its characters 5 wide. */
+const textLine=(text,x,y)=>{const adv=[];let cur=x,gap=0;for(const ch of text){if(ch===' '){gap+=2.5;continue;}if(!adv.length)adv.push(5);else adv.push([gap,5]);cur+=(adv.length>1?gap:0)+5;gap=0;}return {text:text+' ',anchor:{textMap:JSON.stringify([[0,0,x,y,cur,y+10,...adv]])}};};
+const capBlock=(type,lines,x,top,wide,extra={})=>({type,...(type==='caption'?{flowClass:'auxiliary'}:{}),anchor:{pageRects:[[0,x,top-12*(lines.length-1)-10,x+wide,top]]},content:lines.map((t,i)=>textLine(t,x,top-10-12*i)),...extra});
+const onePage=content=>({schemaVersion:'1.2.0',catalog:{pages:[{viewRect:[0,0,600,800],label:'1'}]},content});
+const FIRST='Fig. 1. Charge of a glass sphere held over a plate against time in dry',REST=['air at three fields. (a) The sphere at rest. (b) The sphere as it falls to the','plate.'];
+const BODY=['The charge of a sphere grows with every contact and then stays as it is, as','the figure shows for glass.'];
+
+test('a caption goes on in the lines right below it when Zotero took only its first line for a caption: one unit to translate, and the figure\'s whole caption',()=>{
+ for(const type of ['paragraph','caption']){
+  const paper=onePage([{type:'image',flowClass:'auxiliary',anchor:{pageRects:[[0,60,420,340,700]]},content:[run('0 2 4')]},
+   capBlock('caption',[FIRST],60,400,300),capBlock(type,REST,60,388,300),capBlock('paragraph',BODY,60,330,300)]);
+  const units=PSt.translationUnits(paper);
+  assert.deepEqual(units.map(u=>[u.key,u.type,u.text]),[['1','caption',FIRST+' '+REST.join(' ')],['3','paragraph',BODY.join(' ')]],type);
+  assert.deepEqual(units[0].parts.map(p=>p.ref),[[1],[2]],'the parts keep their places on the page');
+  assert.equal(PSt.figures(paper)[0].caption,FIRST+' '+REST.join(' '),'and the figure has all of it');
+ }
+});
+
+test('what stands below a caption stays its own: a paragraph further off, words after a full stop, another label, another size of type',()=>{
+ const keys=content=>PSt.translationUnits(onePage(content)).map(u=>u.key);
+ assert.deepEqual(keys([capBlock('caption',[FIRST],60,400,300),capBlock('paragraph',REST,60,360,300)]),['0','1'],'further off than the lines stand');
+ assert.deepEqual(keys([capBlock('caption',['Fig. 1. Charge of a glass sphere held over a plate against time.'],60,400,300),capBlock('paragraph',BODY,60,388,300)]),['0','1'],'the caption has its end');
+ assert.deepEqual(keys([capBlock('caption',[FIRST],60,400,300),capBlock('caption',['Fig. 2. Another sphere over the same plate.'],60,388,300)]),['0','1'],'a caption of its own');
+ const small=capBlock('paragraph',REST,60,388,300);small.content=small.content.map(c=>({text:c.text,anchor:{textMap:c.anchor.textMap.replace(/^\[\[0,0,(\d+),(\d+),([\d.]+),(\d+)/,(m,x,y1,x2,y2)=>`[[0,0,${x},${y1},${x2},${Number(y1)+7}`)}}));
+ assert.deepEqual(keys([capBlock('caption',[FIRST],60,400,300),small]),['0','1'],'smaller type');
+ // A label on a line of its own over the middle of its title.
+ const table=onePage([capBlock('caption',['TABLE III'],180,400,45),capBlock('caption',['Charge of four pairs of glass and quartz'],105,388,195)]);
+ assert.deepEqual(PSt.translationUnits(table).map(u=>u.text),['TABLE III Charge of four pairs of glass and quartz']);
+});
+
+test('a caption is told from a sentence of the body that begins with a figure\'s label',()=>{
+ for(const text of ['Fig. 1 | Charge on spheres.','Figure 2. The set-up.','Table 3 Materials and their charge.','그림 3. 결과','Fig. 4 (a) A sphere.'])assert.equal(PSt.isCaption(text),true,text);
+ for(const text of ['Figure 2 shows the set-up.','Fig. 3 (a) shows a sphere.','Table 1 is a list of the pairs.','Figure 4(b, c) also presents two models.','A sphere over a plate.',''])assert.equal(PSt.isCaption(text),false,text);
+});
+
 test('a full-width figure over a one-column caption is found whole, and a figure next to text in the other column keeps to its column',()=>{
  const page={viewRect:[0,0,600,800]};
  const fullWidth={catalog:{pages:[page]},content:[

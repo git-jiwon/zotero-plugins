@@ -45,11 +45,13 @@ const CACHE = {fetched_at: '2026-01-01T00:00:00Z', client_version: '0.0.0', mode
   {slug: 'gpt-flaky', display_name: 'GPT Flaky', visibility: 'list', priority: 6, supported_reasoning_levels: levels(['low', 'medium', 'high', 'xhigh', 'max'])},
   {slug: 'gpt-retired', display_name: 'Retired', visibility: 'hide', priority: 0, supported_reasoning_levels: levels(['low'])}
 ]};
-const freePort = () => new Promise((resolve, reject) => {
-  const server = net.createServer();
-  server.on('error', reject);
-  server.listen(0, '127.0.0.1', () => { const {port} = server.address(); server.close(() => resolve(port)); });
-});
+// Free just now, and above every number `fetch` refuses to call (4190, 5060, 6000, 6665 to 6669, 10080 and others).
+const freePort = async () => {
+  for (;;) {
+    const port = 20000 + Math.floor(Math.random() * 40000), server = net.createServer();
+    if (await new Promise(resolve => { server.on('error', () => resolve(false)).listen(port, '127.0.0.1', () => server.close(() => resolve(true))); })) return port;
+  }
+};
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 test('the running bridge lists the Codex models and hands codex the chosen one, at the level it takes, stepping down when refused and only then', {timeout: 60000}, async () => {

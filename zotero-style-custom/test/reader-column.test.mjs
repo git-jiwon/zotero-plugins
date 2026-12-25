@@ -188,16 +188,16 @@ test('the column\'s head says the page of the paper\'s pages and 전체 번역 (
  f.stop();
 });
 
-test('⋯ holds what the 번역 tab held, once each, marked for what it does: the language (Automatic first), 머문 쪽 자동 번역, 이 쪽 복사, 노트로 저장 and DeepL\'s own count (원문 배치 is the head\'s)',async()=>{
+test('⋯ holds what the 번역 tab held, once each, marked for what it does: the language (Automatic first), 머문 쪽 자동 번역, 그림·표 캡션 맨 위로, 이 쪽 복사, 노트로 저장 and DeepL\'s own count (원문 배치 is the head\'s)',async()=>{
  const f=fixture();
  await f.openColumn();
  const c=f.col(),more=c.querySelector('.sc-tc-tools [aria-haspopup="menu"]');
  assert.equal(more.getAttribute('aria-label'),'Translation settings and saving');assert.equal(more.getAttribute('data-safe'),'view');
  f.press(more);await settle();
  assert.equal(more.getAttribute('aria-expanded'),'true');
- assert.deepEqual(f.menuItems().map(b=>b.textContent),['Translate into: 한국어','Translate the page I stay on','Copy this page','Save as note','Check DeepL usage']);
+ assert.deepEqual(f.menuItems().map(b=>b.textContent),['Translate into: 한국어','Translate the page I stay on','Figure and table captions first','Copy this page','Save as note','Check DeepL usage']);
  assert.deepEqual(f.menuItems().map(b=>b.getAttribute('data-safe')?'view':b.getAttribute('data-opens')?'opens:'+b.getAttribute('data-opens'):'writes:'+b.getAttribute('data-writes')),
-  ['view','opens:ai','view','writes:note','opens:network']);
+  ['view','opens:ai','view','view','writes:note','opens:network']);
  assert.deepEqual(ReaderAssist.unmarkedButtons(c),[]);
  const auto=f.item('Translate the page I stay on');
  assert.equal(auto.getAttribute('role'),'menuitemcheckbox');assert.equal(auto.getAttribute('aria-checked'),'true','on unless turned off');
@@ -236,9 +236,60 @@ test('⋯ holds what the 번역 tab held, once each, marked for what it does: th
  assert.match(f.foot().textContent,/^A page is translated when you press Translate this page\./);
  f.press(more);await settle();
  assert.equal(f.item('Translate the page I stay on').getAttribute('aria-checked'),'false');
+ // 그림·표 캡션 맨 위로: off until turned on, kept for the next paper, and said.
+ const caps=f.item('Figure and table captions first');
+ assert.equal(caps.getAttribute('role'),'menuitemcheckbox');assert.equal(caps.getAttribute('aria-checked'),'false');
+ f.press(caps);await calm();
+ assert.equal(f.cache.readerAssist.tc.captions,true);
+ assert.match(f.foot().textContent,/^Every page shows its figure and table captions first\./);
+ f.press(more);await settle();
+ assert.equal(f.item('Figure and table captions first').getAttribute('aria-checked'),'true');
+ f.press(f.item('Figure and table captions first'));await calm();
+ assert.equal(f.cache.readerAssist.tc.captions,false);assert.match(f.foot().textContent,/^Captions are shown where the paper has them\./);
+ f.press(more);await settle();
  // Esc closes the menu.
  f.key(f.item('Copy this page'),'Escape');await settle();
  assert.equal(c.querySelector('.sc-tc-menu').hidden,true);
+ f.stop();
+});
+
+test('with the AI translating, ⋯ also holds 전문용어는 영어 그대로: on at first, a press translates the page again in the other wording, and on again it is there at once',async()=>{
+ const f=fixture({prefs:{deeplApiKey:''}});
+ await f.openColumn();
+ const c=f.col(),more=c.querySelector('.sc-tc-tools [aria-haspopup="menu"]');
+ f.press(more);await settle();
+ assert.deepEqual(f.menuItems().map(b=>b.textContent),['Translate into: 한국어','Keep technical terms in English','Translate the page I stay on','Figure and table captions first','Copy this page','Save as note']);
+ const terms=()=>f.item('Keep technical terms in English');
+ assert.equal(terms().getAttribute('role'),'menuitemcheckbox');assert.equal(terms().getAttribute('aria-checked'),'true');
+ assert.equal(terms().getAttribute('data-opens'),'ai','the page may be asked for again');
+ const asked=()=>f.ai().map(r=>/technical terms/.test(r.body.messages[0].content));
+ assert.deepEqual(asked(),[true]);
+ f.press(terms());await calm();await calm();
+ assert.equal(f.settings.translateKeepTerms,false);assert.deepEqual(asked(),[true,false],'the page once more, without the rule');
+ assert.match(f.foot().textContent,/^Technical terms are translated too\./);
+ f.press(more);await settle();assert.equal(terms().getAttribute('aria-checked'),'false');
+ f.press(terms());await calm();await calm();
+ assert.equal(f.settings.translateKeepTerms,true);assert.deepEqual(asked(),[true,false],'kept: nothing is sent');
+ assert.match(f.foot().textContent,/^Technical terms stay in English\./);
+ // Into English there is nothing to keep.
+ f.press(more);await settle();f.press(f.item('Translate into: 한국어'));await settle();
+ f.press([...c.querySelectorAll('.sc-tc-menu-langs .sc-ra-menu-item')].find(b=>/^English/.test(b.textContent)));await calm();await calm();
+ f.press(more);await settle();assert.equal(terms(),undefined);
+ f.stop();
+});
+
+test('the right button on a paragraph of the column is about that paragraph: copied, and asked about as the translation of its page; nothing offers to translate it again',async()=>{
+ const f=fixture();await f.openColumn();
+ const p=[...f.col().querySelectorAll('.sc-tc-body p.sc-tc-p')][1],said='KO:'+P2;assert.equal(p.textContent,said);
+ const right=node=>{node.dispatchEvent(Object.assign(new f.win.Event('contextmenu',{bubbles:true,cancelable:true}),{button:2,clientX:700,clientY:300}));return f.doc.querySelector('.sc-tm');};
+ const line=id=>f.doc.querySelector('.sc-tm [data-do="'+id+'"]');
+ const menu=right(p);assert.equal(menu.querySelector('.sc-tm-about').textContent,'The whole paragraph');
+ assert.deepEqual([...menu.querySelectorAll('button')].map(b=>b.getAttribute('data-do')),['infographic','ask','copy','memo','note']);
+ f.press(line('copy'));await settle();assert.equal(f.copied.at(-1),said);
+ right(p);f.press(line('ask'));await settle();
+ const bar=f.doc.querySelector('.sc-ra-askbar');assert.equal(bar.querySelector('.sc-ra-quote').textContent,'“'+said+'”');
+ const input=bar.querySelector('.sc-ra-input');input.textContent='Why nitrogen?';input.dispatchEvent(new f.win.Event('input',{bubbles:true}));f.press(bar.querySelector('.sc-ra-send'));await calm();
+ assert.match(f.ai().at(-1).body.messages[0].content,/SELECTED PASSAGE \(the reader selected this in the translation of p\. 1 and asks about it\):\n"KO:A dry nitrogen/);
  f.stop();
 });
 

@@ -20,7 +20,7 @@ Two plugins for Zotero on Windows and macOS, kept in one repository and used ind
 What this repository adds:
 
 - **Windows.** The build, the AI bridge and its installer, the shortcuts' names and the folders work on Windows as they do on macOS, and the AI bridge, Claude Code and Codex are installed from the settings with one press on both.
-- **The PDF reader.** The assistant panel's eight tabs, answers beside the words you select, a figure's card under the pointer, a translation column, layout translation, a dictionary, a citation's own card, infographics that are kept as highlights and notes, and reader tabs torn off into windows and put back.
+- **The PDF reader.** The assistant panel's eight tabs, answers beside the words you select, a figure's card under the pointer, a translation column with the figure captions set out by panel, layout translation, a dictionary, a citation's own card, infographics that are kept as highlights and notes, a conversation that can leave the paper aside, the same tools for the words of an answer, and reader tabs torn off into windows and put back.
 - **The item list.** Columns that keep the width you give them and fit their content, a column for the corresponding author, citation counts in thousands, and ratings kept apart from other plugins' ★ tags.
 - **ZotPoP.** A university library's sign-in window and proxy, PDFs fetched for the selected papers without a search, and ZotPoP opened on the paper you selected.
 

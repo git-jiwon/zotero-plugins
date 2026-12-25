@@ -396,3 +396,28 @@ test('a child note numbers what was numbered and goes on counting where the list
  assert.equal(html,'<div><h1>Infographic — A &lt;b&gt; title</h1><p><img data-attachment-key="ABCD2345"/></p><h2>Steps</h2><ol><li>Heat &amp; hold</li><li><strong>Measure</strong></li></ol><ul><li>a side point</li></ul><ol start="3"><li>Repeat</li></ol><ul><li>one</li><li>two &lt;i&gt;</li></ul><p><em>m1 · 2026-12-23</em></p></div>');
  assert.equal(PC.noteHTML({heading:'H',question:'Why?',text:'Because.'}),'<div><h1>H</h1><p><strong>Q.</strong> Why?</p><p>Because.</p></div>','without one, as before');
 });
+
+test('일반 대화: the messages name no paper and carry nothing of one, only the conversation\'s own turns, the question and the words it is about',()=>{
+ const history=[{role:'user',content:'What is PCR?'},{role:'assistant',content:'A way to copy DNA.\n\nFOLLOW-UPS: Who made it? | How fast is it?'},{role:'user',content:'Broken',error:'x'},{role:'assistant',content:'half',error:'y'}];
+ const {messages,picked}=PC.generalMessages({question:'And RT-PCR?',history,language:'Korean'});
+ assert.deepEqual(picked,[],'nothing of the paper was looked up');
+ assert.equal(messages[0].role,'system');assert.equal(messages[0].content,PC.generalSystemPrompt('Korean'));
+ assert.doesNotMatch(messages[0].content,/EXCERPT|SUMMARY OF THE PAPER|ONE paper|looking at page/);
+ assert.match(messages[0].content,/Korean/);assert.match(messages[0].content,/FOLLOW-UPS:/,'its answers offer follow-ups as the paper\'s do');
+ assert.deepEqual(messages.slice(1).map(m=>m.role+': '+m.content),['user: What is PCR?','assistant: A way to copy DNA.','user: And RT-PCR?'],'what failed is left out, and the follow-ups with it');
+ // Words of an answer go with it, and no page is made up for them.
+ const about=PC.generalMessages({question:'Why?',language:'English',passage:{text:'reverse  transcriptase',page:null,from:'answer'}}).messages[0].content;
+ assert.match(about,/SELECTED PASSAGE \(the reader selected this in an earlier answer and asks about it\):\n"reverse transcriptase"/);assert.doesNotMatch(about,/p\. \?|p\. null/);
+});
+
+test('a passage says where it was selected: on its page, in the panel, or in the translation of a page',()=>{
+ const chunks=PC.buildChunks(paper()),say=passage=>PC.chatMessages({question:'Why?',chunks,language:'English',viewing:{page:4},passage}).messages[0].content.match(/SELECTED PASSAGE \(the reader selected this (.*?) and asks about it\)/)[1];
+ assert.equal(say({text:'a rigid thumb domain',page:6}),'on p. 6');
+ assert.equal(say({text:'a rigid thumb domain'}),'on p. 4','the page on screen when it has none of its own');
+ assert.equal(say({text:'a rigid thumb domain',page:null,from:'answer'}),'in an earlier answer');
+ assert.equal(say({text:'a rigid thumb domain',page:null,from:'question'}),'in an earlier question');
+ assert.equal(say({text:'a rigid thumb domain',page:null,from:'summary'}),'in the summary');
+ assert.equal(say({text:'a rigid thumb domain',page:null,from:'panel'}),'in an earlier explanation');
+ assert.equal(say({text:'a rigid thumb domain',page:3,from:'translation'}),'in the translation of p. 3');
+ assert.equal(say({text:'a rigid thumb domain',page:null,from:'translation'}),'in the translation');
+});
