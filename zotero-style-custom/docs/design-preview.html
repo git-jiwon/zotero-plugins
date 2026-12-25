@@ -8553,71 +8553,209 @@ function panelRect(layout, letters) {
   return [Math.min(...hits.map(r => r[0])), Math.min(...hits.map(r => r[1])), Math.max(...hits.map(r => r[2])), Math.max(...hits.map(r => r[3]))];
 }
 
-/* What a caption says about a panel: Nature's "c, For every pair…" (a letter or a run "b,c", "e–g" with a comma, at the
-   start of the legend or after a sentence), Cell's and Science's "(C) The…", up to the next panel's letter. '' when the
-   caption does not name the panel that way. */
+/* What a caption says about a panel, from its letter (or the words that lead in to it) to the next panel's. '' when the
+   caption does not name the panel. */
+const PANEL_WORDS = 320;
 function panelCaption(caption, letters) {
   const text = String(caption || '').replace(/\s+/g, ' ').trim();
-  const want = (Array.isArray(letters) ? letters : [letters]).map(x => String(x || '')).filter(x => /^[a-zA-Z]$/.test(x));
-  if (!text || !want.length) return '';
-  const marks = [];
-  const nature = /(^|[.;]\s+|\|\s*)([a-z](?:\s*(?:[,\u2013\u2014-]|and)\s*[a-z])*),\s+(?=[A-Z0-9(])/g;
-  for (let m = nature.exec(text); m; m = nature.exec(text)) {
-    marks.push({at: m.index + m[1].length, letters: expandPanelRun(m[2])});
-  }
-  const cell = /(^|[.;]\s+|\)\s+|\s)\(([A-Z](?:\s*(?:[,\u2013\u2014-]|and)\s*[A-Z])*)\)\s+(?=[A-Z0-9(])/g;
-  for (let m = cell.exec(text); m; m = cell.exec(text)) {
-    marks.push({at: m.index + m[1].length, letters: expandPanelRun(m[2])});
-  }
-  marks.sort((a, b) => a.at - b.at);
-  const lower = want.map(x => x.toLowerCase());
-  const i = marks.findIndex(mark => mark.letters.some(x => lower.includes(x.toLowerCase())));
+  const want = new Set((Array.isArray(letters) ? letters : [letters]).map(x => String(x || '')).filter(x => /^[a-zA-Z]$/.test(x)).map(x => x.toLowerCase()));
+  if (!text || !want.size) return '';
+  const {panels} = captionPanels(text), i = panels.findIndex(p => p.letters.some(x => want.has(x.toLowerCase())));
   if (i < 0) return '';
-  const end = i + 1 < marks.length ? marks[i + 1].at : text.length;
-  let part = text.slice(marks[i].at, end).trim();
-  if (part.length > 320) {
-    const cut = part.slice(0, 320), stop = cut.lastIndexOf('. ');
-    part = (stop > 120 ? cut.slice(0, stop + 1) : cut.replace(/\s+\S*$/, '') + '…');
-  }
-  return part;
+  const part = text.slice(panels[i].from, i + 1 < panels.length ? panels[i + 1].from : text.length).trim();
+  if (part.length <= PANEL_WORDS) return part;
+  const cut = part.slice(0, PANEL_WORDS), stop = cut.lastIndexOf('. ');
+  return stop > 120 ? cut.slice(0, stop + 1) : cut.replace(/\s+\S*$/, '') + '…';
 }
 
-/* Where the panels of a caption begin, in the caption as printed or in its translation in any language, so the
-   translation column can set each panel apart. A panel begins at the start of the caption, after its label
-   ("Fig. 1 |") or after a sentence, with its letter or a run of them ("b,c", "e–g", "d~f", "a 및 b") and a comma
-   ("c, …", "c、…"), a bracket ("(C) …", "c) …") or a colon. [{at, mark, end, letters}]: where the mark begins, where its
-   letters and sign end, where the space after them ends; the letters as printed. A caption names its panels in order
-   from a (from the letter after `after`, for a caption that goes on from the block before), a step or two at a time,
-   in one case: a letter out of that order ("Scale bars: a, 10 µm" after the panels, "A, area; V, voltage") is a
-   word, and is left out. */
-// A regular expression's source: 및 is a word of the caption, matched as printed, and no sentence to translate.
-const CAPTION_RUN = /[a-zA-Z](?![a-zA-Z])(?:\s*(?:[,\uff0c\u3001\u2013\u2014~\uff5e-]|and|&|\ubc0f)\s*[a-zA-Z](?![a-zA-Z]))*/.source;
-const CAPTION_MARK = new RegExp('(^|[.;!?:]["\'\u201d\u2019)\\]]*\\s+|[\u3002\uff0e\uff01\uff1f\uff1b\uff1a]\\s*|\\|\\s*)'
-  + `(?:\\(\\s*(${CAPTION_RUN})\\s*\\)|\uff08\\s*(${CAPTION_RUN})\\s*\uff09|(${CAPTION_RUN})\\s*[,\uff0c\u3001:\uff1a)\uff09])`
-  + '(\\s*)(?=[^\\s,.;:)\\]\u3001\uff0c])', 'g');
-function captionMarks(caption, {after = ''} = {}) {
-  const text = String(caption || '');
-  if (!text) return [];
-  const code = letter => letter.toLowerCase().charCodeAt(0);
-  const from = /^[a-zA-Z]$/.test(String(after || '')) ? String(after) : '';
-  let last = from ? code(from) : 96, upper = from ? from !== from.toLowerCase() : null;
-  const out = [];
-  const re = new RegExp(CAPTION_MARK.source, 'g');
-  for (let m = re.exec(text); m; m = re.exec(text)) {
-    const run = String(m[2] || m[3] || m[4] || '').replace(/[~\uff5e]/g, '\u2013').replace(/[\uff0c\u3001]/g, ',');
-    let letters = expandPanelRun(run);
-    if (!letters.length) continue;
-    const up = letters[0] !== letters[0].toLowerCase();
-    letters = letters.filter(x => (x !== x.toLowerCase()) === up);
-    if (upper != null && up !== upper) continue;
-    const first = code(letters[0]);
-    if (first <= last || first > last + 2 || (!out.length && !from && first !== 97)) continue;
-    const at = m.index + m[1].length, end = m.index + m[0].length;
-    out.push({at, mark: end - m[5].length, end, letters});
-    last = code(letters[letters.length - 1]);
-    upper = up;
+/* The panels of a caption, in the caption as printed or in its translation in any language, so the translation column
+   can set each one apart: {panels: [{from, at, mark, end, letters}], mentions: [{at, end, letters}]}.
+
+   A panel is named in one of three ways, and a caption keeps to one: a letter in brackets ("(a) A sphere", "(B and C)",
+   "(d)–(f)", "(a): A sphere"), with a sign ("a, A sphere", "b,c, Two", "a) A sphere", "a. A sphere", "a、球"), or bare,
+   before a capital ("a Sphere on a plate. b Its charge."). What stands before the letter says how sure it is: the start of
+   the caption, its label ("Fig. 3 (a)") or a sentence, with or without a space ("Set-up.(a) A sphere"); a comma or an
+   "and" ("(a) glass, (b) quartz and (c) mica"); or a word ("at (a) 90 A (b) 110 A"), which counts only while no letter
+   stands behind its words. A letter behind its words ("glass (a) and quartz (b)", "the trace in (a)", "Q(t)") names a
+   panel and begins none: it is a mention.
+   A caption names its panels in order from a (from the letter after `after`, for a caption that goes on from the block
+   before), a step or two at a time or past letters it mentions; of all runs in order the one that names most letters,
+   most surely and first is taken, so "Scale bars: a, 1 mm; b, 2 mm" after the panels stays a sentence.
+
+   `from` is where the panel's words begin, `at` to `mark` its letters as printed with their sign, `end` where the space
+   after them ends. `from` comes before `at` where a sentence leads in to its letter ("Its charge at (c) 1 N"). Letters
+   mentioned in a sentence of their own between two panels are one panel, with no letters of its own to print (at -1).
+   `letters`: the only letters to look for (those of the original, in its translation). */
+// A regular expression's source: 및, 와 and 과 are words of a caption, matched as printed, and no sentence to translate.
+const PANEL_JOIN = /(?:[,\uff0c\u3001\u2013\u2014~\uff5e-]|and|&|to|\ubc0f|\uc640|\uacfc)/.source;
+const panelRun = (one) => `${one}(?:\\s*${PANEL_JOIN}\\s*${one})*`;
+// A run of letters keeps to one case: "b, E. coli on glass" names b.
+const LETTER_RUN = ['a-z', 'A-Z'].map(x => panelRun(`[${x}](?![\\p{L}\\p{N}])`)).join('|'), BRACKET_RUN = `[(\uff08]\\s*${panelRun('[a-zA-Z]\\d{0,2}(?![\\p{L}\\p{N}])')}\\s*[)\uff09]`;
+const IN_BRACKETS = new RegExp(`${BRACKET_RUN}(?:\\s*${PANEL_JOIN}?\\s*${BRACKET_RUN})*`, 'gu');
+const WITH_SIGN = new RegExp(`(?<![\\p{L}\\p{N}(\uff08])(${LETTER_RUN})\\s*([,\uff0c\u3001:\uff1a)\uff09.])(?=\\s*[^\\s,.;:)\\]\u3001\uff0c])`, 'gu');
+const BARE_LETTER = new RegExp(`(?<![\\p{L}\\p{N}(\uff08])(${LETTER_RUN})\\s+(?=[^\\sa-z,.;:)\\]\u3001\uff0c&-])`, 'gu');
+const ONLY_JOIN = new RegExp(`^\\s*${PANEL_JOIN}\\s*$`);
+const LABEL_HEAD = '^\\s*(?:(?:[Ss]upplementa(?:ry|l)|SUPPLEMENTA(?:RY|L)|[Ee]xtended\\s+[Dd]ata|[Ss]ource\\s+[Dd]ata)\\s+)?[\\p{L}.]{1,14}\\s*\\.?\\s*(?:S\\s*)?(?:\\d+(?:[.\\-\u2013]\\d+)*|[IVX]+)[A-Za-z]?\\s*[|.:\uff1a\uff5c)\\]\u2013\u2014-]*\\s*';
+const CAPTION_HEAD = new RegExp(LABEL_HEAD, 'u'), ONLY_HEAD = new RegExp(LABEL_HEAD + '$', 'u');
+const AFTER_AND = /(?:^|[\s,])(?:and|or|&|\ubc0f|\uadf8\ub9ac\uace0|\ub610\ub294)$/i;
+// A particle glued to a letter ("(c)의") closes the words before it.
+const PARTICLE = /^(?:\uc758|\uc5d0|\uc640|\uacfc|\uc740|\ub294|\uc774|\uac00|\uc744|\ub97c|\ub85c|\uc73c\ub85c|\uc77c|\ub3c4|\ub9cc|\ubd80\ud130|\uae4c\uc9c0|\ubcf4\ub2e4|\ucc98\ub7fc|\uc778)/;
+// A stop after one of these, or after an initial, ends no sentence.
+const SHORT_FORM = /(?:^|[\s(.])(?:figs?|eqs?|refs?|nos?|vs|e\.g|i\.e|al|ca|cf|approx|resp|incl|suppl|sec|st|dr|vol|pp|[A-Z])$/i;
+const letterCode = letter => letter.toLowerCase().charCodeAt(0);
+// The letters of a run as printed, in one case ("(a–c)" and "a to c" as a, b, c).
+function runLetters(run) {
+  const letters = expandPanelRun(String(run).replace(/[~\uff5e]|\bto\b/g, '\u2013').replace(/[\uff0c\u3001]/g, ','));
+  const upper = letters.length > 0 && letters[0] !== letters[0].toLowerCase();
+  return letters.filter(x => (x !== x.toLowerCase()) === upper);
+}
+// What stands before a letter: 3 the start, the label or the end of a sentence, 2 a comma or "and", 1 a word, 0 a word it is glued to.
+function panelBefore(text, at) {
+  const before = text.slice(0, at), said = before.replace(/\s+$/, '');
+  if (!said || ONLY_HEAD.test(said)) return 3;
+  if (/[.;:!?|\u3002\uff0e\uff01\uff1f\uff1b\uff1a\uff5c]["'\u201d\u2019)\]\uff09]*$/.test(said)) return 3;
+  if (/[,\uff0c\u3001]$|\s[\u2013\u2014-]$/.test(said) || AFTER_AND.test(said)) return 2;
+  return said.length < before.length ? 1 : 0;
+}
+// Whether a letter in brackets begins what follows it, and does not close what stands before.
+function panelBegins(text, end, before) {
+  const rest = text.slice(end), next = rest.replace(/^\s+/, '');
+  if (!next) return false;
+  if (/^[:\uff1a]/.test(next) || (before === 3 && /^[.,]\s*\S/.test(next))) return true;
+  if (/^[,.;)\]\u3001\u3002\uff0c\uff1b\uff09]/.test(next)) return false;
+  if (/^(?:and|or|&|\ubc0f|\ub610\ub294|\uadf8\ub9ac\uace0)(?![\p{L}\p{N}])/iu.test(next)) return false;
+  return !(next === rest && PARTICLE.test(next));
+}
+// Whether `at` stands inside brackets: "(top, a: at rest)" lists, and names no panel.
+function inBrackets(text, at) {
+  let open = 0;
+  for (const ch of text.slice(Math.max(0, at - 160), at)) {
+    if (ch === '(' || ch === '\uff08') open++;
+    else if ((ch === ')' || ch === '\uff09') && open) open--;
   }
-  return out;
+  return open > 0 && /^[^(\uff08]*[)\uff09]/.test(text.slice(at));
+}
+/* The next end of a sentence from `from`: {end, next}, after its stop and where the words after it begin; null without
+   one. The next sentence may begin without a space ("Set-up.(a) A sphere"); "Fig. 2" and "vs. time" end none, and a
+   stop before a small letter ends one only after a script that has no capitals. */
+function sentenceStop(text, from) {
+  const re = /[\u3002\uff0e\uff01\uff1f]["'\u201d\u2019)\]]*\s*|[.!?]["'\u201d\u2019)\]]*(?:\s+|$|(?=[A-Z(\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7a3]))/g;
+  re.lastIndex = from;
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    const next = m.index + m[0].length;
+    if (m[0][0] === '.' && next < text.length && SHORT_FORM.test(text.slice(0, m.index))) continue;
+    const sure = m[0][0] > '\u3000' || /[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7a3]["'\u201d\u2019)\]]*$/.test(text.slice(0, m.index));
+    if (sure || !/^[a-z]/.test(text.slice(next))) return {end: m.index + m[0].trimEnd().length, next};
+  }
+  return null;
+}
+// Where the sentence around `at` begins, no earlier than `from`.
+function sentenceFrom(text, from, at) {
+  let start = from;
+  for (let stop = sentenceStop(text, from); stop && stop.next <= at; stop = sentenceStop(text, stop.next)) start = stop.next;
+  return start;
+}
+function captionPanels(caption, {after = '', letters = null} = {}) {
+  const text = String(caption || '');
+  const base = /^[a-zA-Z]$/.test(String(after || '')) ? letterCode(String(after)) : 96, goesOn = base > 96;
+  const known = letters ? new Set([...letters].map(x => String(x).toLowerCase())) : null;
+  const wanted = run => { const out = runLetters(run); return known && !out.every(x => known.has(x.toLowerCase())) ? [] : out; };
+  const mark = (at, to, names, sure, before) => ({at, mark: to, end: to + /^\s*/.exec(text.slice(to))[0].length, letters: names, before, weight: sure * names.length});
+  const bracketed = [], signed = [], bare = [], said = [], unsure = [];
+  let behind = 0;
+  for (const m of text.matchAll(IN_BRACKETS)) {
+    const at = m.index, to = at + m[0].length, names = wanted(m[0]), before = panelBefore(text, at);
+    if (!names.length || (before === 0 && /[A-Za-z0-9]/.test(text[at - 1]))) continue;
+    if (before && panelBegins(text, to, before)) {
+      const sign = (/^\s*[:\uff1a]/.exec(text.slice(to)) || (before === 3 && /^[.,](?=\s)/.exec(text.slice(to))) || [''])[0];
+      (before === 1 ? unsure : bracketed).push(mark(at, to + sign.length, names, before, before));
+    } else {
+      said.push({at, end: to, letters: names});
+      if (before < 2) behind++;
+    }
+  }
+  if (behind) said.push(...unsure.map(x => ({at: x.at, end: x.mark, letters: x.letters})));
+  else bracketed.push(...unsure);
+  for (const m of text.matchAll(WITH_SIGN)) {
+    // "A, E. coli on glass", "C, D, E. coli": the last capital is a genus.
+    const genus = m[2] === '.' && /^[a-z]/.test(text.slice(m.index + m[0].length).trimStart()) ? /^([A-Z].*?)\s*(,)(?=\s*[A-Z]$)/.exec(m[1]) : null;
+    const [words, run, sign] = genus || m;
+    const at = m.index, to = at + words.length, names = wanted(run), before = panelBefore(text, at);
+    const closes = /[)\uff09]/.test(sign), next = text.slice(to).trimStart()[0] || '';
+    if (!names.length || inBrackets(text, at) || before < (closes ? 1 : 2)) continue;
+    if (before === 2 && /[,\uff0c\u3001]/.test(sign)) continue;
+    if (sign === '.' && /[a-z]/.test(next)) continue;
+    const x = mark(at, to, names, /\d/.test(next) && !closes ? 1 : before, before);
+    signed.push(x);
+    if (closes && before > 1) bracketed.push(x);
+  }
+  for (const m of text.matchAll(BARE_LETTER)) {
+    const names = wanted(m[1]);
+    if (!names.length || panelBefore(text, m.index) < 3 || /[:\uff1a]\s*$/.test(text.slice(0, m.index))) continue;
+    bare.push(mark(m.index, m.index + m[1].length, names, 2, 3));
+  }
+  for (const list of [bracketed, said]) list.sort((a, b) => a.at - b.at);
+  const mentioned = (lo, hi, from, to) => {
+    for (let c = lo; c <= hi; c++) if (!said.some(x => x.at >= from && x.at < to && x.letters.some(y => letterCode(y) === c))) return false;
+    return true;
+  };
+  const first = x => letterCode(x.letters[0]), last = x => letterCode(x.letters[x.letters.length - 1]), upper = x => x.letters[0] !== x.letters[0].toLowerCase();
+  const follows = (x, y) => {
+    if (y.mark > x.at || upper(x) !== upper(y)) return false;
+    if (first(x) > last(y)) return first(x) <= last(y) + 2 || mentioned(last(y) + 1, first(x) - 1, y.at, x.at);
+    // "(a, c) … and (b, d) …"
+    return first(x) > first(y) && last(x) > last(y) && !y.letters.some(l => x.letters.includes(l));
+  };
+  let best = null;
+  for (const list of [bracketed, signed, bare]) {
+    const score = [], from = [];
+    list.forEach((x, i) => {
+      const starts = first(x) > base && (first(x) <= base + (goesOn ? 2 : 1) || mentioned(base + 1, first(x) - 1, 0, x.at));
+      score[i] = starts ? x.weight : -1;
+      from[i] = -1;
+      for (let j = 0; j < i; j++) if (score[j] >= 0 && score[j] + x.weight > score[i] && follows(x, list[j])) { score[i] = score[j] + x.weight; from[i] = j; }
+    });
+    const top = score.length ? score.indexOf(Math.max(...score)) : -1;
+    if (top < 0 || score[top] < 0 || (best && score[top] <= best.score)) continue;
+    const marks = [];
+    for (let i = top; i >= 0; i = from[i]) marks.unshift(list[i]);
+    // A bare letter alone is a word ("A Sphere").
+    if (list !== bare || marks.length > 1 || said.length) best = {score: score[top], marks};
+  }
+  // "b) to e) The mechanism": letters with nothing but a joiner between them begin the same words.
+  const marks = [];
+  for (const x of best ? best.marks : []) {
+    const y = marks[marks.length - 1], between = y ? text.slice(y.mark, x.at) : '';
+    if (y && ONLY_JOIN.test(between)) marks[marks.length - 1] = {...y, mark: x.mark, end: x.end, letters: runLetters(last(y) < first(x) ? y.letters.join(',') + between + x.letters.join(',') : [...y.letters, ...x.letters].join(','))};
+    else marks.push(x);
+  }
+  const mentions = said.filter(x => !marks.some(m => x.at < m.mark && m.at < x.end));
+  const panels = [], head = (CAPTION_HEAD.exec(text) || [''])[0].length;
+  for (let i = 0; i <= marks.length; i++) {
+    const x = marks[i], from = i ? marks[i - 1].end : head;
+    const begins = x ? (i && x.before < 3 ? sentenceFrom(text, from, x.at) : x.at) : text.length;
+    // Letters mentioned here, next in order: a panel of their own, when a sentence of their own says them.
+    const names = [];
+    let where = -1, code = i ? last(marks[i - 1]) : base;
+    for (const m of mentions) {
+      if (!marks.length || m.at < from || m.end > begins) continue;
+      const more = m.letters.filter(l => letterCode(l) > code && (!x || letterCode(l) < first(x)));
+      if (!more.length || letterCode(more[0]) !== code + 1) continue;
+      if (where < 0) where = m.at;
+      names.push(...more);
+      code = letterCode(more[more.length - 1]);
+    }
+    const sentence = where < 0 ? -1 : sentenceFrom(text, from, where);
+    if (where >= 0 && (!i || sentence > from)) panels.push({from: sentence, at: -1, mark: -1, end: -1, letters: names});
+    if (x) panels.push({from: begins > from ? begins : x.at, at: x.at, mark: x.mark, end: x.end, letters: x.letters});
+  }
+  return {panels, mentions};
+}
+/* A caption's title, in the caption as printed or in its translation: {head, end}, where its label ends with the sign
+   and the space after it ("Fig. 1 | ", "그림 S2. ", "図1｜"; 0 without one), and where the first sentence after it does. */
+function captionTitle(caption) {
+  const text = String(caption || ''), head = (CAPTION_HEAD.exec(text) || [''])[0].length, stop = sentenceStop(text, head);
+  return {head, end: stop ? stop.end : text.trimEnd().length};
 }
 
 /* How far one turn of the wheel zooms a picture, as a factor. Zotero tells the plugin a mouse wheel's turn in
@@ -8634,7 +8772,8 @@ function wheelFactor(event) {
 }
 const api = {
   wheelFactor,normalizeRun, rawOffset, parseCaptionText, classifyCaption,
-  captionMarks,
+  captionPanels,
+  captionTitle,
   panelLetters,
   mentionPanels,
   panelLayout,
