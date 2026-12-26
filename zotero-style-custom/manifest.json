@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Zotelier",
-  "version": "0.61.0",
+  "version": "0.61.1",
   "description": "A research workbench for Zotero: columns for the impact factor, institutions, citations and reading time, a panel for the library, and an assistant beside the PDF. Made from Style Custom by Jae Yoon Sung (MIT).",
   "author": "git-jiwon, from Style Custom by Jae Yoon Sung",
   "homepage_url": "https://github.com/git-jiwon/zotero-plugins",

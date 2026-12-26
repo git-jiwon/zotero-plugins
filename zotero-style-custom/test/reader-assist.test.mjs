@@ -1552,7 +1552,7 @@ test('keys: Option+Shift+K plays and pauses from the PDF with the panel closed, 
  assert.equal(keyDown(f,page,'KeyK').defaultPrevented,false,'gone with the panel');
 });
 
-test('which account answered: the bridge\'s Claude or, when Claude could not, ChatGPT is named on the summary and on the answer',async()=>{
+test('which account answered: ChatGPT standing in for Claude is said on the summary and on the answer, and nothing is said when a ChatGPT model was the one chosen',async()=>{
  const f=fixture();
  const real=f.runtime.assist;let provider='claude';
  f.runtime.assist={...real,available:()=>true,status:()=>({available:true,source:'bridge',provider,label:'x'})};
@@ -1569,6 +1569,28 @@ test('which account answered: the bridge\'s Claude or, when Claude could not, Ch
  assert.equal(answers[1].querySelector('.sc-ra-msg-by'),null,'Claude answering is the ordinary case: nothing extra');
  assert.equal(f.sessionOf().data.chat[1].by,'codex','kept with the answer');
  f.stop();
+ // Asked of a ChatGPT model, ChatGPT answers as asked: the account is named, and nobody stood in for anybody.
+ for(const [aiLocalModel,aiEffort] of [['gpt-6.3-astra','auto'],['gpt-6.3-astra','max'],['chatgpt','auto'],['o4-mini','low']]){
+  const g=fixture({bridge:{version:'1.5.0'},prefs:{aiEndpoint:'',aiModel:'',aiKey:'',aiLocalModel,aiEffort}}),name=aiLocalModel+' '+aiEffort;
+  await g.runtime.assist.refresh();g.runtime.assist={...g.runtime.assist,status:()=>({available:true,source:'bridge',provider:'codex',label:'x'})};
+  await g.open();
+  g.aiReplies.push('## Summary\nShort.');g.press(g.byText('Make summary'));await settle(30);
+  const told=g.panel().querySelector('.sc-ra-summary .sc-ra-note').textContent;
+  assert.match(told,/^ChatGPT account \(this computer\) · /,name);assert.doesNotMatch(told,/answered instead/,name);
+  g.aiReplies.push('By ChatGPT.');typeText(g,'Who?');g.press(g.byText('Send'));await settle(30);
+  assert.equal(g.sessionOf().data.chat[1].by,'codex',name);
+  assert.equal(g.panel().querySelector('.sc-ra-msg-by'),null,name);
+  // The card over the page too.
+  await selectWords(g,g.panel().querySelector('.sc-ra-msg-assistant .sc-ra-md'),'ChatGPT');
+  g.aiReplies.push('An assistant.');g.press(menuLine(g,'explain'));await settle(30);
+  assert.match(g.doc.querySelector('.sc-ra-inline').textContent,/An assistant\./,name);
+  assert.equal(g.doc.querySelector('.sc-ra-inline .sc-ra-msg-by'),null,name);
+  // Claude chosen from here on, and ChatGPT answering: said again, under that answer only.
+  Object.assign(g.allPrefs,{aiLocalModel:'sonnet',aiEffort:'auto'});
+  g.aiReplies.push('Standing in.');typeText(g,'And now?');g.press(g.byText('Send'));await settle(30);
+  assert.deepEqual([...g.panel().querySelectorAll('.sc-ra-msg-assistant')].map(n=>!!n.querySelector('.sc-ra-msg-by')),[false,true],name);
+  g.stop();
+ }
 });
 
 test('long answers: an older one folds with "Show more", the newest stays open; an answer or the summary goes into a child note, escaped',async()=>{
@@ -1718,7 +1740,7 @@ test('the question box is at the foot of the panel, under its scroller and only 
  assert.equal(bar.querySelector('.sc-ra-selbar').hidden,true);
  const box=bar.querySelector('.sc-ra-composer');
  assert.ok(box.querySelector(':scope > .sc-ra-input'),'the words');
- assert.deepEqual([...box.querySelector('.sc-ra-composer-bar').children].map(n=>n.getAttribute('class').split(' ').pop()),['sc-ra-modes','sc-ra-model','sc-ra-send'],'then what the question is about, the model, and Send at the far end');
+ assert.deepEqual([...box.querySelector('.sc-ra-composer-bar').children].map(n=>n.getAttribute('class').split(' ').pop()),['sc-ra-model','sc-ra-switch','sc-ra-send'],'then the model at the left, and at the right the switch for what it is about, and Send');
  assert.equal(bar.querySelectorAll('.sc-ra-chips .sc-ra-chip').length,5,'the quick questions the cards above do not answer');
  assert.equal(bar.querySelector('.sc-ra-hint').textContent,'Enter sends · Shift+Enter new line · Check answers in the paper');
  assert.equal(bar.hidden,false,'shown with the AI tab');
@@ -1735,20 +1757,22 @@ test('the question box is at the foot of the panel, under its scroller and only 
  f.stop();
 });
 
-test('일반 대화 beside the model: nothing of the paper goes with the question, the quick questions step aside, page numbers go nowhere, and each conversation goes on from its own turns; the switch follows what is pressed and is kept with the paper',async()=>{
+// 이 논문만, the switch beside Send: on (a question is about this paper) or off (일반 대화).
+const paperOnly=f=>f.panel().querySelector('.sc-ra-askbar .sc-ra-switch'),isPaper=f=>paperOnly(f).getAttribute('aria-checked')==='true';
+
+test('이 논문만 switched off is 일반 대화: nothing of the paper goes with the question, the quick questions step aside, page numbers go nowhere, and each conversation goes on from its own turns; the switch follows what is pressed and is kept with the paper',async()=>{
  const f=fixture();await f.open();
- const bar=f.panel().querySelector('.sc-ra-askbar'),modes=bar.querySelector('.sc-ra-modes'),input=bar.querySelector('.sc-ra-input');
- const buttons=[...modes.querySelectorAll('.sc-ra-seg-btn')];
- const pressed=()=>buttons.filter(b=>b.getAttribute('aria-pressed')==='true').map(b=>b.textContent);
- assert.deepEqual(buttons.map(b=>b.textContent),['This paper','General']);assert.deepEqual(pressed(),['This paper'],'a paper starts on itself');
+ const bar=f.panel().querySelector('.sc-ra-askbar'),input=bar.querySelector('.sc-ra-input'),flip=async()=>{f.press(paperOnly(f));await settle();};
+ assert.equal(bar.querySelectorAll('[role="switch"]').length,1,'one button');
+ assert.equal(paperOnly(f).textContent,'Paper only');assert.equal(isPaper(f),true,'a paper starts on itself');assert.match(paperOnly(f).title,/^On: /);
  assert.deepEqual(ReaderAssist.unmarkedButtons(bar),[]);
  assert.equal(input.getAttribute('data-placeholder'),'Ask about this paper');
  const sent=()=>f.requests.filter(r=>r.body).map(r=>r.body.messages),ask=async(text,reply)=>{f.aiReplies.push(reply);typeText(f,text);f.press(f.byText('Send'));await settle(30);};
  await ask('Why M7?','It is stable (Results, p. 2).\n\nFOLLOW-UPS: How stable is it? | What limits it?');
  assert.match(sent()[0][0].content,/EXCERPTS:/);
  // General: the box and the line under it say so.
- f.press(buttons[1]);await settle();
- assert.deepEqual(pressed(),['General']);assert.equal(input.getAttribute('data-placeholder'),'Ask anything');
+ await flip();
+ assert.equal(isPaper(f),false);assert.match(paperOnly(f).title,/^Off: a general conversation\./);assert.equal(input.getAttribute('data-placeholder'),'Ask anything');
  assert.equal(bar.querySelector('.sc-ra-chips').hidden,true,'the quick questions are all about the paper');
  assert.match(bar.querySelector('.sc-ra-hint').textContent,/Nothing of this paper is sent$/);
  await ask('What is a COVID test kit?','A lateral flow test (see a textbook, p. 2).\n\nFOLLOW-UPS: How accurate is it? | How is it stored?');
@@ -1761,17 +1785,17 @@ test('일반 대화 beside the model: nothing of the paper goes with the questio
  const answers=[...list.querySelectorAll('.sc-ra-msg-assistant')];
  assert.equal(answers[0].querySelectorAll('.sc-ra-cite').length,1);assert.equal(answers[1].querySelectorAll('.sc-ra-cite').length,0);
  // A follow-up goes the way of its answer, whatever the switch says by then, and the switch goes with it.
- f.press(buttons[0]);await settle();assert.equal(bar.querySelector('.sc-ra-chips').hidden,false);
+ await flip();assert.equal(isPaper(f),true);assert.equal(bar.querySelector('.sc-ra-chips').hidden,false);
  f.aiReplies.push('About 80 to 90 per cent.');
  f.press([...list.querySelectorAll('.sc-ra-followups .sc-ra-chip')].find(b=>/How accurate/.test(b.textContent)));await settle(30);
- assert.deepEqual(pressed(),['General']);assert.doesNotMatch(sent()[2][0].content,/EXCERPT/);
+ assert.equal(isPaper(f),false);assert.doesNotMatch(sent()[2][0].content,/EXCERPT/);
  assert.deepEqual(sent()[2].slice(1).map(m=>m.role+': '+m.content.slice(0,24)),['user: What is a COVID test kit','assistant: A lateral flow test (see','user: How accurate is it?']);
  // Back to the paper: its own turns only.
- f.press(buttons[0]);await settle();await ask('And its limits?','Heat (Results, p. 1).');
+ await flip();await ask('And its limits?','Heat (Results, p. 1).');
  assert.deepEqual(sent()[3].slice(1).map(m=>m.content.slice(0,14)),['Why M7?','It is stable (','And its limits']);
  assert.deepEqual([...list.querySelectorAll('.sc-ra-turn')].map(n=>n.textContent),['General','This paper']);
  // Kept: which questions were general, and how the switch stood.
- f.press(buttons[1]);await settle();
+ await flip();
  const saved=f.sessionOf().data;
  assert.equal(saved.chatMode,'general');assert.deepEqual(saved.chat.map(m=>m.mode||'paper'),['paper','paper','general','general','general','general','paper','paper']);
  // Notes and memos of a general answer say it was not read from the paper.
@@ -1783,16 +1807,15 @@ test('일반 대화 beside the model: nothing of the paper goes with the questio
 
 test('a question typed while an answer is written waits with the conversation it was typed for',async()=>{
  const f=fixture();await f.open();
- const bar=f.panel().querySelector('.sc-ra-askbar'),[paper,general]=bar.querySelectorAll('.sc-ra-modes .sc-ra-seg-btn');
  const sent=()=>f.requests.filter(r=>r.body).map(r=>r.body.messages);
- f.press(general);await settle();
+ f.press(paperOnly(f));await settle();
  let release;f.aiReplies.push(()=>new Promise(r=>{release=()=>r({status:200,response:{choices:[{message:{content:'First.'}}]}});}),'Second.');
  typeText(f,'One?');f.press(f.byText('Send'));await settle(10);
  typeText(f,'Two?');f.press(f.byText('Send'));await settle(10);
- f.press(paper);await settle(10);release();await settle(60);
+ f.press(paperOnly(f));await settle(10);release();await settle(60);
  assert.equal(sent().length,2);assert.doesNotMatch(sent()[1][0].content,/EXCERPT/,'typed as a general question');
  assert.deepEqual(f.sessionOf().data.chat.map(m=>m.mode),['general','general','general','general']);
- assert.equal(paper.getAttribute('aria-pressed'),'true','the switch stays where the reader put it');
+ assert.equal(isPaper(f),true,'the switch stays where the reader put it');
  f.stop();
 });
 
@@ -1854,11 +1877,11 @@ test('words of an answer selected: the menu the page\'s selection gets, its line
 
 test('words of a general answer go on as general ones: nothing of the paper is sent with them, the card\'s answer is not kept among the paper\'s, and it joins the general conversation',async()=>{
  const f=fixture();await f.open();
- const modes=[...f.panel().querySelectorAll('.sc-ra-modes .sc-ra-seg-btn')],pressed=()=>modes.filter(b=>b.getAttribute('aria-pressed')==='true').map(b=>b.textContent),sent=()=>f.requests.filter(r=>r.body).map(r=>r.body.messages);
+ const sent=()=>f.requests.filter(r=>r.body).map(r=>r.body.messages);
  const PAPER=/EXCERPT|SUMMARY OF THE PAPER|Thermostable polymerase evolution|looking at page/;
- f.press(modes[1]);await settle();f.aiReplies.push('A test kit is a lateral flow assay (see p. 2 of any manual).');
+ f.press(paperOnly(f));await settle();f.aiReplies.push('A test kit is a lateral flow assay (see p. 2 of any manual).');
  typeText(f,'What is a test kit?');f.press(f.byText('Send'));await settle(30);
- f.press(modes[0]);await settle();
+ f.press(paperOnly(f));await settle();
  const answer=()=>f.panel().querySelector('.sc-ra-msg-assistant .sc-ra-md');
  await selectWords(f,answer(),'lateral flow assay');f.aiReplies.push('A strip that draws the sample along (p. 3).');f.press(menuLine(f,'explain'));await settle(30);
  assert.equal(sent().length,2);assert.doesNotMatch(JSON.stringify(sent()[1]),PAPER);
@@ -1867,13 +1890,13 @@ test('words of a general answer go on as general ones: nothing of the paper is s
  assert.equal((f.sessionOf().data.ex||[]).length,0);
  f.press([...card.querySelectorAll('[data-writes="note"]')][0]);await settle(20);assert.match(f.notes.at(-1).html,/AI answer \(general\)/);
  f.press(f.byText('Send to the panel chat',card)||[...card.querySelectorAll('[data-writes="cache"]')].at(-1));await settle(30);
- assert.deepEqual(pressed(),['General']);assert.deepEqual(f.sessionOf().data.chat.map(m=>m.mode),['general','general','general','general']);
+ assert.equal(isPaper(f),false);assert.deepEqual(f.sessionOf().data.chat.map(m=>m.mode),['general','general','general','general']);
  // The infographic and the dictionary say nothing of the paper either.
  await selectWords(f,answer(),'lateral flow assay');f.press(menuLine(f,'infographic'));await settle(30);assert.doesNotMatch(JSON.stringify(sent()[2]),PAPER);
  await selectWords(f,answer(),'assay');f.press(menuLine(f,'dict'));await settle(30);assert.doesNotMatch(JSON.stringify(sent()[3]),PAPER);assert.match(sent()[3].at(-1).content,/A test kit is a lateral flow assay/);
  // Asked about: the switch goes to the conversation the words are from.
- f.press(modes[0]);await settle();await selectWords(f,answer(),'lateral flow assay');f.press(menuLine(f,'ask'));await settle(12);
- assert.deepEqual(pressed(),['General']);
+ f.press(paperOnly(f));await settle();assert.equal(isPaper(f),true);await selectWords(f,answer(),'lateral flow assay');f.press(menuLine(f,'ask'));await settle(12);
+ assert.equal(isPaper(f),false);
  f.stop();
 });
 
@@ -6181,8 +6204,8 @@ test('a question asked after Zotero reloads the file, before the new file\'s len
 test('일반 대화 is not about the file: when a reload took pages out, what was said about the paper goes at the next opening and the general conversation stays; a quote over the box no longer names its page',async()=>{
  const io=memoryIO(),f=fixture({io});await f.open();
  f.core._primaryView._iframeWindow.PDFViewerApplication={pdfDocument:pdfWithText(10,'OLD')};await f.sync();
- const ask=async(q,reply)=>{f.aiReplies.push(reply);typeText(f,q);f.press(f.byText('Send'));await settle(30);},modes=()=>[...f.panel().querySelectorAll('.sc-ra-modes .sc-ra-seg-btn')];
- await ask('About the paper?','Paper answer.');f.press(modes()[1]);await settle();await ask('About PCR?','General answer.');
+ const ask=async(q,reply)=>{f.aiReplies.push(reply);typeText(f,q);f.press(f.byText('Send'));await settle(30);};
+ await ask('About the paper?','Paper answer.');f.press(paperOnly(f));await settle();await ask('About PCR?','General answer.');
  const s=f.sessionOf();s.quote={text:'some words',page:4,from:'translation'};
  const stat=io.stat;io.stat=async p=>p==='/lib/ATT.pdf'?{size:2222,lastModified:9}:stat(p);
  f.core._primaryView={_iframeWindow:{document:emptyViewDoc().doc,PDFViewerApplication:{pdfDocument:pdfWithText(9,'NEW')}}};
@@ -6194,7 +6217,7 @@ test('일반 대화 is not about the file: when a reload took pages out, what wa
  g.core._primaryView._iframeWindow.PDFViewerApplication={pdfDocument:pdfWithText(9,'NEW')};
  await g.open();await settle(20);
  assert.deepEqual(g.sessionOf().data.chat.map(m=>m.mode+' '+m.role+': '+m.content.trim()),['general user: About PCR?','general assistant: General answer.']);
- assert.equal([...g.panel().querySelectorAll('.sc-ra-modes .sc-ra-seg-btn')][1].getAttribute('aria-pressed'),'true','and the switch as it was left');
+ assert.equal(isPaper(g),false,'and the switch as it was left');
  g.stop();
 });
 
@@ -7270,7 +7293,8 @@ test('the menu offers every ChatGPT model the bridge names, as the settings list
  await f.runtime.assist.refresh();await f.open();await settle();
  const m=f.panel().querySelector('.sc-ra-model'),pill=m.querySelector('.sc-ra-pill'),menu=m.querySelector('.sc-ra-menu');
  const items=()=>[...menu.querySelectorAll('.sc-ra-menu-item')],models=()=>items().filter(b=>b.getAttribute('data-key')==='aiLocalModel');
- assert.match(pill.textContent,/ChatGPT · GPT-6\.2-Sol/,'the button says it as the list names it');
+ assert.equal(pill.textContent,'GPT-6.2-Sol','the button says it as the list names it; the name says whose it is');
+ assert.match(pill.title,/ChatGPT · GPT-6\.2-Sol$/,'and the tooltip in full');
  f.press(pill);await settle();
  assert.deepEqual(models().map(b=>b.textContent),['Automatic (Claude Sonnet, else ChatGPT)','Claude Sonnet','Claude Opus','Claude Haiku (fastest)','Claude Fable','ChatGPT · GPT-6.3-Astra','ChatGPT · GPT-6.2-Sol','ChatGPT · GPT-6-Luna'],'each model the bridge names, in its order, named as it names them');
  assert.deepEqual(items().filter(b=>b.getAttribute('aria-checked')==='true').map(b=>b.textContent),['ChatGPT · GPT-6.2-Sol','Automatic (Claude default · ChatGPT low)']);
@@ -7291,7 +7315,7 @@ test('the menu offers every ChatGPT model the bridge names, as the settings list
  assert.equal(menu.hidden,false);
  assert.deepEqual(models().map(b=>b.getAttribute('data-value')),['auto','sonnet','opus','haiku','fable','gpt-6.3-astra','gpt-7-nova','gpt-6-luna']);
  assert.equal(models().at(-1).textContent,'ChatGPT · gpt-6-luna');
- assert.match(pill.textContent,/ChatGPT · gpt-6-luna/,'a model the latest list does not name is said by its id, in the button too');
+ assert.equal(pill.textContent,'gpt-6-luna','a model the latest list does not name is said by its id, in the button too');
  f.press(pill);await settle();
  // A bridge that names none (older than 1.4.0, or not running): the account's default model, as before.
  f.runtime.assist.chatgptModels=async()=>[];

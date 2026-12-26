@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "version": "0.61.0",
+ "version": "0.61.1",
  "baseline": "Installed Ethereal Style 6.0.76: all 50 simple and dotted preference feature IDs plus requested workflows",
  "sourceFeatureIDs": [
   "AIGenerateRemark",
@@ -1641,7 +1641,7 @@
   {
    "id": "readerGeneralChat",
    "origin": "additional requested workflow",
-   "name": "대화의 이 논문 · 일반 대화 스위치: 논문 안에서 답하기와 논문을 보내지 않는 대화",
+   "name": "대화의 ‘이 논문만’ 켜고 끄기: 켜면 논문 안에서 답하고, 끄면 논문을 보내지 않는 일반 대화",
    "implementation": {
     "file": "src/paper-chat.js",
     "marker": "function generalMessages("
@@ -1650,8 +1650,8 @@
     "test/paper-chat.test.mjs",
     "test/reader-assist.test.mjs"
    ],
-   "entryPoint": "논문 도우미 → AI → 대화 → 질문 칸 아래 모델 단추 옆의 이 논문 | 일반 대화",
-   "condition": "두 대화는 각자의 앞말만 이어받는다. 고른 쪽은 논문마다 기억한다. 일반 대화의 답에 적힌 쪽 번호는 이 논문의 쪽으로 이어지지 않는다",
+   "entryPoint": "논문 도우미 → AI → 대화 → 질문 칸 오른쪽 아래의 ‘이 논문만’",
+   "condition": "두 대화는 각자의 앞말만 이어받는다. 켜고 끈 상태는 논문마다 기억한다. 일반 대화의 답에 적힌 쪽 번호는 이 논문의 쪽으로 이어지지 않는다",
    "status": "implemented"
   },
   {

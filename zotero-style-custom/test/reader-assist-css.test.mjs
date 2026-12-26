@@ -137,8 +137,16 @@ test('the question box is at the foot of the panel under its one scroller, a car
  assert.match(String(ring['box-shadow']),/^0 0 0 2px /,'focus shows on the card');
  assert.equal(ring['border-color'],'var(--sc-link)');
  assert.equal(decls('.sc-ra-askbar .sc-ra-input:focus')['box-shadow'],'none','and not twice');
- assert.equal(decls('.sc-ra-askbar .sc-ra-send')['margin-inline-start'],'auto','Send at the far end of the bar');
  const px=v=>Number((/(-?[\d.]+)px/.exec(String(v||''))||[])[1]);
+ // The model at the left gives way in a narrow panel; the switch and Send keep their width at the far end.
+ const flip=decls('.sc-ra-switch'),track=decls('.sc-ra-switch-track'),knob=decls('.sc-ra-switch-track::after'),far=decls('.sc-ra-switch[aria-checked="true"] .sc-ra-switch-track::after');
+ assert.equal(flip['margin-inline-start'],'auto','the switch and Send at the far end of the bar');
+ assert.equal(flip.flex,'none');assert.equal(decls('.sc-ra-askbar .sc-ra-send').flex,'none');assert.equal(decls('.sc-ra-model')['min-width'],'0');
+ // The knob stands as far from the one end when it is off as from the other when it is on, and what is on is not told by its place alone.
+ assert.equal(px(track.width)-px(far['inset-inline-start'])-px(knob.width),px(knob['inset-inline-start']));
+ assert.equal(px(knob.top)*2+px(knob.height),px(track.height),'in the middle of its track');
+ assert.notEqual(decls('.sc-ra-switch[aria-checked="true"] .sc-ra-switch-track').background,track.background);
+ assert.match(css,/@media \(prefers-reduced-motion:reduce\)\{\.sc-ra-switch-track,\.sc-ra-switch-track::after\{transition:none\}\}/);
  assert.ok(px(decls('.sc-ra-askbar .sc-ra-hint')['font-size']||decls('.sc-ra-hint')['font-size'])>=11,'what Enter does, at a readable size');
  // At the foot of the panel the model menu opens upward, over the box.
  const menu=decls('.sc-ra-model .sc-ra-menu');

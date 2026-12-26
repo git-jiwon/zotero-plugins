@@ -461,7 +461,9 @@
   /* A ChatGPT model picked from the bridge's list is named under ChatGPT: by the name the bridge's latest
      list gives it (GPT-6.2-Sol, as the menu says), by its id before a list has come or once it names it no more. */
   const codexNames=new Map();
-  const localName=m=>LOCAL_NAMES[m]||(/^(?:gpt-|o\d|codex-)/.test(String(m))?'ChatGPT · '+(codexNames.get(String(m).toLowerCase())||m):m);
+  // The names a ChatGPT model is asked for by: the settings' own two, and those of the bridge's list.
+  const CHATGPT_NAME=/^(?:(?:chatgpt|codex)(?:$|-)|gpt-|o\d)/;
+  const localName=m=>LOCAL_NAMES[m]||(CHATGPT_NAME.test(String(m))?'ChatGPT · '+(codexNames.get(String(m).toLowerCase())||m):m);
   const localLine=()=>{const l=localAI();return l?localName(l.model)+(l.effort?' · '+T('추론 {0}',t(EFFORT_LABEL[l.effort]||l.effort)):''):'';};
   // What a saved answer was filed under ("opus·high"), in the same words.
   const tagLabel=tag=>{const [m,e]=String(tag||'').split('·');return m?localName(m)+(e?' · '+T('추론 {0}',t(EFFORT_LABEL[e]||e)):''):'';};
@@ -473,12 +475,15 @@
    return l.effort||named?t(setupHere()?'설치된 AI 브리지가 오래되어 추론 수준과 일부 모델 설정이 적용되지 않습니다. Zotero 설정 → Zotelier → 번역·AI에서 ‘AI 브리지 설치·업데이트’를 누르세요.':'설치된 AI 브리지가 오래되어 추론 수준과 일부 모델 설정이 적용되지 않습니다. 플러그인 폴더의 bridge 설치 스크립트를 다시 실행하세요.'):'';
   };
   const summaryKeyOf=a=>[a.model,a.language,a.endpoint,a.rev].join('|');
-  /* Which account of the local bridge answered (it says so in a header, assist.js keeps it): 'claude', 'codex' when
-     Claude could not (its limit, or an error) and ChatGPT stood in, or null for an address in the settings. */
+  /* Which account of the local bridge answered (it says so in a header, assist.js keeps it): 'claude', 'codex' for a
+     ChatGPT model, or for Claude's when it could not (its limit, or an error), or null for an address in the settings. */
   const answeredBy=()=>{try{const s=runtime.assist&&typeof runtime.assist.status==='function'?runtime.assist.status():null;return s&&s.source==='bridge'&&(s.provider==='claude'||s.provider==='codex')?s.provider:null;}catch(_){return null;}};
   const BRIDGE_LABEL=(need('CustomStyleAssist','./assist.js')||{}).BRIDGE_LABEL||{claude:'Claude 계정 (이 컴퓨터)',codex:'ChatGPT 계정 (이 컴퓨터)'};
   const byLabel=by=>by&&BRIDGE_LABEL[by]?t(BRIDGE_LABEL[by]):'';
+  /* Said under an answer when ChatGPT stood in: its account answered what was asked of Claude. Asked of a ChatGPT
+     model, it answered as asked and there is nothing to say. The answer's own model tells (modelTag). */
   const FALLBACK_NOTE='Claude가 답하지 못해 ChatGPT 계정이 대신 답했습니다';
+  const stoodIn=m=>m.by==='codex'&&!CHATGPT_NAME.test(String(m.model||'').toLowerCase().split('·')[0].trim());
   const owner=(runtime.id||'style-custom')+'/reader-assist-'+Math.random().toString(36).slice(2);
 
   /* ---- the plugin's own cache folder ------------------------------------ */
@@ -1323,10 +1328,10 @@
    ui.input.addEventListener('blur',()=>{ui.composing=false;ui.clearOnCommit=false;});
    // Send is dead on an empty box, so it looks dead: a click that does nothing and says nothing is a bug.
    ui.input.addEventListener('input',()=>syncSend(session));
-   // Under the words: what the question is about, the model it goes to, and Send at the far end.
+   // Under the words: the model the question goes to at the left; at the right what it is about, and Send.
    const bar=el(doc,'div',{'class':'sc-ra-composer-bar'},composer);
-   buildModeSwitch(session,bar);
    ui.model=buildModelPicker(session,bar);
+   ui.mode=buildModeSwitch(session,bar);
    ui.send=button(session,bar,{title:'보내기',iconName:'send',cls:'sc-ra-send',mark:'ai',onClick:()=>sendTyped(session)});
    ui.input.addEventListener('keydown',event=>{
     // Enter sends; Shift+Enter is a new line; Enter that confirms a Korean/Japanese composition does not send.
@@ -1341,22 +1346,21 @@
    ui.selDrop=button(session,sel,{label:'삭제',iconName:'trash',cls:'sc-ra-seldrop',mark:'cache',onClick:()=>dropSelected(session)});
    syncSend(session);syncModel(session);syncMode(session);
   }
-  /* 이 논문 · 일반 대화, beside the model: what a question typed here is about. 이 논문 sends the paper's excerpts and
-     summary with it, and the answer keeps to them. 일반 대화 sends nothing of the paper, so the answer is about the
+  /* 이 논문만: one switch, on or off, for what a question typed here is about. On, the paper's excerpts and summary go
+     with it, and the answer keeps to them. Off is 일반 대화: nothing of the paper is sent, so the answer is about the
      question alone, and the quick questions, all about the paper, step aside. Each goes on from its own turns only.
-     Kept with this paper's conversation; a paper opened for the first time starts on 이 논문. The switch follows what is
+     Kept with this paper's conversation; a paper opened for the first time starts with it on. The switch follows what is
      asked by a press (a follow-up, a passage of the page): it always says how the next typed question goes. */
-  const CHAT_MODES=[['paper','이 논문','이 논문의 본문과 요약을 함께 보내, 논문 안에서 답합니다'],['general','일반 대화','논문을 보내지 않고, 무엇이든 묻고 답합니다']];
+  const MODE_TIPS={paper:'켜짐: 이 논문의 본문과 요약을 함께 보내, 논문 안에서 답합니다. 끄면 일반 대화입니다.',general:'꺼짐: 일반 대화입니다. 논문을 보내지 않고, 무엇이든 묻고 답합니다.'};
   const HINTS={paper:'Enter 전송 · Shift+Enter 줄바꿈 · AI 답은 원문에서 확인하세요',general:'Enter 전송 · Shift+Enter 줄바꿈 · 이 논문의 내용은 보내지 않습니다'};
   const chatMode=session=>session.data&&session.data.chatMode==='general'?'general':'paper';
   const modeOf=m=>m&&m.mode==='general'?'general':'paper';
   function buildModeSwitch(session,parent){
-   const doc=session.doc,seg=session.ui.modes=el(doc,'div',{'class':'sc-ra-seg sc-ra-modes',role:'group','aria-label':t('무엇에 대해 물을지')},parent);
-   for(const [id,label,tip] of CHAT_MODES){
-    const b=el(doc,'button',{type:'button','class':'sc-ra-seg-btn','data-writes':'cache','data-mode':id,'aria-pressed':'false',title:t(tip),text:t(label)},seg);
-    // Pressed with the mouse, the next thing is the question: the words go straight to the box.
-    b.addEventListener('click',event=>{event.stopPropagation();setChatMode(session,id);if(event.detail>0)try{session.ui.input.focus();}catch(_){}});
-   }
+   const doc=session.doc,b=el(doc,'button',{type:'button','class':'sc-ra-switch',role:'switch','aria-checked':'true','data-writes':'cache'},parent);
+   el(doc,'span',{text:t('이 논문만')},b);el(doc,'span',{'class':'sc-ra-switch-track','aria-hidden':'true'},b);
+   // Pressed with the mouse, the next thing is the question: the words go straight to the box.
+   b.addEventListener('click',event=>{event.stopPropagation();setChatMode(session,chatMode(session)==='general'?'paper':'general');if(event.detail>0)try{session.ui.input.focus();}catch(_){}});
+   return b;
   }
   function setChatMode(session,mode){
    if(chatMode(session)===mode)return;
@@ -1365,10 +1369,9 @@
    saveSoon(session);tabstops(session);
   }
   function syncMode(session){
-   const ui=session.ui;if(!ui||!ui.modes)return;
+   const ui=session.ui;if(!ui||!ui.mode)return;
    const mode=chatMode(session);
-   for(const b of ui.modes.querySelectorAll('.sc-ra-seg-btn'))b.setAttribute('aria-pressed',String(b.getAttribute('data-mode')===mode));
-   slideIndicator(ui.modes);
+   ui.mode.setAttribute('aria-checked',String(mode==='paper'));ui.mode.title=t(MODE_TIPS[mode]);
    ui.input.setAttribute('data-placeholder',t(session.quote?'이 부분에 대해 물어보세요':mode==='general'?'무엇이든 물어보세요':'이 논문에 대해 물어보세요'));
    ui.askHint.textContent=t(HINTS[mode]);
    ui.askChips.hidden=mode==='general'||!!session.chatSelect;
@@ -1417,7 +1420,7 @@
     session.codexModels=next;
     codexNames.clear();for(const one of next)codexNames.set(one.id,one.name);
     // The button says the model chosen in the words the list gives it.
-    if(m&&m.text&&!m.toggle.hidden){const line=localLine();if(line&&m.text.textContent!==line){m.text.textContent=line;m.toggle.title=T('답할 모델: {0}',line);}}
+    if(m&&m.text&&!m.toggle.hidden)nameModel(m);
     if(!same&&m&&!m.list.hidden)fillModelMenu(session,m);
    },()=>{});
   }
@@ -1455,12 +1458,18 @@
    if(session.destroyed)return;
    syncModel(session);renderSummary(session);if(study)study.languageChanged(session);
   }
+  /* The button's words: the model chosen and its level. A name that starts with GPT says whose it is, so there
+     'ChatGPT · ' stands in the tooltip and the menu only: beside the switch the button has little room. */
+  function nameModel(m){
+   const line=localLine();if(!line)return;
+   m.text.textContent=line.replace(/^ChatGPT · (?=gpt-)/i,'');m.toggle.title=T('답할 모델: {0}',line);
+  }
   function syncModel(session){
    const m=session.ui&&session.ui.model;if(!m)return;
    let ready=false;try{ready=!!runtime.assist?.available?.();}catch(_){ready=false;}
    const bridge=ready?localAI():null;
    m.wrap.hidden=!ready;m.toggle.hidden=!bridge;
-   if(bridge){const line=localLine();m.text.textContent=line;m.toggle.title=T('답할 모델: {0}',line);m.name.hidden=true;if(session.codexModels===undefined){session.codexModels=null;askCodexModels(session,m);}return;}
+   if(bridge){nameModel(m);m.name.hidden=true;if(session.codexModels===undefined){session.codexModels=null;askCodexModels(session,m);}return;}
    m.close();
    const typed=ready?String(runtime.pref('aiModel','')||'').trim():'';
    m.name.hidden=!typed;m.name.textContent=typed;m.name.title=t('이 서버의 모델입니다. 설정 → 번역·AI에서 바꿉니다.');
@@ -1685,7 +1694,7 @@
     renderMarkdown(session.doc,ui.summaryBody,entry.text,{pages:pageCount(session.reader),onPage:page=>goToPage(session,page)});
     // The account that answered, and (with the bridge) the model and level it was filed under: "Claude 계정 · opus·high".
     const who=[byLabel(entry.by),entry.by?tagLabel(entry.model):''].filter(Boolean).join(' · ')||entry.model||t('모델 미표기');
-    ui.summaryNote.textContent=T('{0} · {1}',who,new Date(entry.at).toLocaleDateString())+(entry.by==='codex'?' · '+t(FALLBACK_NOTE):'')+(entry.truncated?' · '+t('긴 논문이라 일부만 읽혔습니다'):'')+(entry.incomplete?' · '+t('요약이 중간에 끊겼습니다. 다시 만들어 보세요.'):'');
+    ui.summaryNote.textContent=T('{0} · {1}',who,new Date(entry.at).toLocaleDateString())+(stoodIn(entry)?' · '+t(FALLBACK_NOTE):'')+(entry.truncated?' · '+t('긴 논문이라 일부만 읽혔습니다'):'')+(entry.incomplete?' · '+t('요약이 중간에 끊겼습니다. 다시 만들어 보세요.'):'');
     if(entry.editedAt){ui.summaryNote.textContent+=' · '+t('직접 고침');ui.summaryNote.setAttribute('title',editedTip(entry.editedAt));}
    }else if(state==='error'){el(session.doc,'p',{'class':'sc-ra-error',text:session.summaryError||''},ui.summaryBody);}
    else ui.summaryNote.textContent=(configured?(aiPlace()?T('눌러야 보냅니다 · {0}. 본문 일부, 제목·초록, 이 논문의 태그·메모와 같은 컬렉션 논문 제목을 보냅니다.',aiPlace()):t('눌러야 AI 서버로 보냅니다. 본문 일부, 제목·초록, 이 논문의 태그·메모와 같은 컬렉션 논문 제목을 보냅니다.')):noAIText())+(configured&&localLine()?' '+T('모델: {0}.',localLine()):'')+(configured&&bridgeNotice()?' '+bridgeNotice():'');
@@ -1764,7 +1773,7 @@
     else body.textContent=m.content;
     if(m.error)el(doc,'p',{'class':'sc-ra-error',text:m.error},bubble);
     else if(m.role==='assistant'&&m.incomplete&&!m.streaming)el(doc,'p',{'class':'sc-ra-error',text:t('답변이 중간에 끊겼습니다. 다시 물어보세요.')},bubble);
-    if(m.role==='assistant'&&m.by==='codex'&&!m.streaming)el(doc,'p',{'class':'sc-ra-msg-by',text:t(FALLBACK_NOTE)},bubble);
+    if(m.role==='assistant'&&!m.streaming&&stoodIn(m))el(doc,'p',{'class':'sc-ra-msg-by',text:t(FALLBACK_NOTE)},bubble);
     if(!choosing&&m.role==='assistant'&&!m.streaming&&m.content){
      const actions=el(doc,'div',{'class':'sc-ra-actions sc-ra-msg-actions'},bubble);
      if(long){
@@ -3996,7 +4005,7 @@
     else renderMarkdown(doc,text,(m.streaming?PC.splitFollowUps(m.content).body:m.content)||(m.streaming?t('답을 쓰는 중…'):''),pagesOfCard(session));
     if(m.error)el(doc,'p',{'class':'sc-ra-error',text:m.error},bubble);
     else if(!mine&&m.incomplete&&!m.streaming)el(doc,'p',{'class':'sc-ra-error',text:t('답변이 중간에 끊겼습니다. 다시 물어보세요.')},bubble);
-    if(!mine&&m.by==='codex'&&!m.streaming)el(doc,'p',{'class':'sc-ra-msg-by',text:t(FALLBACK_NOTE)},bubble);
+    if(!mine&&!m.streaming&&stoodIn(m))el(doc,'p',{'class':'sc-ra-msg-by',text:t(FALLBACK_NOTE)},bubble);
     if(mine||m.streaming||!m.content||index!==newest)return;
     if(Array.isArray(m.followUps)&&m.followUps.length){
      const next=el(doc,'div',{'class':'sc-ra-chips sc-ra-followups','aria-label':t('이어서 물어보기')},bubble);

@@ -574,13 +574,19 @@
 .sc-ra-quote{display:flex;align-items:flex-start;gap:4px;padding:6px 5px 6px 10px;border-radius:12px;background:var(--sc-soft)}
 .sc-ra-quote-text{flex:1;min-width:0;font-size:12px;line-height:1.5;color:var(--sc-muted);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
 .sc-ra-quote .sc-ra-icon{flex:none;width:20px;height:20px}
-/* One line; in a panel too narrow for the model's name to be read beside the switch, the model and Send go under it. */
-.sc-ra-composer-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
-.sc-ra-askbar .sc-ra-send{flex:none;margin-inline-start:auto;width:32px;height:32px}
-/* 이 논문 · 일반 대화: whole at any width; the model's name beside it gives way. */
-.sc-ra-modes{flex:none}
-.sc-ra-modes .sc-ra-seg-btn{flex:none;height:24px;padding:0 10px}
-.sc-ra-model{flex:1 1 104px;min-width:0;max-width:max-content}
+/* The model at the left, its name giving way in a narrow panel; the switch and Send, whole at any width, at the right. */
+.sc-ra-composer-bar{display:flex;align-items:center;gap:6px;min-width:0}
+.sc-ra-askbar .sc-ra-send{flex:none;width:32px;height:32px}
+/* 이 논문만: on, the accent and the knob at the far end; off, grey. */
+.sc-ra-switch{flex:none;display:inline-flex;align-items:center;gap:7px;height:26px;margin-inline-start:auto;padding:0 6px 0 9px;border:0;border-radius:999px;background:transparent;font-size:12px;color:var(--sc-muted);white-space:nowrap}
+.sc-ra-switch:hover{background:var(--sc-soft)}
+.sc-ra-switch:hover,.sc-ra-switch[aria-checked="true"]{color:var(--sc-ink)}
+.sc-ra-switch-track{position:relative;flex:none;width:28px;height:16px;border-radius:999px;background:color-mix(in srgb,var(--sc-ink) 50%,transparent);transition:background-color var(--sc-slide)}
+.sc-ra-switch-track::after{content:"";position:absolute;top:2px;inset-inline-start:2px;width:12px;height:12px;border-radius:999px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,0.24);transition:inset-inline-start var(--sc-slide)}
+.sc-ra-switch[aria-checked="true"] .sc-ra-switch-track{background:var(--sc-link)}
+.sc-ra-switch[aria-checked="true"] .sc-ra-switch-track::after{inset-inline-start:14px}
+@media (prefers-reduced-motion:reduce){.sc-ra-switch-track,.sc-ra-switch-track::after{transition:none}}
+.sc-ra-model{min-width:0}
 .sc-ra-model .sc-ra-pill{max-width:220px;color:var(--sc-muted)}
 .sc-ra-model .sc-ra-pill:hover{color:var(--sc-ink)}
 .sc-ra-model-name{display:inline-block;max-width:220px;padding:0 4px;font-size:12px;color:var(--sc-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -832,7 +838,7 @@ h3.sc-tc-p:first-child,.sc-tc-ask + h3.sc-tc-p{margin-top:0}
 .sc-ra[data-dock="bottom"] .sc-ra-askbar .sc-ra-chip{flex:none}
 .sc-ra[data-dock="bottom"] .sc-ra-askbar .sc-ra-composer{flex-direction:row;align-items:flex-end;padding:6px 6px 6px 12px}
 .sc-ra[data-dock="bottom"] .sc-ra-askbar .sc-ra-input{flex:1;min-width:0;min-height:32px;max-height:96px;padding:6px 4px 6px 0}
-.sc-ra[data-dock="bottom"] .sc-ra-composer-bar{flex:none;flex-wrap:nowrap}
+.sc-ra[data-dock="bottom"] .sc-ra-composer-bar{flex:none}
 .sc-ra[data-dock="bottom"] .sc-ra-askbar .sc-ra-hint{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* Picking exchanges of the conversation to remove (reader-assist.js startSelect). Each exchange is a soft
    rounded group with a round mark at its start; a picked one is tinted and its mark filled. The foot of the panel, in
