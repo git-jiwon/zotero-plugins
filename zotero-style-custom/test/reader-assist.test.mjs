@@ -1740,7 +1740,7 @@ test('the question box is at the foot of the panel, under its scroller and only 
  assert.equal(bar.querySelector('.sc-ra-selbar').hidden,true);
  const box=bar.querySelector('.sc-ra-composer');
  assert.ok(box.querySelector(':scope > .sc-ra-input'),'the words');
- assert.deepEqual([...box.querySelector('.sc-ra-composer-bar').children].map(n=>n.getAttribute('class').split(' ').pop()),['sc-ra-model','sc-ra-switch','sc-ra-send'],'then the model at the left, and at the right the switch for what it is about, and Send');
+ assert.deepEqual([...box.querySelector('.sc-ra-composer-bar').children].map(n=>n.getAttribute('class').split(' ').pop()),['sc-ra-model','sc-ra-only','sc-ra-send'],'then the model at the left, and at the right the button for what it is about, and Send');
  assert.equal(bar.querySelectorAll('.sc-ra-chips .sc-ra-chip').length,5,'the quick questions the cards above do not answer');
  assert.equal(bar.querySelector('.sc-ra-hint').textContent,'Enter sends · Shift+Enter new line · Check answers in the paper');
  assert.equal(bar.hidden,false,'shown with the AI tab');
@@ -1757,13 +1757,13 @@ test('the question box is at the foot of the panel, under its scroller and only 
  f.stop();
 });
 
-// 이 논문만, the switch beside Send: on (a question is about this paper) or off (일반 대화).
-const paperOnly=f=>f.panel().querySelector('.sc-ra-askbar .sc-ra-switch'),isPaper=f=>paperOnly(f).getAttribute('aria-checked')==='true';
+// 이 논문만, the button beside Send: pressed (a question is about this paper) or not (일반 대화).
+const paperOnly=f=>f.panel().querySelector('.sc-ra-askbar .sc-ra-only'),isPaper=f=>paperOnly(f).getAttribute('aria-pressed')==='true';
 
-test('이 논문만 switched off is 일반 대화: nothing of the paper goes with the question, the quick questions step aside, page numbers go nowhere, and each conversation goes on from its own turns; the switch follows what is pressed and is kept with the paper',async()=>{
+test('이 논문만 pressed off is 일반 대화: nothing of the paper goes with the question, the quick questions step aside, page numbers go nowhere, and each conversation goes on from its own turns; the button follows what is asked and is kept with the paper',async()=>{
  const f=fixture();await f.open();
  const bar=f.panel().querySelector('.sc-ra-askbar'),input=bar.querySelector('.sc-ra-input'),flip=async()=>{f.press(paperOnly(f));await settle();};
- assert.equal(bar.querySelectorAll('[role="switch"]').length,1,'one button');
+ assert.equal(bar.querySelectorAll('.sc-ra-composer-bar [aria-pressed]').length,1,'one button');assert.equal(paperOnly(f).children.length,0,'its name and nothing else');
  assert.equal(paperOnly(f).textContent,'Paper only');assert.equal(isPaper(f),true,'a paper starts on itself');assert.match(paperOnly(f).title,/^On: /);
  assert.deepEqual(ReaderAssist.unmarkedButtons(bar),[]);
  assert.equal(input.getAttribute('data-placeholder'),'Ask about this paper');
@@ -1784,7 +1784,7 @@ test('이 논문만 switched off is 일반 대화: nothing of the paper goes wit
  assert.deepEqual([...list.children].map(n=>n.classList.contains('sc-ra-turn')?'['+n.textContent+']':n.querySelector('.sc-ra-md').textContent.slice(0,12)),['Why M7?','It is stable','[General]','What is a CO','A lateral fl']);
  const answers=[...list.querySelectorAll('.sc-ra-msg-assistant')];
  assert.equal(answers[0].querySelectorAll('.sc-ra-cite').length,1);assert.equal(answers[1].querySelectorAll('.sc-ra-cite').length,0);
- // A follow-up goes the way of its answer, whatever the switch says by then, and the switch goes with it.
+ // A follow-up goes the way of its answer, whatever the button says by then, and the button goes with it.
  await flip();assert.equal(isPaper(f),true);assert.equal(bar.querySelector('.sc-ra-chips').hidden,false);
  f.aiReplies.push('About 80 to 90 per cent.');
  f.press([...list.querySelectorAll('.sc-ra-followups .sc-ra-chip')].find(b=>/How accurate/.test(b.textContent)));await settle(30);
@@ -1794,7 +1794,7 @@ test('이 논문만 switched off is 일반 대화: nothing of the paper goes wit
  await flip();await ask('And its limits?','Heat (Results, p. 1).');
  assert.deepEqual(sent()[3].slice(1).map(m=>m.content.slice(0,14)),['Why M7?','It is stable (','And its limits']);
  assert.deepEqual([...list.querySelectorAll('.sc-ra-turn')].map(n=>n.textContent),['General','This paper']);
- // Kept: which questions were general, and how the switch stood.
+ // Kept: which questions were general, and how the button stood.
  await flip();
  const saved=f.sessionOf().data;
  assert.equal(saved.chatMode,'general');assert.deepEqual(saved.chat.map(m=>m.mode||'paper'),['paper','paper','general','general','general','general','paper','paper']);
@@ -1815,7 +1815,7 @@ test('a question typed while an answer is written waits with the conversation it
  f.press(paperOnly(f));await settle(10);release();await settle(60);
  assert.equal(sent().length,2);assert.doesNotMatch(sent()[1][0].content,/EXCERPT/,'typed as a general question');
  assert.deepEqual(f.sessionOf().data.chat.map(m=>m.mode),['general','general','general','general']);
- assert.equal(isPaper(f),true,'the switch stays where the reader put it');
+ assert.equal(isPaper(f),true,'the button stays as the reader left it');
  f.stop();
 });
 
@@ -1894,7 +1894,7 @@ test('words of a general answer go on as general ones: nothing of the paper is s
  // The infographic and the dictionary say nothing of the paper either.
  await selectWords(f,answer(),'lateral flow assay');f.press(menuLine(f,'infographic'));await settle(30);assert.doesNotMatch(JSON.stringify(sent()[2]),PAPER);
  await selectWords(f,answer(),'assay');f.press(menuLine(f,'dict'));await settle(30);assert.doesNotMatch(JSON.stringify(sent()[3]),PAPER);assert.match(sent()[3].at(-1).content,/A test kit is a lateral flow assay/);
- // Asked about: the switch goes to the conversation the words are from.
+ // Asked about: the button goes to the conversation the words are from.
  f.press(paperOnly(f));await settle();assert.equal(isPaper(f),true);await selectWords(f,answer(),'lateral flow assay');f.press(menuLine(f,'ask'));await settle(12);
  assert.equal(isPaper(f),false);
  f.stop();
@@ -6217,7 +6217,7 @@ test('일반 대화 is not about the file: when a reload took pages out, what wa
  g.core._primaryView._iframeWindow.PDFViewerApplication={pdfDocument:pdfWithText(9,'NEW')};
  await g.open();await settle(20);
  assert.deepEqual(g.sessionOf().data.chat.map(m=>m.mode+' '+m.role+': '+m.content.trim()),['general user: About PCR?','general assistant: General answer.']);
- assert.equal(isPaper(g),false,'and the switch as it was left');
+ assert.equal(isPaper(g),false,'and the button as it was left');
  g.stop();
 });
 

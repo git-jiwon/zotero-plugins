@@ -69,6 +69,25 @@ for(const [scheme,root] of Object.entries(THEMES)){
   }
  });
 }
+/* color-mix(in srgb, A p%, B) as it is drawn: mixed with each colour's own alpha counted in, one mix inside another too. */
+function shade(value){
+ const v=value.trim();if(!v.startsWith('color-mix('))return parseColor(v);
+ const parts=[''];let depth=0;for(const ch of v.slice('color-mix('.length,-1)){if(ch==='(')depth++;if(ch===')')depth--;if(ch===','&&!depth)parts.push('');else parts[parts.length-1]+=ch;}
+ const [,first,share]=/^(.*?)\s+([\d.]+)%$/.exec(parts[1].trim()),p=Number(share)/100,a=shade(first),b=shade(parts[2]),alpha=a[3]*p+b[3]*(1-p);
+ return alpha?[0,1,2].map(i=>(a[i]*a[3]*p+b[i]*b[3]*(1-p))/alpha).concat(alpha):[0,0,0,0];
+}
+for(const [scheme,root] of Object.entries(THEMES)){
+ test(`${scheme}: 이 논문만 keeps its words at 4.5:1 pressed or not, under the pointer too, and pressed is another colour`,()=>{
+  const vars={};for(const [k,v] of Object.entries(panelVars))vars[k]=resolve(v,vars,root);
+  const card=parseColor(resolve('var(--sc-card)',vars,root)),of=sel=>rules(css).filter(r=>r.sel===sel).reduce((a,r)=>Object.assign(a,r.decls),{}),paint=v=>shade(resolve(v,vars,root));
+  const rest=of('.sc-ra-only'),on=of('.sc-ra-only[aria-pressed="true"]'),seen={};
+  for(const [name,look] of [['off',rest],['off, pointer',{...rest,...of('.sc-ra-only:hover')}],['on',on],['on, pointer',{...on,...of('.sc-ra-only[aria-pressed="true"]:hover')}]]){
+   const back=over(paint(look.background),card),r=ratio(over(paint(look.color),back),back);seen[name]=back.map(Math.round).join();
+   assert.ok(r>=4.5,`${scheme} ${name}: ${r.toFixed(2)}:1`);
+  }
+  assert.equal(new Set(Object.values(seen)).size,4,JSON.stringify(seen));
+ });
+}
 test('the button reset has no class weight',()=>{
  // :where() keeps the reset at zero specificity, so every .sc-ra-* rule after it still wins. The
  // figure window and the translation column take the same reset, the same weightless way.
@@ -138,15 +157,12 @@ test('the question box is at the foot of the panel under its one scroller, a car
  assert.equal(ring['border-color'],'var(--sc-link)');
  assert.equal(decls('.sc-ra-askbar .sc-ra-input:focus')['box-shadow'],'none','and not twice');
  const px=v=>Number((/(-?[\d.]+)px/.exec(String(v||''))||[])[1]);
- // The model at the left gives way in a narrow panel; the switch and Send keep their width at the far end.
- const flip=decls('.sc-ra-switch'),track=decls('.sc-ra-switch-track'),knob=decls('.sc-ra-switch-track::after'),far=decls('.sc-ra-switch[aria-checked="true"] .sc-ra-switch-track::after');
- assert.equal(flip['margin-inline-start'],'auto','the switch and Send at the far end of the bar');
- assert.equal(flip.flex,'none');assert.equal(decls('.sc-ra-askbar .sc-ra-send').flex,'none');assert.equal(decls('.sc-ra-model')['min-width'],'0');
- // The knob stands as far from the one end when it is off as from the other when it is on, and what is on is not told by its place alone.
- assert.equal(px(track.width)-px(far['inset-inline-start'])-px(knob.width),px(knob['inset-inline-start']));
- assert.equal(px(knob.top)*2+px(knob.height),px(track.height),'in the middle of its track');
- assert.notEqual(decls('.sc-ra-switch[aria-checked="true"] .sc-ra-switch-track').background,track.background);
- assert.match(css,/@media \(prefers-reduced-motion:reduce\)\{\.sc-ra-switch-track,\.sc-ra-switch-track::after\{transition:none\}\}/);
+ // The model at the left gives way in a narrow panel; 이 논문만 and Send keep their width at the far end.
+ const only=decls('.sc-ra-only'),pressed=decls('.sc-ra-only[aria-pressed="true"]');
+ assert.equal(only['margin-inline-start'],'auto','이 논문만 and Send at the far end of the bar');
+ assert.equal(only.flex,'none');assert.equal(decls('.sc-ra-askbar .sc-ra-send').flex,'none');assert.equal(decls('.sc-ra-model')['min-width'],'0');
+ assert.equal(only.height,decls('.sc-ra-pill').height,'as tall as the model button');assert.equal(only.background,decls('.sc-ra-pill').background,'and, not pressed, its grey');
+ assert.deepEqual(Object.keys(pressed).sort(),['background','color'],'a press changes its colours and not its size, so nothing beside it moves');
  assert.ok(px(decls('.sc-ra-askbar .sc-ra-hint')['font-size']||decls('.sc-ra-hint')['font-size'])>=11,'what Enter does, at a readable size');
  // At the foot of the panel the model menu opens upward, over the box.
  const menu=decls('.sc-ra-model .sc-ra-menu');

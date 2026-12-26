@@ -574,18 +574,14 @@
 .sc-ra-quote{display:flex;align-items:flex-start;gap:4px;padding:6px 5px 6px 10px;border-radius:12px;background:var(--sc-soft)}
 .sc-ra-quote-text{flex:1;min-width:0;font-size:12px;line-height:1.5;color:var(--sc-muted);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
 .sc-ra-quote .sc-ra-icon{flex:none;width:20px;height:20px}
-/* The model at the left, its name giving way in a narrow panel; the switch and Send, whole at any width, at the right. */
+/* The model at the left, its name giving way in a narrow panel; 이 논문만 and Send, whole at any width, at the right. */
 .sc-ra-composer-bar{display:flex;align-items:center;gap:6px;min-width:0}
 .sc-ra-askbar .sc-ra-send{flex:none;width:32px;height:32px}
-/* 이 논문만: on, the accent and the knob at the far end; off, grey. */
-.sc-ra-switch{flex:none;display:inline-flex;align-items:center;gap:7px;height:26px;margin-inline-start:auto;padding:0 6px 0 9px;border:0;border-radius:999px;background:transparent;font-size:12px;color:var(--sc-muted);white-space:nowrap}
-.sc-ra-switch:hover{background:var(--sc-soft)}
-.sc-ra-switch:hover,.sc-ra-switch[aria-checked="true"]{color:var(--sc-ink)}
-.sc-ra-switch-track{position:relative;flex:none;width:28px;height:16px;border-radius:999px;background:color-mix(in srgb,var(--sc-ink) 50%,transparent);transition:background-color var(--sc-slide)}
-.sc-ra-switch-track::after{content:"";position:absolute;top:2px;inset-inline-start:2px;width:12px;height:12px;border-radius:999px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,0.24);transition:inset-inline-start var(--sc-slide)}
-.sc-ra-switch[aria-checked="true"] .sc-ra-switch-track{background:var(--sc-link)}
-.sc-ra-switch[aria-checked="true"] .sc-ra-switch-track::after{inset-inline-start:14px}
-@media (prefers-reduced-motion:reduce){.sc-ra-switch-track,.sc-ra-switch-track::after{transition:none}}
+/* 이 논문만: pressed, tinted with the accent; not pressed, the grey of the model button. Its width is the same either way. */
+.sc-ra-only{flex:none;height:26px;margin-inline-start:auto;padding:0 11px;border:0;border-radius:999px;background:var(--sc-soft);font-size:12px;color:var(--sc-muted);white-space:nowrap}
+.sc-ra-only:hover{background:var(--sc-soft2);color:var(--sc-ink)}
+.sc-ra-only[aria-pressed="true"]{background:color-mix(in srgb,var(--sc-link) 13%,var(--sc-card));color:color-mix(in srgb,var(--sc-link) 78%,var(--sc-ink))}
+.sc-ra-only[aria-pressed="true"]:hover{background:color-mix(in srgb,var(--sc-link) 20%,var(--sc-card))}
 .sc-ra-model{min-width:0}
 .sc-ra-model .sc-ra-pill{max-width:220px;color:var(--sc-muted)}
 .sc-ra-model .sc-ra-pill:hover{color:var(--sc-ink)}

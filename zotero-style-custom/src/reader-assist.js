@@ -1331,7 +1331,7 @@
    // Under the words: the model the question goes to at the left; at the right what it is about, and Send.
    const bar=el(doc,'div',{'class':'sc-ra-composer-bar'},composer);
    ui.model=buildModelPicker(session,bar);
-   ui.mode=buildModeSwitch(session,bar);
+   ui.mode=buildModeButton(session,bar);
    ui.send=button(session,bar,{title:'보내기',iconName:'send',cls:'sc-ra-send',mark:'ai',onClick:()=>sendTyped(session)});
    ui.input.addEventListener('keydown',event=>{
     // Enter sends; Shift+Enter is a new line; Enter that confirms a Korean/Japanese composition does not send.
@@ -1346,18 +1346,18 @@
    ui.selDrop=button(session,sel,{label:'삭제',iconName:'trash',cls:'sc-ra-seldrop',mark:'cache',onClick:()=>dropSelected(session)});
    syncSend(session);syncModel(session);syncMode(session);
   }
-  /* 이 논문만: one switch, on or off, for what a question typed here is about. On, the paper's excerpts and summary go
-     with it, and the answer keeps to them. Off is 일반 대화: nothing of the paper is sent, so the answer is about the
-     question alone, and the quick questions, all about the paper, step aside. Each goes on from its own turns only.
-     Kept with this paper's conversation; a paper opened for the first time starts with it on. The switch follows what is
-     asked by a press (a follow-up, a passage of the page): it always says how the next typed question goes. */
+  /* 이 논문만: one button, pressed or not, for what a question typed here is about. Pressed, the paper's excerpts and
+     summary go with it, and the answer keeps to them. Not pressed is 일반 대화: nothing of the paper is sent, so the
+     answer is about the question alone, and the quick questions, all about the paper, step aside. Each goes on from its
+     own turns only. Kept with this paper's conversation; a paper opened for the first time starts with it pressed. The
+     button follows what is asked by another press (a follow-up, a passage of the page): it always says how the next
+     typed question goes. */
   const MODE_TIPS={paper:'켜짐: 이 논문의 본문과 요약을 함께 보내, 논문 안에서 답합니다. 끄면 일반 대화입니다.',general:'꺼짐: 일반 대화입니다. 논문을 보내지 않고, 무엇이든 묻고 답합니다.'};
   const HINTS={paper:'Enter 전송 · Shift+Enter 줄바꿈 · AI 답은 원문에서 확인하세요',general:'Enter 전송 · Shift+Enter 줄바꿈 · 이 논문의 내용은 보내지 않습니다'};
   const chatMode=session=>session.data&&session.data.chatMode==='general'?'general':'paper';
   const modeOf=m=>m&&m.mode==='general'?'general':'paper';
-  function buildModeSwitch(session,parent){
-   const doc=session.doc,b=el(doc,'button',{type:'button','class':'sc-ra-switch',role:'switch','aria-checked':'true','data-writes':'cache'},parent);
-   el(doc,'span',{text:t('이 논문만')},b);el(doc,'span',{'class':'sc-ra-switch-track','aria-hidden':'true'},b);
+  function buildModeButton(session,parent){
+   const b=el(session.doc,'button',{type:'button','class':'sc-ra-only','aria-pressed':'true','data-writes':'cache',text:t('이 논문만')},parent);
    // Pressed with the mouse, the next thing is the question: the words go straight to the box.
    b.addEventListener('click',event=>{event.stopPropagation();setChatMode(session,chatMode(session)==='general'?'paper':'general');if(event.detail>0)try{session.ui.input.focus();}catch(_){}});
    return b;
@@ -1371,7 +1371,7 @@
   function syncMode(session){
    const ui=session.ui;if(!ui||!ui.mode)return;
    const mode=chatMode(session);
-   ui.mode.setAttribute('aria-checked',String(mode==='paper'));ui.mode.title=t(MODE_TIPS[mode]);
+   ui.mode.setAttribute('aria-pressed',String(mode==='paper'));ui.mode.title=t(MODE_TIPS[mode]);
    ui.input.setAttribute('data-placeholder',t(session.quote?'이 부분에 대해 물어보세요':mode==='general'?'무엇이든 물어보세요':'이 논문에 대해 물어보세요'));
    ui.askHint.textContent=t(HINTS[mode]);
    ui.askChips.hidden=mode==='general'||!!session.chatSelect;
@@ -1459,7 +1459,7 @@
    syncModel(session);renderSummary(session);if(study)study.languageChanged(session);
   }
   /* The button's words: the model chosen and its level. A name that starts with GPT says whose it is, so there
-     'ChatGPT · ' stands in the tooltip and the menu only: beside the switch the button has little room. */
+     'ChatGPT · ' stands in the tooltip and the menu only: the button has little room beside 이 논문만. */
   function nameModel(m){
    const line=localLine();if(!line)return;
    m.text.textContent=line.replace(/^ChatGPT · (?=gpt-)/i,'');m.toggle.title=T('답할 모델: {0}',line);
@@ -1860,7 +1860,7 @@
    say(session,t('답변이 끝나면 바로 보냅니다.'));renderChat(session);
   };
   const ask=(session,question,opts={})=>session.chatBusy?queueAsk(session,question,opts):sendQuestion(session,question,opts);
-  // A question asked by a press goes the way of what was pressed, and the switch with it.
+  // A question asked by a press goes the way of what was pressed, and 이 논문만 with it.
   const askIn=(session,mode,question,opts={})=>{setChatMode(session,mode);return ask(session,question,{...opts,mode});};
   /* What is typed, about the words quoted over the box when there are some (setQuote); those alone are explained. Not
      answered, both go back where they were (`back`). */
