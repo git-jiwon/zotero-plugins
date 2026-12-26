@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "version": "0.61.2",
+ "version": "0.61.3",
  "baseline": "Installed Ethereal Style 6.0.76: all 50 simple and dotted preference feature IDs plus requested workflows",
  "sourceFeatureIDs": [
   "AIGenerateRemark",
@@ -1636,6 +1636,22 @@
    ],
    "entryPoint": "논문 도우미의 요약 · 대화, 답변 카드, 번역 열 → 글을 끌어서 고르기 또는 마우스 오른쪽 단추",
    "condition": "고른 글이 없으면 오른쪽 단추 메뉴는 그 답변이나 문단 전체를 다룬다. 복사는 서식 없는 글이다. 일반 대화의 글에서 부른 설명은 논문을 보내지 않고, 설명 탭에 남지 않는다",
+   "status": "implemented"
+  },
+  {
+   "id": "readerQuestionEdit",
+   "origin": "additional requested workflow",
+   "name": "대화에서 내 질문을 그 자리에서 고쳐 다시 묻기, 질문과 답을 함께 지우고 되돌리기",
+   "implementation": {
+    "file": "src/reader-assist.js",
+    "marker": "function editQuestion("
+   },
+   "tests": [
+    "test/reader-assist.test.mjs",
+    "test/reader-assist-css.test.mjs"
+   ],
+   "entryPoint": "논문 도우미 → AI → 대화 → 내 질문 아래의 연필과 휴지통",
+   "condition": "고친 질문은 그 앞의 대화만 이어받고, 뒤의 대화는 그대로 남는다. 답을 받지 못하면 전의 질문과 답이 돌아온다. 지운 뒤 8초 동안 되돌릴 수 있다. 그림과 함께 물은 질문은 고칠 수 없다",
    "status": "implemented"
   },
   {

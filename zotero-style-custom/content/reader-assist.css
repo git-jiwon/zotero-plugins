@@ -520,14 +520,21 @@
 
 /* chat */
 /* The conversation runs on in the panel's own scroller (no box of its own, no second scroller to catch the
-   wheel). The room after it lets the newest question come to the top of the panel (reader-assist.js fitChatRoom);
-   it cancels the gap above it, so with no room needed nothing moves. */
+   wheel). The room after it lets the newest question come to the top of the panel (reader-assist.js fitChatRoom),
+   and is as tall as that needs. */
 .sc-ra-messages{display:flex;flex-direction:column;gap:var(--sc-row-gap);padding:2px}
-.sc-ra-chat-room{flex:none;margin-top:calc(-1 * var(--sc-gap))}
+.sc-ra-chat-room{flex:none}
 .sc-ra-msg{max-width:92%;padding:8px 11px;border-radius:16px;font-size:13px}
 .sc-ra-msg-user{align-self:flex-end;background:var(--sc-pill);color:var(--sc-pill-ink);border-end-end-radius:5px}
+/* As it was asked: the words it is about on a line of their own, and the lines a person broke. */
+.sc-ra-msg-user .sc-ra-md{white-space:pre-wrap}
 .sc-ra-msg-assistant{align-self:flex-start;background:var(--sc-soft);border-end-start-radius:5px}
 .sc-ra-msg-actions{margin-top:4px}
+/* Under a question, at its end (reader-assist.js editQuestion, dropQuestion): put right and asked again, or deleted
+   with its answer. Quiet, always there, and nearer to its question than to the answer. */
+.sc-ra-ask-actions{align-self:flex-end;margin-top:calc(3px - var(--sc-row-gap))}
+.sc-ra-ask-actions .sc-ra-icon{width:26px;height:26px;border-radius:9px;color:var(--sc-muted)}
+.sc-ra-ask-actions .sc-ra-icon:hover:not(:disabled),.sc-ra-ask-actions .sc-ra-icon:focus-visible{color:var(--sc-ink)}
 /* Where the conversation turns to anything else, or back to the paper: what follows, named between two hairlines. */
 .sc-ra-turn{display:flex;align-items:center;gap:10px;margin:6px 2px 0;font-size:11px;line-height:16px;color:var(--sc-muted)}
 .sc-ra-turn::before,.sc-ra-turn::after{content:"";flex:1;height:1px;background:var(--sc-line)}
@@ -560,8 +567,10 @@
    notice, then the box itself, a white card holding the question and, under it, the model and Send. */
 .sc-ra-askbar{flex:none;display:flex;flex-direction:column;gap:var(--sc-row-gap);min-width:0}
 .sc-ra-ask-state{display:flex;flex-direction:column;gap:6px;min-width:0}
-.sc-ra-busy{display:flex;align-items:center;gap:8px;min-width:0;padding:2px 2px 2px 11px;border-radius:14px;background:var(--sc-soft);font-size:12px;color:var(--sc-muted)}
-.sc-ra-busy-text{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.sc-ra-busy,.sc-ra-gone{display:flex;align-items:center;gap:8px;min-width:0;padding:2px 2px 2px 11px;border-radius:14px;background:var(--sc-soft);font-size:12px;color:var(--sc-muted)}
+.sc-ra-busy-text,.sc-ra-gone-text{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+/* An exchange just deleted, with the press that puts it back. */
+.sc-ra-gone .sc-ra-link{flex:none;background:var(--sc-card);color:var(--sc-ink);font-weight:600}
 .sc-ra-busy-dot{flex:none;width:7px;height:7px;border-radius:999px;background:var(--sc-muted);animation:sc-ra-breathe 1.2s ease-in-out infinite}
 @keyframes sc-ra-breathe{0%,100%{opacity:.35}50%{opacity:1}}
 @media (prefers-reduced-motion:reduce){.sc-ra-busy-dot{animation:none}}
@@ -863,3 +872,12 @@ h3.sc-tc-p:first-child,.sc-tc-ask + h3.sc-tc-p{margin-top:0}
 .sc-ra-edit-box:focus{outline:none;border-color:var(--sc-link);box-shadow:0 0 0 2px color-mix(in srgb,var(--sc-link) 30%,transparent)}
 .sc-ra-edit-row{flex-wrap:wrap}
 .sc-ra-edit-row .sc-ra-hint{margin-inline-end:auto;padding-inline-start:2px}
+/* A question being put right: the question box's own card in the place of the bubble, as wide as the conversation. The
+   ring is the card's, and the words have no box of their own. */
+.sc-ra-edit[data-edit="question"]{padding:9px 8px 8px 12px;border:1px solid var(--sc-line);border-radius:18px;background:var(--sc-card);box-shadow:0 1px 3px rgba(0,0,0,0.06);font-size:13px;transition:border-color var(--sc-slide),box-shadow var(--sc-slide)}
+.sc-ra-edit[data-edit="question"]:focus-within{border-color:var(--sc-link);box-shadow:0 0 0 2px color-mix(in srgb,var(--sc-link) 30%,transparent)}
+.sc-ra-edit[data-edit="question"] .sc-ra-edit-box{min-height:20px;padding:0 4px 0 0;border:0;border-radius:0;background:transparent;line-height:20px}
+.sc-ra-edit[data-edit="question"] .sc-ra-edit-box:focus{box-shadow:none}
+.sc-ra-edit[data-edit="question"] .sc-ra-quote{margin-inline-start:-4px}
+.sc-ra-edit[data-edit="question"] .sc-ra-edit-row{justify-content:flex-end}
+.sc-ra-edit[data-edit="question"] .sc-ra-edit-row .sc-ra-btn{height:28px}

@@ -1781,7 +1781,7 @@ test('이 논문만 pressed off is 일반 대화: nothing of the paper goes with
  assert.deepEqual(turns,[{role:'user',content:'What is a COVID test kit?'}],'the paper\'s turns stay out of it');
  // In the conversation: a line where it turns, and no page of this paper to go to.
  const list=f.panel().querySelector('.sc-ra-messages');
- assert.deepEqual([...list.children].map(n=>n.classList.contains('sc-ra-turn')?'['+n.textContent+']':n.querySelector('.sc-ra-md').textContent.slice(0,12)),['Why M7?','It is stable','[General]','What is a CO','A lateral fl']);
+ assert.deepEqual([...list.children].filter(n=>!n.classList.contains('sc-ra-ask-actions')).map(n=>n.classList.contains('sc-ra-turn')?'['+n.textContent+']':n.querySelector('.sc-ra-md').textContent.slice(0,12)),['Why M7?','It is stable','[General]','What is a CO','A lateral fl']);
  const answers=[...list.querySelectorAll('.sc-ra-msg-assistant')];
  assert.equal(answers[0].querySelectorAll('.sc-ra-cite').length,1);assert.equal(answers[1].querySelectorAll('.sc-ra-cite').length,0);
  // A follow-up goes the way of its answer, whatever the button says by then, and the button goes with it.
@@ -3022,6 +3022,14 @@ test('패널의 대화로 보내기 moves the card\'s exchange into the paper\'s
  assert.equal(chat[0].content,'“Variant M7 retained 80 percent activity”\n'+PC.quickPrompt('passage',I18N.t).question,'as the panel itself writes a question about a passage');
  assert.equal(chat[1].content,'It is the headline result (Results, p. 4).');assert.equal(chat[1].model,'m1');
  assert.match(f.panel().querySelector('.sc-ra-msg-user').textContent,/^“Variant M7 retained 80 percent activity”/);
+ // Put right there, the question is asked about the same words of the same page.
+ f.press(f.byText('Edit the question',f.panel()));await settle();
+ const fix=f.panel().querySelector('.sc-ra-edit[data-edit="question"]'),words=fix.querySelector('.sc-ra-edit-box');
+ assert.equal(fix.querySelector('.sc-ra-quote').textContent,'“Variant M7 retained 80 percent activity”');assert.equal(words.textContent,PC.quickPrompt('passage',I18N.t).question);
+ words.textContent='Is 80 percent a lot?';f.aiReplies.push('It is the headline result, and high (Results, p. 4).');f.press(f.byText('Send',fix));await settle(40);
+ const asked=aiBodies(f).at(-1).messages;
+ assert.match(asked[0].content,/SELECTED PASSAGE \(the reader selected this on p\. 4[^)]*\):\n"Variant M7 retained 80 percent activity"/);assert.equal(asked.at(-1).content,'Is 80 percent a lot?');
+ assert.deepEqual(f.sessionOf().data.chat.map(m=>m.content),['“Variant M7 retained 80 percent activity”\nIs 80 percent a lot?','It is the headline result, and high (Results, p. 4).']);
  // The conversation goes on from there with that exchange as history.
  typeText(f,'And the mechanism?');f.aiReplies.push('Not stated (Discussion, p. 4).');
  f.press(f.byText('Send',f.panel()));await settle(40);
@@ -3077,6 +3085,12 @@ test('영역 설명: a box drawn on a page is cut out of a fresh rendering and s
  const chat=f.sessionOf().data.chat;
  assert.equal(chat[0].content,'[Region picked on p. 3]\n'+PC.quickPrompt('region',I18N.t).question);assert.equal(chat.length,4);
  assert.doesNotMatch(JSON.stringify(chat),/base64/);
+ // And so neither question of it can be asked again: the pencil says why.
+ for(const pencil of [...f.panel().querySelectorAll('.sc-ra-ask-actions')].map(n=>n.children[0])){
+  f.panel().querySelector('.sc-ra-status').textContent='';f.press(pencil);await settle();
+  assert.equal(f.panel().querySelector('.sc-ra-edit'),null);assert.match(f.panel().querySelector('.sc-ra-status').textContent,/asked with a picture cannot be edited/);
+ }
+ assert.equal(aiBodies(f).length,2);
  f.stop();
 });
 
@@ -7832,6 +7846,225 @@ test('each group of the figure list folds on its name, the count kept in sight: 
 /* ---- part of the conversation deleted, and the AI tab's words corrected by hand ---------------------- */
 const typed=(f,node,text)=>{node.textContent=text;node.dispatchEvent(new f.win.Event('input',{bubbles:true}));};
 const STAMP=/^Edited by you · \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/;
+
+/* ---- a question put right and asked again, or deleted with its answer --------------------------------- */
+const askBar=f=>f.panel().querySelector('.sc-ra-askbar'),talkList=f=>f.panel().querySelector('.sc-ra-messages');
+const talk=async(f,...turns)=>{for(const [q,a] of turns){f.aiReplies.push(a);typeText(f,q);f.press(f.byText('Send',askBar(f)));await settle(30);}};
+const THREE=[['First?','One.'],['Second?','Two.'],['Third?','Three.']];
+const talked=f=>f.sessionOf().data.chat.map(m=>m.content);
+// The conversation as it stands on screen; the words in brackets are in the box of a question being put right.
+const stands=f=>[...talkList(f).children].filter(n=>!n.classList.contains('sc-ra-ask-actions')).map(n=>n.classList.contains('sc-ra-edit')?'['+n.querySelector('.sc-ra-edit-box').textContent+']':(n.querySelector('.sc-ra-md')||n).textContent);
+const underQuestion=(f,q)=>{const m=[...talkList(f).querySelectorAll('.sc-ra-msg-user')].find(n=>n.querySelector('.sc-ra-md').textContent===q);assert.ok(m,'“'+q+'” stands there');assert.ok(m.nextElementSibling.classList.contains('sc-ra-ask-actions'),'its buttons are right under it');return m.nextElementSibling;};
+const fixCard=f=>talkList(f).querySelector('.sc-ra-edit[data-edit="question"]');
+const putRight=async(f,q)=>{f.press(underQuestion(f,q).children[0]);await settle();return fixCard(f).querySelector('.sc-ra-edit-box');};
+const dropIt=async(f,q)=>{f.press(underQuestion(f,q).children[1]);await settle(12);};
+const keyIn=(f,node,props)=>{const e=Object.assign(new f.win.Event('keydown',{bubbles:true,cancelable:true}),props);node.dispatchEvent(e);return e;};
+const words_=body=>body.messages.slice(1).map(m=>m.role[0]+': '+m.content);
+const undoLine=f=>askBar(f).querySelector('.sc-ra-gone');
+// An answer that comes when it is let go.
+const later=f=>{const hold={};f.aiReplies.push(()=>new Promise(r=>{hold.answer=text=>r({status:200,response:{choices:[{message:{content:text}}]}});hold.fail=()=>r({status:500,response:{}});}));return hold;};
+
+test('under each question of the conversation stand a pencil and a trash, always there and under nothing else; they step aside while exchanges are picked',async()=>{
+ const f=fixture();await f.open();await talk(f,...THREE);
+ const rows=()=>[...f.panel().querySelectorAll('.sc-ra-ask-actions')];
+ assert.equal(rows().length,3);
+ for(const [q] of THREE)assert.deepEqual([...underQuestion(f,q).children].map(b=>[b.title,b.getAttribute('aria-label'),b.getAttribute('data-writes')]),[['Edit the question','Edit the question','cache'],['Delete the question and its answer','Delete the question and its answer','cache']]);
+ assert.deepEqual(ReaderAssist.unmarkedButtons(f.panel()),[]);
+ assert.ok(rows().every(r=>!r.closest('.sc-ra-msg')),'outside the bubble');
+ // The keyboard comes to them as to the answer's buttons: inside a group Tab stops at, each reached with the arrows.
+ assert.ok(rows().every(r=>r.closest('[data-tabstop]')&&[...r.children].every(b=>b.getAttribute('tabindex')==='-1')));
+ f.press(f.byText('Select and delete',paneOf(f,'ask')));await settle();assert.equal(rows().length,0);
+ f.doc.dispatchEvent(Object.assign(new f.win.Event('keydown',{bubbles:true,cancelable:true}),{key:'Escape'}));await settle();assert.equal(rows().length,3);
+ f.stop();
+});
+
+test('a question put right is asked again where it stands: it goes on from what was said before it, it and its answer are replaced, and what was said after them stays',async()=>{
+ const f=fixture();await f.open();await talk(f,...THREE);
+ let box=await putRight(f,'Second?');
+ assert.deepEqual(stands(f),['First?','One.','[Second?]','Two.','Third?','Three.'],'its words open in the place of the bubble');
+ assert.equal(underQuestion(f,'First?').children.length,2);assert.equal(talkList(f).querySelectorAll('.sc-ra-ask-actions').length,2,'the open one has its own buttons');
+ assert.deepEqual([...fixCard(f).querySelectorAll('button')].map(b=>[b.textContent,b.title,b.getAttribute('aria-keyshortcuts'),b.getAttribute('data-safe')||b.getAttribute('data-opens')]),[['Cancel','Cancel (Esc)','Escape','view'],['Send','Send (Enter)','Enter','ai']]);
+ assert.equal(fixCard(f).querySelector('.sc-ra-hint'),null);
+ for(const key of ['r','l','ArrowLeft','ArrowUp',' '])assert.deepEqual(nativeKeydown(Object.assign(new f.win.Event('keydown',{cancelable:true}),{key,target:box}),{readAloudActive:true}),[],'"'+key+'" is typed, and is no shortcut of the reader');
+ assert.ok(fixCard(f).querySelector('.sc-ra-edit-row').hasAttribute('data-tabstop'),'Tab goes from the words to the buttons');
+ // Esc and Cancel leave the question and its answer as they were.
+ typed(f,box,'Something else');assert.equal(keyIn(f,box,{key:'Escape'}).defaultPrevented,true);await settle();
+ assert.deepEqual(stands(f),['First?','One.','Second?','Two.','Third?','Three.']);
+ box=await putRight(f,'Second?');typed(f,box,'Something else');f.press(f.byText('Cancel',fixCard(f)));await settle();
+ assert.deepEqual(stands(f),['First?','One.','Second?','Two.','Third?','Three.']);assert.equal(aiBodies(f).length,3,'nothing was asked');
+ // One at a time: another question's pencil puts the first box away.
+ await putRight(f,'First?');box=await putRight(f,'Second?');assert.equal(talkList(f).querySelectorAll('.sc-ra-edit').length,1);
+ // Nothing to ask: Send is not to be pressed. Shift+Enter and the Enter that closes a Korean composition do not send.
+ typed(f,box,'  ');assert.equal(f.byText('Send',fixCard(f)).disabled,true);keyIn(f,box,{key:'Enter'});await settle();assert.ok(fixCard(f));
+ typed(f,box,'Second,\nbetter?');assert.equal(f.byText('Send',fixCard(f)).disabled,false);
+ keyIn(f,box,{key:'Enter',shiftKey:true});keyIn(f,box,{key:'Enter',isComposing:true,keyCode:229});await settle(12);assert.equal(aiBodies(f).length,3);
+ const hold=later(f);keyIn(f,box,{key:'Enter'});await settle(30);
+ assert.deepEqual(words_(aiBodies(f)[3]),['u: First?','a: One.','u: Second,\nbetter?'],'only what was said before it goes with it');
+ assert.deepEqual(stands(f),['First?','One.','Second,\nbetter?','…','Third?','Three.'],'the answer is written there');
+ hold.answer('Two, better.');await settle(30);
+ assert.deepEqual(stands(f),['First?','One.','Second,\nbetter?','Two, better.','Third?','Three.']);
+ assert.deepEqual([...talkList(f).querySelectorAll('.sc-ra-msg')].map(m=>m.getAttribute('data-index')),['0','1','2','3','4','5']);
+ // What is asked next goes on from the conversation as it stands now, and it is what is kept.
+ await talk(f,['Fourth?','Four.']);
+ assert.deepEqual(words_(aiBodies(f)[4]),['u: First?','a: One.','u: Second,\nbetter?','a: Two, better.','u: Third?','a: Three.','u: Fourth?']);
+ await new Promise(r=>setTimeout(r,900));
+ assert.deepEqual(JSON.parse(f.fileIO.files.get(f.folder+'1-ATT.state.json')).chat.map(m=>m.content),['First?','One.','Second,\nbetter?','Two, better.','Third?','Three.','Fourth?','Four.']);
+ f.stop();
+});
+
+test('an answer written again in the middle of the conversation is shown whole, however long; an older long one is folded as before',async()=>{
+ const f=fixture();await f.open();const long=n=>('Sentence '+n+' of a long answer. ').repeat(60).trim();
+ await talk(f,['First?',long(1)],['Second?','Two.']);
+ const first=()=>talkList(f).querySelector('.sc-ra-msg-assistant');
+ assert.equal(first().getAttribute('data-folded'),'true');
+ f.aiReplies.push(long(2));typed(f,await putRight(f,'First?'),'First, again?');f.press(f.byText('Send',fixCard(f)));await settle(30);
+ assert.match(first().textContent,/^Sentence 2/);assert.equal(first().getAttribute('data-folded'),'false');
+ f.stop();
+});
+
+test('a question put right that gets no answer gives its place back: the old question and its answer return, the note says why, and the words typed are in the box again; Stop does the same',async()=>{
+ const f=fixture();await f.open();await talk(f,...THREE);
+ f.aiReplies.push(()=>({status:500,response:{}}));
+ typed(f,await putRight(f,'First?'),'First, better?');f.press(f.byText('Send',fixCard(f)));await settle(30);
+ assert.deepEqual(stands(f),['[First, better?]','One.','Second?','Two.','Third?','Three.']);assert.deepEqual(talked(f),['First?','One.','Second?','Two.','Third?','Three.']);
+ assert.match(askBar(f).querySelector('.sc-ra-note').textContent,/500|AI/);assert.equal(inputOf(f).textContent,'','the question box is left alone');
+ const hold=later(f);f.press(f.byText('Send',fixCard(f)));await settle(20);
+ assert.deepEqual(stands(f),['First, better?','…','Second?','Two.','Third?','Three.']);
+ f.press(f.byText('Stop',askBar(f)));await settle(20);
+ assert.deepEqual(stands(f),['[First, better?]','One.','Second?','Two.','Third?','Three.']);
+ f.press(f.byText('Cancel',fixCard(f)));await settle();assert.deepEqual(stands(f),['First?','One.','Second?','Two.','Third?','Three.']);
+ hold.answer('Too late.');await settle(12);assert.deepEqual(talked(f),['First?','One.','Second?','Two.','Third?','Three.']);
+ // While another question is being put right, the words of the one that failed go to the question box.
+ const slow=later(f);typed(f,await putRight(f,'First?'),'First, at last?');f.press(f.byText('Send',fixCard(f)));await settle(20);
+ await putRight(f,'Third?');slow.fail();await settle(30);
+ assert.deepEqual(stands(f),['First?','One.','Second?','Two.','[Third?]','Three.']);assert.equal(inputOf(f).textContent,'First, at last?');
+ f.stop();
+});
+
+test('a question put right while another answer is written waits and then takes its own place; the one being answered is asked anew at once; the box keeps what is typed in it through it all',async()=>{
+ const f=fixture();await f.open();await talk(f,...THREE.slice(0,2));
+ const third=later(f);typeText(f,'Third?');f.press(f.byText('Send',askBar(f)));await settle(20);
+ const box=await putRight(f,'First?');typed(f,box,'First, better?');
+ third.answer('Three.');await settle(30);
+ assert.equal(fixCard(f).querySelector('.sc-ra-edit-box'),box,'the same box, never taken out of the page');assert.deepEqual(stands(f),['[First, better?]','One.','Second?','Two.','Third?','Three.']);
+ // Behind an answer: it waits its turn.
+ const fourth=later(f);typeText(f,'Fourth?');f.press(f.byText('Send',askBar(f)));await settle(20);
+ f.press(f.byText('Send',fixCard(f)));await settle(12);
+ assert.equal(aiBodies(f).length,4);assert.match(askBar(f).querySelector('.sc-ra-queued').textContent,/First, better\?/);
+ assert.deepEqual(stands(f),['First?','One.','Second?','Two.','Third?','Three.','Fourth?','…']);
+ f.aiReplies.push('One, better.');fourth.answer('Four.');await settle(40);
+ assert.deepEqual(stands(f),['First, better?','One, better.','Second?','Two.','Third?','Three.','Fourth?','Four.']);assert.deepEqual(words_(aiBodies(f)[4]),['u: First, better?']);
+ // The question being answered: that answer ends and the new one is written in its place.
+ const fifth=later(f);typeText(f,'Fifth?');f.press(f.byText('Send',askBar(f)));await settle(20);
+ f.aiReplies.push('Five.');typed(f,await putRight(f,'Fifth?'),'Fifth, better?');f.press(f.byText('Send',fixCard(f)));await settle(40);
+ fifth.answer('Too late.');await settle(20);
+ assert.deepEqual(stands(f).slice(-2),['Fifth, better?','Five.']);assert.equal(talked(f).length,10);
+ assert.equal(askBar(f).querySelector('.sc-ra-busy').hidden,true);assert.equal(askBar(f).querySelector('.sc-ra-note').textContent,'');
+ f.stop();
+});
+
+test('a question goes again the way it went: a general one stays general whatever 이 논문만 says, a quick one keeps its page and, unchanged, the parts it is about, and words of an answer go with theirs',async()=>{
+ const f=fixture();await f.open();
+ f.press(paperOnly(f));await settle();await talk(f,['A general one?','In general.']);f.press(paperOnly(f));await settle();assert.equal(isPaper(f),true);
+ f.aiReplies.push('Still in general.');typed(f,await putRight(f,'A general one?'),'A better general one?');f.press(f.byText('Send',fixCard(f)));await settle(30);
+ assert.doesNotMatch(aiBodies(f)[1].messages[0].content,/EXCERPT/);assert.equal(isPaper(f),true,'the button is about the next question');
+ assert.deepEqual(f.sessionOf().data.chat.map(m=>m.mode),['general','general']);assert.equal(talkList(f).querySelectorAll('.sc-ra-turn').length,1);
+ // A quick question: asked again as it was, and then in other words.
+ f.aiReplies.push('A bar chart (p. 3).');f.press([...askBar(f).querySelectorAll('.sc-ra-chip')].find(b=>/current figure/.test(b.textContent)));await settle(30);
+ const quick=PC.quickPrompt('figure',I18N.t).question,sentAs=[];const real=PC.chatMessages;
+ try{
+  PC.chatMessages=args=>{sentAs.push([args.forcePage,args.mine,args.intent]);return real(args);};
+  f.aiReplies.push('A bar chart, again (p. 3).');await putRight(f,quick);f.press(f.byText('Send',fixCard(f)));await settle(30);
+  f.aiReplies.push('In percent (p. 3).');typed(f,await putRight(f,quick),'What are the units of this figure?');f.press(f.byText('Send',fixCard(f)));await settle(30);
+ }finally{PC.chatMessages=real;}
+ assert.deepEqual(sentAs,[[true,null,{parts:['caption']}],[true,null,null]]);
+ // Words of an answer, quoted over the question: the quote stands over the box too, and only the question is put right.
+ await selectWords(f,talkList(f).querySelectorAll('.sc-ra-msg-assistant .sc-ra-md')[1],'In percent');f.press(menuLine(f,'ask'));await settle(12);
+ await talk(f,['Of what?','Of the first value.']);
+ const box=await putRight(f,'“In percent”\nOf what?');
+ assert.equal(fixCard(f).querySelector('.sc-ra-quote').textContent,'“In percent”');assert.equal(box.textContent,'Of what?');
+ f.aiReplies.push('Of the activity at the start.');typed(f,box,'Of what exactly?');f.press(f.byText('Send',fixCard(f)));await settle(30);
+ assert.match(aiBodies(f).at(-1).messages[0].content,/in an earlier answer and asks about it\):\n"In percent"/);assert.equal(aiBodies(f).at(-1).messages.at(-1).content,'Of what exactly?');
+ assert.deepEqual(stands(f).slice(-2),['“In percent”\nOf what exactly?','Of the activity at the start.']);
+ f.stop();
+});
+
+test('the trash takes a question with its answer at one press; for eight seconds a line over the question box puts them back where they stood, also when another question was asked meanwhile',async()=>{
+ const f=fixture({holdTimers:true});await f.open();await talk(f,...THREE);
+ const saved=async()=>{await f.fire();return JSON.parse(f.fileIO.files.get(f.folder+'1-ATT.state.json')).chat.map(m=>m.content);};
+ assert.equal(undoLine(f).hidden,true);
+ await dropIt(f,'Second?');
+ assert.deepEqual(stands(f),['First?','One.','Third?','Three.']);assert.equal(aiBodies(f).length,3);
+ assert.equal(undoLine(f).hidden,false);assert.equal(undoLine(f).getAttribute('role'),'status');assert.equal(undoLine(f).querySelector('.sc-ra-gone-text').textContent,'Question and answer deleted.');
+ assert.deepEqual(ReaderAssist.unmarkedButtons(askBar(f)),[]);
+ f.press(f.byText('Undo',undoLine(f)));await settle();
+ assert.deepEqual(stands(f),['First?','One.','Second?','Two.','Third?','Three.']);assert.equal(undoLine(f).hidden,true);
+ // The last one, put back after one more question was asked; the first one too.
+ await dropIt(f,'Third?');await talk(f,['Fourth?','Four.']);assert.deepEqual(stands(f),['First?','One.','Second?','Two.','Fourth?','Four.']);
+ f.press(f.byText('Undo',undoLine(f)));await settle();assert.deepEqual(stands(f),['First?','One.','Second?','Two.','Third?','Three.','Fourth?','Four.']);
+ await dropIt(f,'First?');f.press(f.byText('Undo',undoLine(f)));await settle();assert.deepEqual(stands(f).slice(0,3),['First?','One.','Second?']);
+ // Another one deleted takes the line over; its time up, the line goes and what was deleted stays so.
+ await dropIt(f,'First?');await dropIt(f,'Fourth?');f.press(f.byText('Undo',undoLine(f)));await settle();
+ assert.deepEqual(stands(f),['Second?','Two.','Third?','Three.','Fourth?','Four.']);
+ await dropIt(f,'Second?');assert.deepEqual(await saved(),['Third?','Three.','Fourth?','Four.']);
+ assert.equal(undoLine(f).hidden,true,'eight seconds later');assert.equal(askBar(f).querySelector('.sc-ra-ask-state').hidden,true);
+ // Picking and 대화 지우기 end it, and the last one gone leaves an empty conversation.
+ await dropIt(f,'Third?');f.press(f.byText('Select and delete',paneOf(f,'ask')));await settle();assert.equal(undoLine(f).hidden,true);
+ f.press(f.byText('Cancel',askBar(f)));await settle();
+ await dropIt(f,'Fourth?');assert.match(talkList(f).textContent,/No conversation yet/);assert.equal(f.byText('Clear conversation',paneOf(f,'ask')).hidden,true);
+ f.press(f.byText('Undo',undoLine(f)));await settle();assert.deepEqual(await saved(),['Fourth?','Four.']);
+ f.stop();
+});
+
+test('the trash on the question being answered ends that answer, and what waited goes out; put back, it says the answer was cut',async()=>{
+ const f=fixture();await f.open();await talk(f,['First?','One.']);
+ const second=later(f);typeText(f,'Second?');f.press(f.byText('Send',askBar(f)));await settle(20);
+ f.aiReplies.push('Three.');typeText(f,'Third?');f.press(f.byText('Send',askBar(f)));await settle(12);
+ await dropIt(f,'Second?');await settle(40);
+ assert.deepEqual(stands(f),['First?','One.','Third?','Three.']);assert.equal(askBar(f).querySelector('.sc-ra-busy').hidden,true);
+ second.answer('Too late.');await settle(20);assert.deepEqual(stands(f),['First?','One.','Third?','Three.']);assert.equal(inputOf(f).textContent,'','its words are not put in the box');
+ f.press(f.byText('Undo',undoLine(f)));await settle();
+ assert.deepEqual(stands(f),['First?','One.','Second?','','Third?','Three.']);assert.ok(talkList(f).querySelectorAll('.sc-ra-msg-assistant')[1].querySelector('.sc-ra-error').textContent);
+ // Such an answer is no turn of the conversation: the next question is sent without it.
+ await talk(f,['Fourth?','Four.']);assert.deepEqual(words_(aiBodies(f).at(-1)),['u: First?','a: One.','u: Second?','u: Third?','a: Three.','u: Fourth?']);
+ // A question put right that is deleted before anything came goes with what it was to replace, and comes back as it was.
+ later(f);typed(f,await putRight(f,'First?'),'First, better?');f.press(f.byText('Send',fixCard(f)));await settle(20);
+ await dropIt(f,'First, better?');await settle(20);assert.deepEqual(stands(f).slice(0,2),['Second?','']);assert.equal(fixCard(f),null);
+ f.press(f.byText('Undo',undoLine(f)));await settle();assert.deepEqual(stands(f).slice(0,2),['First?','One.']);
+ f.stop();
+});
+
+test('closed while an answer is written, the conversation keeps what had come and says it was cut; a question being asked again keeps its old answer',async()=>{
+ const f=fixture();await f.open();await talk(f,...THREE.slice(0,2));
+ const hold={};f.aiReplies.push(sse(['Half of ','the answer.'],{hold}));typeText(f,'Third?');f.press(f.byText('Send',askBar(f)));await settle(40);
+ f.stop();await settle(12);
+ const file=()=>JSON.parse(f.fileIO.files.get(f.folder+'1-ATT.state.json')).chat;
+ assert.deepEqual(file().slice(-2).map(m=>[m.content,m.streaming||false,m.incomplete||'']),[['Third?',false,''],['Half of ',false,'closed']]);
+ const g=fixture({io:f.fileIO});await g.open();await settle(10);
+ assert.deepEqual(stands(g).slice(-2).map(x=>x.trim()),['Third?','Half of']);
+ const cut=[...talkList(g).querySelectorAll('.sc-ra-msg-assistant')].at(-1);
+ assert.match(cut.textContent,/stopped partway/);assert.ok(cut.querySelector('.sc-ra-msg-actions'),'it can be copied');
+ // Asked again from there, and closed again before anything came: the old answer is still there.
+ later(g);typed(g,await putRight(g,'First?'),'First, better?');g.press(g.byText('Send',fixCard(g)));await settle(20);
+ assert.deepEqual(stands(g).slice(0,2),['First, better?','…']);g.stop();await settle(12);
+ const h=fixture({io:f.fileIO});await h.open();await settle(10);assert.deepEqual(stands(h).slice(0,4),['First?','One.','Second?','Two.']);h.stop();
+ // A state left by a Zotero that ended in the middle (streaming, never finished) reads the same way.
+ const state=JSON.parse(f.fileIO.files.get(f.folder+'1-ATT.state.json'));state.chat=[{role:'user',content:'Q?',at:1},{role:'assistant',content:'Some ',streaming:true,at:2}];
+ f.fileIO.files.set(f.folder+'1-ATT.state.json',JSON.stringify(state));
+ const k=fixture({io:f.fileIO});await k.open();await settle(10);
+ assert.equal(k.sessionOf().data.chat[1].streaming,undefined);assert.match(talkList(k).textContent,/stopped partway/);assert.ok(talkList(k).querySelector('.sc-ra-msg-actions'));k.stop();
+});
+
+test('a dictionary entry or an infographic sent to the conversation comes under a question that names it, so the question before it can be put right or deleted alone',async()=>{
+ const f=fixture();await f.open();await talk(f,['Why M7?','The rigid thumb domain holds the template (Results, p. 4).']);
+ await selectWords(f,talkList(f).querySelector('.sc-ra-msg-assistant .sc-ra-md'),'thumb');
+ f.aiReplies.push('{"headword":"thumb","meanings":["the part that grips"]}');f.press(menuLine(f,'dict'));await settle(30);
+ f.press(f.byText('Send to the panel conversation',f.doc.querySelector('.sc-ra-inline')));await settle(40);
+ const chat=f.sessionOf().data.chat;
+ assert.deepEqual(chat.map(m=>m.role),['user','assistant','user','assistant']);assert.equal(chat[2].content,'“thumb”\nDictionary');assert.match(chat[3].content,/grips/);
+ await dropIt(f,'Why M7?');assert.equal(f.sessionOf().data.chat.length,2);assert.match(talkList(f).textContent,/grips/);
+ f.stop();
+});
 
 test('parts of the conversation are picked and deleted: an exchange goes whole, the rest keeps its order and is saved; Esc, Cancel, the head\'s button again and an answer starting all leave the picking',async()=>{
  const f=fixture();await f.open();

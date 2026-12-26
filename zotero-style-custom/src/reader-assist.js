@@ -714,6 +714,8 @@
    if(saved&&saved.v===1){
     const stale=fp&&saved.fp&&saved.fp!==fp;
     Object.assign(session.data,saved);
+    // Saved while an answer was being written, and never finished: what had come of it is an answer cut short.
+    if(Array.isArray(session.data.chat))for(const m of session.data.chat)if(m&&m.streaming){delete m.streaming;m.incomplete=m.incomplete||'closed';}
     /* Another file, not only another extractor (pages turned or taken out, a PDF replaced): a kept explanation keeps its
        answer, and its place on the file before goes. So does the listening place's page: its sentence is found by its words. */
     if(sig&&saved.fp&&String(saved.fp).split('|')[0]!==sig){dropKeptPlaces(session);dropListenPage(session.data);}
@@ -1292,6 +1294,10 @@
    ui.queued=el(doc,'div',{'class':'sc-ra-queued',hidden:true},ui.askState);
    ui.queuedText=el(doc,'span',{'class':'sc-ra-queued-text'},ui.queued);
    button(session,ui.queued,{title:'대기 중인 질문 취소',iconName:'close',cls:'sc-ra-icon',mark:'view',onClick:()=>{session.queued=null;renderChat(session);}});
+   // An exchange just deleted (dropQuestion), with the press that puts it back.
+   ui.gone=el(doc,'div',{'class':'sc-ra-gone',role:'status',hidden:true},ui.askState);
+   ui.goneText=el(doc,'span',{'class':'sc-ra-gone-text'},ui.gone);
+   ui.goneBack=button(session,ui.gone,{label:'되돌리기',cls:'sc-ra-link',mark:'cache',onClick:event=>putBack(session,{keyboard:event.detail===0})});
    const chips=ui.askChips=group(el(doc,'div',{'class':'sc-ra-chips'},area));
    // The 3-line summary and the glossary have cards of their own at the top of this tab: not asked for twice here.
    const OWN_CARD=study?['tldr3','glossary']:[];
@@ -1523,9 +1529,11 @@
   const QUESTION_GAP=8;
   // The question brought to the top, with the line that names its conversation when it is the first of it.
   const anchorNode=session=>{
-   const at=session.chatAnchor,q=at===null||at===undefined?null:session.ui.chatList.querySelector(`.sc-ra-msg[data-index="${at}"]`),over=q&&q.previousElementSibling;
+   const on=session.chatAnchor||null,fix=on&&fixing(session),q=!on?null:fix&&fix.entry===on?fix.root:bubbleOf(session,on),over=q&&q.previousElementSibling;
    return over&&over.classList.contains('sc-ra-turn')?over:q;
   };
+  // A message's bubble in the list, or null.
+  function bubbleOf(session,m){const at=session.data.chat.indexOf(m);return at<0?null:session.ui.chatList.querySelector(`.sc-ra-msg[data-index="${at}"]`);}
   /* The newest question is brought to the top of the panel (renderChat 'question') and its answer comes in under it,
      where it is read from its start. When what follows the question is shorter than the panel, the room at the end of
      the tab makes up the difference: it shrinks as the answer grows and is gone once the answer fills the panel. */
@@ -1596,7 +1604,9 @@
      box is one (buildAskBar), with 취소 and 저장 under it. Saved with a change, the entry keeps when (editedAt): the line
      under it adds 직접 고침, and the pointer resting on the words or on that line shows the day and the time. 다시 만들기
      then takes a second press before the AI's new words replace the reader's (confirmRedo). The box is a child of the
-     card beside what renderSummary and renderBrief redraw, so a redraw while it is open leaves what is typed in it. */
+     card beside what renderSummary and renderBrief redraw, so a redraw while it is open leaves what is typed in it.
+     A question of the conversation opens in the same box (editQuestion). Its words are asked, not saved (`ask`): the
+     button is 보내기, and Enter and Shift+Enter do what they do in the question box. `about`: the words it is about, over it. */
   const stampOf=at=>{const d=new Date(at);if(!Number.isFinite(d.getTime()))return '';const two=n=>String(n).padStart(2,'0');return d.getFullYear()+'-'+two(d.getMonth()+1)+'-'+two(d.getDate())+' '+two(d.getHours())+':'+two(d.getMinutes());};
   function editedTip(at){const when=stampOf(at);return when?T('직접 고침 · {0}',when):t('직접 고침');}
   function showEdited(node,entry){
@@ -1605,11 +1615,12 @@
    else{node.removeAttribute('data-edited');node.removeAttribute('title');}
   }
   function editing(session,kind){return !!(session&&session.edits&&session.edits[kind]);}
-  function openEditor(session,{kind,card,before=null,entry,text,label,limit=20000,paint,back=null}){
+  function openEditor(session,{kind,card,before=null,entry,text,label,limit=20000,paint,back=null,ask=null,about='',focus=true}){
    const doc=session.doc,edits=session.edits||(session.edits={});
    if(!entry||!card||edits[kind])return;
    const root=el(doc,'div',{'class':'sc-ra-edit','data-edit':kind});
    card.insertBefore(root,before&&before.parentNode===card?before:null);
+   if(about)el(doc,'span',{'class':'sc-ra-quote-text',text:'“'+clip(about,240)+'”'},el(doc,'div',{'class':'sc-ra-quote'},root));
    const box=el(doc,'div',{'class':'sc-ra-edit-box',contenteditable:'true',role:'textbox','aria-multiline':'true',spellcheck:'false','aria-label':t(label)},root);
    box.textContent=text;
    // Text alone is read as it is; the lines a press of Enter makes (<br>, <div>) are read by innerText, which turns them into breaks.
@@ -1625,33 +1636,38 @@
    box.addEventListener('paste',event=>plain(event,event.clipboardData));
    box.addEventListener('drop',event=>plain(event,event.dataTransfer));
    const row=group(el(doc,'div',{'class':'sc-ra-row sc-ra-edit-row'},root));
-   el(doc,'span',{'class':'sc-ra-hint',text:t(isMacOS()?'⌘+Enter 저장 · Esc 취소':'Ctrl+Enter 저장 · Esc 취소')},row);
-   button(session,row,{label:'취소',cls:'sc-ra-link',mark:'view',onClick:()=>close(false)});
-   const save=button(session,row,{label:'저장',cls:'sc-ra-primary',mark:'cache',onClick:()=>close(true)});
+   if(!ask)el(doc,'span',{'class':'sc-ra-hint',text:t(isMacOS()?'⌘+Enter 저장 · Esc 취소':'Ctrl+Enter 저장 · Esc 취소')},row);
+   const cancel=button(session,row,{label:'취소',cls:'sc-ra-link',mark:'view',onClick:()=>close(false)});
+   const save=button(session,row,{label:ask?'보내기':'저장',cls:'sc-ra-primary',mark:ask?'ai':'cache',onClick:()=>close(true)});
+   // The line under the question box names the keys that send; here the buttons do.
+   if(ask)for(const [b,key,said] of [[cancel,'Escape','Esc'],[save,'Enter','Enter']]){b.title+=' ('+said+')';b.setAttribute('aria-keyshortcuts',key);}
    function sync(){save.disabled=!clean(read());}
    box.addEventListener('input',sync);
-   // Esc puts it back as it was and Ctrl+Enter (⌘+Enter) keeps it; a key that closes a Korean composition does neither.
+   let composing=false;
+   box.addEventListener('compositionstart',()=>{composing=true;});
+   box.addEventListener('compositionend',()=>{composing=false;});
+   // Esc puts it back as it was and Ctrl+Enter (⌘+Enter) keeps it, or Enter asks it; a key that closes a Korean composition does neither.
    box.addEventListener('keydown',event=>{
     if(event.isComposing||event.keyCode===229)return;
     if(event.key==='Escape'){event.preventDefault();event.stopPropagation();close(false);}
-    else if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)){event.preventDefault();event.stopPropagation();close(true);}
+    else if(event.key==='Enter'&&(ask?!event.shiftKey:event.ctrlKey||event.metaKey)){event.preventDefault();event.stopPropagation();close(true);}
    });
-   const rec={root,box,entry};
+   const rec={root,box,entry,read,close};
    function close(keep){
     if(edits[kind]!==rec)return;
-    if(keep){
-     const next=read().trim();if(!clean(next))return;
-     // Saved as it was opened: nothing was changed, so nothing says it was.
-     if(next!==String(text).trim()){entry.text=next.slice(0,limit);entry.editedAt=Date.now();saveSoon(session);}
-    }
+    const next=keep?read().trim():'';if(keep&&!clean(next))return;
+    // Saved as it was opened: nothing was changed, so nothing says it was.
+    if(keep&&!ask&&next!==String(text).trim()){entry.text=next.slice(0,limit);entry.editedAt=Date.now();saveSoon(session);}
     delete edits[kind];try{root.remove();}catch(_){}
     if(session.destroyed)return;
+    if(keep&&ask)return ask(next,{composing});
     try{paint(session);}catch(error){log(error);}
-    try{if(back&&!back.hidden)back.focus();}catch(_){}
+    // `back` is the button that opened it, or finds it when it was drawn again meanwhile.
+    try{const b=typeof back==='function'?back():back;if(b&&!b.hidden)b.focus();}catch(_){}
    }
    edits[kind]=rec;sync();
    try{paint(session);}catch(error){log(error);}
-   try{
+   if(focus)try{
     box.focus();
     const range=doc.createRange(),selection=doc.getSelection?doc.getSelection():doc.defaultView.getSelection();
     range.selectNodeContents(box);range.collapse(false);selection.removeAllRanges();selection.addRange(range);
@@ -1733,14 +1749,18 @@
   // What a memo or a note is headed: beside the paper, a general answer says it was not read from it.
   const answerName=m=>t(modeOf(m)==='general'?'AI 답변 (일반 대화)':'AI 답변');
   /* scroll: 'keep' (the default) leaves the list where the reader put it, also while an answer streams in, so a long
-     answer is read from its start; 'question' brings a question just sent to the top; 'bottom' is for a conversation
-     shown again. An answer longer than LONG_ANSWER is folded unless it is the newest, with a button to unfold it. */
+     answer is read from its start; 'question' brings a question just sent (`of`) to the top; 'bottom' is for a
+     conversation shown again. An answer longer than LONG_ANSWER is folded unless it is the newest, with a button to
+     unfold it. */
   function renderChat(session,options){return keepSelected(session,session.ui.chatList,()=>drawChat(session,options));}
-  function drawChat(session,{scroll='keep'}={}){
+  function drawChat(session,{scroll='keep',of=null}={}){
    const ui=session.ui,doc=session.doc,list=ui.chatList,body=ui.body;
    let kept=0;try{kept=Number(body.scrollTop)||0;}catch(_){}
-   list.replaceChildren();
    const messages=session.data.chat;
+   /* A question being put right keeps its box where it stands, and the conversation is drawn round it (`above`, then
+      `into`): what is typed there, and a word an input method still has open, are never touched. */
+   const fix=fixing(session);let into=list,above=null;
+   if(fix)into=doc.createDocumentFragment();else list.replaceChildren();
    // Picking (startSelect) ends when nothing is left to pick or an answer starts.
    if(session.chatSelect&&(session.chatBusy||!messages.length))session.chatSelect=null;
    const choosing=session.chatSelect||null;
@@ -1753,7 +1773,7 @@
    const holder=new Map();
    // Where the conversation turns from the paper to anything else, or back, a quiet line names what follows.
    let mode='paper';
-   const turn=m=>{if(modeOf(m)===mode)return;mode=modeOf(m);el(doc,'div',{'class':'sc-ra-turn','data-mode':mode},list).appendChild(el(doc,'span',{text:t(mode==='general'?'일반 대화':'이 논문')}));};
+   const turn=m=>{if(modeOf(m)===mode)return;mode=modeOf(m);el(doc,'div',{'class':'sc-ra-turn','data-mode':mode},into).appendChild(el(doc,'span',{text:t(mode==='general'?'일반 대화':'이 논문')}));};
    if(choosing)for(const g of exchangesOf(messages)){
     const key=messages[g[0]],on=choosing.has(key);
     turn(key);
@@ -1765,7 +1785,8 @@
    }
    messages.forEach((m,index)=>{
     if(!choosing)turn(m);
-    const bubble=el(doc,'article',{'class':'sc-ra-msg sc-ra-msg-'+(MESSAGE_ROLE[m.role]||'assistant'),'data-index':index},holder.get(index)||list);
+    if(fix&&fix.entry===m){above=into;into=doc.createDocumentFragment();return;}
+    const bubble=el(doc,'article',{'class':'sc-ra-msg sc-ra-msg-'+(MESSAGE_ROLE[m.role]||'assistant'),'data-index':index},holder.get(index)||into);
     const long=m.role==='assistant'&&!m.streaming&&String(m.content||'').length>LONG_ANSWER;
     if(long)bubble.setAttribute('data-folded',String(index!==newest&&!open.has(m.at)));
     const body=el(doc,'div',{'class':'sc-ra-md'},bubble);
@@ -1796,25 +1817,41 @@
      const asked=messages.slice(0,index).reverse().find(x=>x.role==='user');
      button(session,actions,{title:'하위 노트로 저장',iconName:'noteAdd',cls:'sc-ra-icon',mark:'note',onClick:()=>toNote(session,{heading:answerName(m),question:asked?asked.content:'',text:m.content,by:m.by,model:m.model})});
     }
+    // Under a question, at its end: put right and asked again, or deleted with its answer.
+    if(!choosing&&m.role==='user'){
+     const actions=el(doc,'div',{'class':'sc-ra-actions sc-ra-ask-actions'},into);
+     button(session,actions,{title:'질문 고치기',iconName:'pencil',cls:'sc-ra-icon',mark:'cache',onClick:()=>editQuestion(session,m)});
+     button(session,actions,{title:'질문과 답 지우기',iconName:'trash',cls:'sc-ra-icon',mark:'cache',onClick:event=>dropQuestion(session,m,{keyboard:event.detail===0})});
+    }
    });
-   const busy=!!session.chatBusy;
-   ui.stop.hidden=ui.busy.hidden=!busy;syncSend(session);
-   const waiting=session.queued;
-   ui.queued.hidden=!waiting;ui.queuedText.textContent=waiting?t('다음 질문')+': '+waiting.shown:'';
-   ui.askState.hidden=!busy&&!waiting;
+   if(fix){for(const n of [...list.childNodes])if(n!==fix.root)n.remove();list.insertBefore(above,fix.root);list.appendChild(into);}
+   paintAskState(session);syncSend(session);
    syncMode(session);paintSelect(session);
    setBadge(session,'ask',messages.length);tabstops(session);
    /* The panel's scroller holds the conversation. 'question' brings the question just sent to the top, with
       room under it for the answer (fitChatRoom); 'keep' leaves the panel where the reader put it, also while an answer
       streams in, so a long answer is read from its start; 'bottom', a conversation shown again, leaves the tab at its top. */
    if(!messages.length||scroll==='bottom')session.chatAnchor=null;
-   if(scroll==='question'){const q=[...list.querySelectorAll('.sc-ra-msg-user')].at(-1);session.chatAnchor=q?q.getAttribute('data-index'):null;}
+   if(scroll==='question')session.chatAnchor=of;
    fitChatRoom(session);
    try{
     const q=scroll==='question'?anchorNode(session):null;
     body.scrollTop=q?Math.max(0,topIn(body,q)-QUESTION_GAP):kept;
    }catch(_){}
   }
+  /* The lines over the question box: an answer being written, the question that waits for it, and an exchange just
+     deleted that can still be put back. */
+  function paintAskState(session){
+   const ui=session.ui,busy=!!session.chatBusy,waiting=session.queued,gone=session.gone;
+   ui.stop.hidden=ui.busy.hidden=!busy;
+   ui.queued.hidden=!waiting;ui.queuedText.textContent=waiting?t('다음 질문')+': '+waiting.shown:'';
+   // The keyboard on 되돌리기 as it goes: to the question box beside it, and not out of the panel.
+   const left=!gone&&!ui.gone.hidden&&ui.gone.contains(session.doc.activeElement);
+   ui.gone.hidden=!gone;ui.goneText.textContent=gone?t('질문과 답을 지웠습니다.'):'';
+   ui.askState.hidden=!busy&&!waiting&&!gone;
+   if(left)toQuestionBox(session);
+  }
+  const toQuestionBox=session=>{try{session.ui.input.focus({preventScroll:true});}catch(_){}};
   /* An answer drawn again can be shorter than a moment ago (the line that starts its follow-up questions is taken back
      out), and at the end of its range the scroller then slips up. The place is put back only when it did move: writing
      it stops a wheel scroll that is under way. */
@@ -1835,9 +1872,26 @@
     fitChatRoom(session);
    }));
   }
+  /* What is kept of the conversation. A message stays the object it is: an open edit, a question waiting to take its
+     place and the question the panel is scrolled to all hold on to it. */
   function trimChat(session){
-   const clean_=session.data.chat.filter(m=>!m.streaming);
-   session.data.chat=clean_.slice(-MAX_CHAT).map(m=>({role:m.role,content:String(m.content||'').slice(0,CHAT_LIMIT*3),at:m.at,prior:m.prior||undefined,mode:modeOf(m)==='general'?'general':undefined,error:m.error||undefined,model:m.model||undefined,by:m.by||undefined,incomplete:m.incomplete||undefined,picked:Array.isArray(m.picked)?m.picked.slice(0,12):undefined,followUps:Array.isArray(m.followUps)&&m.followUps.length?m.followUps.slice(0,3).map(q=>String(q).slice(0,200)):undefined}));
+   const kept=session.data.chat.filter(m=>!m.streaming).slice(-MAX_CHAT);
+   for(const m of kept){
+    const next={role:m.role,content:String(m.content||'').slice(0,CHAT_LIMIT*3),at:m.at,prior:m.prior||undefined,mode:modeOf(m)==='general'?'general':undefined,error:m.error||undefined,model:m.model||undefined,by:m.by||undefined,incomplete:m.incomplete||undefined,picked:Array.isArray(m.picked)?m.picked.slice(0,12):undefined,followUps:Array.isArray(m.followUps)&&m.followUps.length?m.followUps.slice(0,3).map(q=>String(q).slice(0,200)):undefined,
+     asked:m.asked||undefined,passage:m.passage||undefined,went:m.went||undefined,pictured:m.pictured||undefined};
+    for(const k of Object.keys(m))if(!(k in next))delete m[k];
+    Object.assign(m,next);
+   }
+   session.data.chat=kept;
+  }
+  /* What a question went with, kept with it for when it is put right and asked again: its own words where the bubble
+     shows more or less than those (`asked`), the words it is about, and what a quick question asks to be sent along. */
+  function askedWith(content,question,{passage=null,forcePage=false,mine=false,intent=null}={}){
+   const out={};
+   if(content!==question)out.asked=question.slice(0,CHAT_LIMIT*3);
+   if(passage&&clean(passage.text))out.passage={text:String(passage.text).slice(0,2500),page:passage.page||undefined,from:passage.from||undefined};
+   if(forcePage||mine||intent)out.went={forcePage:forcePage||undefined,mine:mine||undefined,intent:intent||undefined};
+   return out;
   }
   /* The question box is an editable <div> (see buildAsk): its text, line breaks included. */
   const inputText=session=>{const n=session.ui.input;const v=typeof n.innerText==='string'?n.innerText:n.textContent;return String(v||'');};
@@ -1901,22 +1955,30 @@
    const entry=summaryEntry(session),library=mine?libraryContext(item):'';
    return {notice,...PC.chatMessages({question,history,chunks:session.chunks,summary:entry?entry.text:'',language:language(),viewing,mine:own,forcePage,intent,passage,library})};
   }
-  async function sendQuestion(session,question,{mode='paper',forcePage=false,mine=false,intent=null,passage=null,shown='',back=null}={}){
+  // Words that were not asked after all go back to the question box, with what they are about, when nothing is typed there.
+  const giveBack=(session,words,quote)=>{if(clean(inputText(session))||session.quote)return;setInputText(session,words);if(quote)setQuote(session,quote);};
+  async function sendQuestion(session,question,{mode='paper',forcePage=false,mine=false,intent=null,passage=null,shown='',back=null,over=null}={}){
    if(session.chatBusy)return;
    // The conversation the question belongs to: the answer is written there, even if the panel's conversation is
    // cleared or replaced meanwhile.
    const thread=session.data.chat,general=mode==='general';
+   // Put right (editQuestion), it takes the place of the question it was (`over`) and of its answer, and goes on from what was said before those.
+   const was=over?exchangeOf(thread,over):[],place=was.length?thread.indexOf(over):thread.length;
    // The paper's conversation and the general one each go on from their own turns.
-   const history=thread.filter(m=>!m.error&&(modeOf(m)==='general')===general);
+   const history=thread.slice(0,place).filter(m=>!m.error&&(modeOf(m)==='general')===general);
    // What the conversation shows and sends back later: the question, with the passage it was about.
    const user={role:'user',content:(shown||question).slice(0,CHAT_LIMIT),at:Date.now()},answer={role:'assistant',content:'',streaming:true,at:Date.now()};
    if(general)user.mode=answer.mode='general';
+   Object.assign(user,askedWith(user.content,question,{passage,forcePage,mine,intent}));
    // The job and the busy state start at the click, so Stop works while the paper's text is still being read:
    // Stop cancels this question only, not a summary or a translation beside it.
    const chatToken=session.chatToken=TR.token();
    // The answer comes in where it can be read: a folded conversation opens.
    {const c=session.ui.askSections&&session.ui.askSections.chat;if(c&&c.node.getAttribute('data-folded')==='true')openRow(session,'chat',true,{remember:false});}
-   thread.push(user,answer);session.chatBusy=true;renderChat(session,{scroll:'question'});
+   thread.splice(place,was.length,user,answer);
+   // With more of the conversation under it, an answer just written is not folded away as an older one is.
+   if(was.length)(session.unfolded||(session.unfolded=new Set())).add(answer.at);
+   session.chatRun={user,answer,was};session.chatBusy=true;renderChat(session,{scroll:'question',of:user});
    // Asked after a reload whose new file's length is not known yet: it is read from the new file (markPrior).
    if(session.chatSince)session.chatSince.add(user).add(answer);
    let timer=null;const refresh=()=>{timer=null;if(!session.destroyed)renderStreaming(session,answer);};
@@ -1934,14 +1996,31 @@
     const split=PC.splitFollowUps(text);answer.content=split.body||text;if(split.followUps.length)answer.followUps=split.followUps;
     answer.by=answeredBy()||undefined;
    }catch(error){answer.error=describe(error);}
-   answer.streaming=false;if(session.chatToken===chatToken){session.chatBusy=false;session.chatToken=null;}if(timer!==null){try{session.doc.defaultView.clearTimeout(timer);}catch(_){}}
-   if(!answer.content&&answer.error){
-    for(const m of [answer,user]){const i=thread.indexOf(m);if(i>=0)thread.splice(i,1);}
+   answer.streaming=false;if(session.chatToken===chatToken){session.chatBusy=false;session.chatToken=null;session.chatRun=null;}if(timer!==null){try{session.doc.defaultView.clearTimeout(timer);}catch(_){}}
+   /* Nothing came: the question goes back to where it was typed. One put right gives its place back to what it was to
+      replace, and its words go back into the box there (`again`). One whose box is open already stays, with what went
+      wrong under it. Deleted or asked again meanwhile (endRun), it is nobody's any more. */
+   const at=thread.indexOf(user);let again=null;
+   if(at>=0&&!answer.content&&answer.error){
     session.ui.chatNote.textContent=answer.error;
-    if(thread===session.data.chat&&!clean(inputText(session))&&!session.quote){setInputText(session,back?back.typed:question);if(back)setQuote(session,back.quote);}
+    const here=thread===session.data.chat,fix=here?fixing(session,user):null;
+    if(was.length){
+     const on=session.doc.activeElement;
+     thread.splice(at,2,...was);if(session.chatAnchor===user)session.chatAnchor=was[0];
+     if(here)again={typed:fix?fix.read():question,focus:fix?fix.root.contains(on):on===session.ui.input&&!clean(inputText(session))};
+    }else if(!fix){
+     thread.splice(at,2);
+     if(here)giveBack(session,back?back.typed:question,back&&back.quote);
+    }
    }
-   if(thread===session.data.chat)trimChat(session);
+   // Another answer may be under way in the place of one that was ended: it trims when it is done.
+   if(thread===session.data.chat&&!session.chatBusy)trimChat(session);
    saveSoon(session);if(!session.destroyed)renderChat(session);
+   if(again&&!session.destroyed){
+    if(!fixing(session))editQuestion(session,was[0],again);
+    // Another question is being put right: the words wait in the question box.
+    else giveBack(session,again.typed,user.asked&&user.passage);
+   }
    // What waited behind this answer goes out now. Cleared first, so a failure cannot send it twice.
    if(!session.destroyed&&session.queued&&!session.chatBusy){
     const next=session.queued;session.queued=null;renderChat(session);
@@ -1960,8 +2039,92 @@
    return out;
   }
   const exchangeKeys=messages=>exchangesOf(messages).map(g=>messages[g[0]]);
+  // The exchange a question starts: it and the answers under it.
+  const exchangeOf=(messages,user)=>{const at=messages.indexOf(user);return at<0?[]:exchangesOf(messages).find(g=>g[0]===at).map(i=>messages[i]);};
+  /* -- a question put right, or deleted --
+     Under each question of the reader's stand 질문 고치기 and 질문과 답 지우기. 고치기 opens the question's words in the
+     place of its bubble (openEditor), and 보내기 asks them again there: the question and its answer are replaced, and
+     what was said before and after them stays. It goes the way it went: to the paper's conversation or the general one,
+     with the words it was about, and for a quick question with the page or the notes that one asks for. A question asked
+     with a picture stays as it is, since the conversation does not keep the picture. */
+  function editQuestion(session,user,{typed=null,focus=true}={}){
+   if(user.pictured){say(session,t('그림과 함께 물은 질문은 고칠 수 없습니다. 그림은 대화에 남지 않습니다.'));return;}
+   closeFix(session);
+   const bubble=bubbleOf(session,user);if(!bubble)return;
+   const words=String(user.asked||user.content),about=user.passage||null,quotes=!!about&&!!user.asked,went=user.went||{};
+   openEditor(session,{kind:'question',card:session.ui.chatList,before:bubble,entry:user,text:typed===null?words:typed,label:'질문 고치기',about:quotes?about.text:'',focus,paint:renderChat,
+    back:()=>{const b=bubbleOf(session,user),actions=b&&b.nextElementSibling;return actions?actions.querySelector('button'):null;},
+    ask:(next,{composing})=>{
+     // The next thing typed is the next question. A word an input method still has open goes with its box first.
+     if(composing)session.doc.defaultView.setTimeout(()=>toQuestionBox(session),0);else toQuestionBox(session);
+     // A quick question knows which parts of the paper it is about; words put right say it themselves.
+     return ask(session,next,{mode:modeOf(user),over:isRunning(session,user)?endRun(session):user,passage:about?{...about,page:user.prior?null:about.page||null}:null,shown:quotes?quoted(about.text,next):'',
+      forcePage:!!went.forcePage,mine:!!went.mine,intent:next===words.trim()&&went.intent||null});
+    }});
+  }
+  /* The box a question is being put right in (of `user`, when given), or null. A question that has left the
+     conversation takes its box with it. */
+  function fixing(session,user=null){
+   const rec=session.edits&&session.edits.question;if(!rec)return null;
+   if(user)return rec.entry===user?rec:null;
+   if(session.data.chat.includes(rec.entry)&&rec.root.parentNode===session.ui.chatList)return rec;
+   delete session.edits.question;try{rec.root.remove();}catch(_){}
+   return null;
+  }
+  function closeFix(session){const rec=fixing(session);if(rec)rec.close(false);}
+  const isRunning=(session,user)=>!!session.chatRun&&session.chatRun.user===user;
+  /* The answer being written ends here, its question being deleted, asked again or left with the reader. Returns the
+     question that stands in its place: with nothing come yet, one put right gives its place back to what it was to replace. */
+  function endRun(session){
+   const {user,answer,was}=session.chatRun,thread=session.data.chat,at=thread.indexOf(user);
+   try{session.chatToken&&session.chatToken.cancel();}catch(_){}
+   session.chatBusy=false;session.chatToken=null;session.chatRun=null;answer.streaming=false;
+   if(at<0||answer.content||!was.length)return user;
+   thread.splice(at,2,...was);return was[0];
+  }
+  /* The reader closes while an answer is being written: what has come of it is kept as an answer cut short, and a
+     question with nothing under it yet can be asked again from there. */
+  function settleRun(session){
+   const run=session.chatRun;if(!run)return;
+   endRun(session);
+   if(session.data.chat.includes(run.answer))run.answer.incomplete=run.answer.incomplete||'closed';
+  }
+  /* 지우기 takes the question and the answers under it at one press, as an exchange picked to go is taken. For GONE_MS a
+     line over the question box holds 되돌리기, which puts them back where they stood, also when another question was asked
+     meanwhile. Another one deleted takes the line over, and the picking of some ends it. */
+  const GONE_MS=8000;
+  function dropQuestion(session,user,{keyboard=false}={}){
+   const own=isRunning(session,user)?endRun(session):user,messages=session.data.chat,gone=exchangeOf(messages,own);if(!gone.length)return;
+   const at=messages.indexOf(own);messages.splice(at,gone.length);
+   offerBack(session,{gone,at,before:messages[at-1]||null,after:messages[at]||null});
+   saveSoon(session);renderChat(session);
+   if(keyboard)try{session.ui.goneBack.focus();}catch(_){}
+  }
+  function putBack(session,{keyboard=false}={}){
+   const offer=session.gone;if(!offer)return;
+   const messages=session.data.chat,after=messages.indexOf(offer.after),before=messages.indexOf(offer.before);
+   messages.splice(after>=0?after:before>=0?before+1:Math.min(offer.at,messages.length),0,...offer.gone);
+   offerBack(session,null);
+   saveSoon(session);renderChat(session);
+   // Back in sight, as much of the answer as goes with the question, and under the keyboard when it was the keyboard that asked.
+   try{
+    const q=bubbleOf(session,offer.gone[0]);for(const n of [bubbleOf(session,offer.gone.at(-1)),q])n.scrollIntoView({block:'nearest'});
+    if(keyboard)q.nextElementSibling.querySelector('button').focus();
+   }catch(_){}
+  }
+  function offerBack(session,offer){
+   const win=session.doc.defaultView;
+   if(session.goneTimer)try{win.clearTimeout(session.goneTimer);}catch(_){}
+   session.gone=offer;
+   session.goneTimer=offer?win.setTimeout(()=>{
+    session.goneTimer=null;session.gone=null;if(session.destroyed)return;
+    // The line goes and the conversation gets its height: what is read there stays where it is.
+    keepingPlace(session.ui.body,()=>{paintAskState(session);fitChatRoom(session);tabstops(session);});
+   },GONE_MS):null;
+  }
   function startSelect(session){
    if(session.chatBusy||!session.data.chat.length||session.chatSelect)return;
+   closeFix(session);offerBack(session,null);
    session.chatSelect=new Set();renderChat(session);
    try{const first=session.ui.chatList.querySelector('.sc-ra-selmark');if(first)first.focus();}catch(_){}
   }
@@ -2008,7 +2171,8 @@
   function clearChat(session){
    // A question still running stays with the conversation it was asked in, which is the one being cleared.
    try{session.chatToken&&session.chatToken.cancel();}catch(_){}
-   session.chatSelect=null;session.data.chat=[];session.chatBusy=false;session.chatToken=null;session.queued=null;saveSoon(session);renderChat(session);
+   closeFix(session);offerBack(session,null);
+   session.chatSelect=null;session.data.chat=[];session.chatBusy=false;session.chatToken=null;session.chatRun=null;session.queued=null;saveSoon(session);renderChat(session);
   }
 
   /* -- the memo and the clipboard -- */
@@ -4437,10 +4601,14 @@
    await whenLoaded(session);if(session.destroyed)return;
    const mode=card.general?'general':undefined;
    const lead=card.passage&&card.passage.text?'“'+clip(card.passage.text,240)+'”':card.image?(card.image.page?T('[{0}쪽에서 고른 영역]',card.image.page):'['+t('고른 영역')+']'):'';
+   // 사전 and 인포그래픽 are asked by a press: a question of their own says so, or their answer would belong to the question before it.
+   if(turns[0].role!=='user')turns.unshift({role:'user',content:t(INLINE_KINDS[card.kind]||'설명'),at:turns[0].at});
    let first=true;
    for(const m of turns){
-    const content=m.role==='user'&&first&&lead?lead+'\n'+m.content:m.content;if(m.role==='user')first=false;
-    session.data.chat.push({role:m.role,content:String(content).slice(0,CHAT_LIMIT*3),at:m.at,mode,model:m.model,by:m.by,incomplete:m.incomplete,picked:m.picked,followUps:m.followUps});
+    const mine=m.role==='user',content=mine&&first&&lead?lead+'\n'+m.content:m.content;if(mine)first=false;
+    session.data.chat.push({role:m.role,content:String(content).slice(0,CHAT_LIMIT*3),at:m.at,mode,model:m.model,by:m.by,incomplete:m.incomplete,picked:m.picked,followUps:m.followUps,
+     // Each question of the card was about its words, or went with its picture (editQuestion).
+     ...(mine?askedWith(content,String(m.content),{passage:card.passage}):{}),pictured:mine&&card.image?true:undefined});
    }
    // A question running in the panel owns its array until it ends; it trims and saves when it does.
    if(!session.chatBusy)trimChat(session);
@@ -8438,6 +8606,8 @@
    // Closed before the new file's length was known: whether the reload took pages out is never learnt here, so the
    // places go as they do for pages taken out (dropPlaces), and nothing is kept at a place that may be another page now.
    if(session.placesPending){session.placesPending=null;try{dropPlaces(session);}catch(error){log(error);}}
+   try{settleRun(session);}catch(error){log(error);}
+   if(session.goneTimer)try{session.doc.defaultView.clearTimeout(session.goneTimer);}catch(_){}session.goneTimer=null;
    if(!session.noSave)try{saveNow(session);}catch(_){}
    clearHighlight(session);
    try{session.open=false;applyLayout(session);}catch(_){}

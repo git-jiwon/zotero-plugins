@@ -14,7 +14,7 @@ test('source feature discovery includes multi-line dotted reader features and th
 
 test('captured installed baseline and current feature source/test mappings agree',()=>{
  const read=name=>JSON.parse(fs.readFileSync(new URL('../data/'+name,import.meta.url),'utf8'));
- const result=verifyInventory(read('features.json'),read('style-baseline.json'));assert.equal(result.baseline,50);assert.equal(result.additional,56);
+ const result=verifyInventory(read('features.json'),read('style-baseline.json'));assert.equal(result.baseline,50);assert.equal(result.additional,57);
 });
 
 // The feature list names the version it describes, so a list left behind by a release is noticed here.

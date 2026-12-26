@@ -62,7 +62,8 @@ const MARKS = [
   mark('H2', 'underline', 'The gain came from two substitutions in the thumb domain.', '어느 잔기인지 보충자료 표 S2에서 확인하기', '#ff6666', 3, 136, '2026-12-03 09:00:00'),
   mark('N1', 'note', '', '랩 미팅에서 야생형과의 비교 그림을 물어볼 것', '#ffd400', 3, 300, '2026-12-04 09:00:00')];
 const at = Date.parse('2026-12-10T09:00:00Z');
-const STATE = {v: 1, summary: {}, chat: [], tr: {},
+const STATE = {v: 1, summary: {}, tr: {},
+  chat: [{role: 'user', content: '활성은 어떤 조건에서 쟀나요?', at}, {role: 'assistant', content: '95 °C에서 30분을 둔 뒤 남은 활성을 쟀습니다 (결과, 4쪽).', by: 'claude', model: 'sonnet', at}],
   hl: {keys: {A1: {cat: 'method', comment: '방법 · 자동 하이라이트', at}, A2: {cat: 'result', comment: '결과 · 자동 하이라이트', at}, A3: {cat: 'new', comment: '새로운 점 · 자동 하이라이트', at}}, last: {at, made: 3, by: 'claude', model: 'sonnet'}},
   ex: [
     {id: 'e2', kind: 'explain', page: 4, text: 'Variant M7 retained 80 percent activity after 30 minutes at 95 °C.', position: {pageIndex: 3, rects: [[72, 660, 372, 672]]}, sortIndex: '00003|000000|00120', color: '#ffd400', at,

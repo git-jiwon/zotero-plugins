@@ -88,6 +88,22 @@ for(const [scheme,root] of Object.entries(THEMES)){
   assert.equal(new Set(Object.values(seen)).size,4,JSON.stringify(seen));
  });
 }
+for(const [scheme,root] of Object.entries(THEMES)){
+ test(`${scheme}: the pencil and the trash under a question are seen at 4.5:1 without the pointer, and each is a target of 24px or more`,()=>{
+  const vars={};for(const [k,v] of Object.entries(panelVars))vars[k]=resolve(v,vars,root);
+  const card=parseColor(resolve('var(--sc-card)',vars,root)),of=sel=>rules(css).filter(r=>r.sel===sel).reduce((a,r)=>Object.assign(a,r.decls),{}),icon=of('.sc-ra-ask-actions .sc-ra-icon');
+  const r=ratio(over(shade(resolve(icon.color,vars,root)),card),card);assert.ok(r>=4.5,`${scheme}: ${r.toFixed(2)}:1`);
+  for(const side of ['width','height'])assert.ok(Number.parseFloat(icon[side])>=24,side);
+  assert.equal(icon.opacity,undefined,'not faded until the pointer comes');assert.equal(of('.sc-ra-ask-actions')['align-self'],'flex-end','at the end of its question');
+ });
+}
+test('a question reads as it was typed, and opened to be put right it is the question box\'s own card with its ring',()=>{
+ const of=sel=>rules(css).filter(r=>r.sel===sel).reduce((a,r)=>Object.assign(a,r.decls),{});
+ assert.equal(of('.sc-ra-msg-user .sc-ra-md')['white-space'],'pre-wrap','a line broken with Shift+Enter stays broken');
+ const box=of('.sc-ra-edit[data-edit="question"]'),ring=of('.sc-ra-edit[data-edit="question"]:focus-within'),composer=of('.sc-ra-askbar .sc-ra-composer:focus-within');
+ assert.equal(box['border-radius'],of('.sc-ra-askbar .sc-ra-composer')['border-radius']);assert.equal(ring['box-shadow'],composer['box-shadow']);assert.equal(ring['border-color'],composer['border-color']);
+ assert.equal(of('.sc-ra-edit[data-edit="question"] .sc-ra-edit-box:focus')['box-shadow'],'none','one ring, the card\'s');
+});
 test('the button reset has no class weight',()=>{
  // :where() keeps the reset at zero specificity, so every .sc-ra-* rule after it still wins. The
  // figure window and the translation column take the same reset, the same weightless way.
@@ -168,8 +184,9 @@ test('the question box is at the foot of the panel under its one scroller, a car
  const menu=decls('.sc-ra-model .sc-ra-menu');
  assert.equal(menu.top,'auto');assert.match(String(menu.bottom),/^calc\(100% \+ \d+px\)$/);
  assert.ok(px(decls('.sc-ra-menu-head')['font-size'])>=11);
- // The room after the conversation cancels the gap above it, so with no room needed nothing moves.
- assert.equal(decls('.sc-ra-chat-room')['margin-top'],'calc(-1 * var(--sc-gap))');
+ // The room after the conversation takes its own height and no more: the tab has no gap between its parts, so the question
+ // comes to the same place whether the room was there before it or not.
+ assert.equal(decls('.sc-ra-pane').gap,'0');assert.deepEqual(decls('.sc-ra-chat-room'),{flex:'none'});
  // The line over the box that an answer is being written: its dot keeps still for those who ask for less motion.
  assert.match(css,/@media \(prefers-reduced-motion:reduce\)\{\.sc-ra-busy-dot\{animation:none\}\}/);
 });
