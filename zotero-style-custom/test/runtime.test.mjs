@@ -4,6 +4,8 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const Model = require('../src/data.js');
 const Runtime = require('../src/runtime.js');
+// Read alone, a test must find the language the others leave behind.
+require('../src/i18n.js').use('ko-KR');
 
 function fixture() {
   const records = new Map();
@@ -458,9 +460,9 @@ test('HTTP transport disables Zotero unbounded retries and manually surfaces HTT
    assert.equal(options.successCodes,false);assert.equal(options.errorDelayMax,0);assert.equal(options.timeout,15000);
    return {status:503,getResponseHeader:()=> '2',response:{}};
  }};
- await assert.rejects(plugin.citationHTTP(controller.signal).getJSON('https://api.openalex.org/works'),error=>error.status===503&&error.retryAfter==='2');
+ await assert.rejects(plugin.citationHTTP(controller.signal).getJSON('https://api.openalex.org/works'),error=>error.status===503&&error.retryAfter===2);
  Z.HTTP.request=async()=>null;
- await assert.rejects(plugin.citationHTTP(controller.signal).getJSON('https://api.openalex.org/works'),TypeError);
+ await assert.rejects(plugin.citationHTTP(controller.signal).getJSON('https://api.openalex.org/works'),/NetworkError/,'nothing at all is no answer');
 });
 
 test('title fallback reads Zotero creator type IDs through the registry, not a hardcoded numeric ID',()=>{
@@ -1680,6 +1682,40 @@ test('titles for bare OpenAlex IDs are asked once and remembered', async () => {
   assert.equal(asked, 1, 'the second time costs nothing');
 });
 
+test('OpenAlex\'s own "too many this second" does not shut it for the day, and a run it stopped says so', async () => {
+  const f = discoverFixture(), sent = [];
+  f.plugin.pause = async ms => { sent.push(ms); };
+  const answers = [];
+  f.Z.HTTP.request = async (method, url, options) => { sent.push(options.successCodes); return answers.length ? answers.shift() : {status: 200, response: {ok: true}}; };
+  const second = {status: 429, response: {error: 'Rate limit exceeded', reason: 'requests_per_second', retryAfter: 1}, getResponseHeader: name => name === 'Retry-After' ? '1' : null};
+  answers.push(second);
+  assert.deepEqual(await f.plugin.discoverJSON('https://api.openalex.org/works?filter=x'), {ok: true});
+  assert.deepEqual(sent, [false, 1000, false]);
+  answers.push(second, second);
+  await assert.rejects(f.plugin.signalsJSON('https://api.openalex.org/works?filter=x'), error => error.status === 429 && !error.hold);
+  assert.match(f.plugin.refusedNote(), /OpenAlex에 요청이 몰려 .*몇 분 뒤에/);
+  assert.equal(f.plugin.attention && f.plugin.outOfBudget({status: 429}), true);
+  assert.deepEqual(await f.plugin.discoverJSON('https://api.openalex.org/works?filter=x'), {ok: true}, 'and the next lookup is sent');
+  // The day's budget, with the hour in seconds: every kind of lookup keeps to it, and the note names it.
+  answers.push({status: 429, response: {error: 'Rate limit exceeded', reason: 'daily_budget'}, getResponseHeader: name => name === 'Retry-After' ? '5400' : null});
+  const error = await f.plugin.discoverJSON('https://api.openalex.org/works?filter=x').catch(e => e);
+  assert.ok(Math.abs(error.hold.until - Date.now() - 5400e3) < 5000);
+  assert.match(f.plugin.refusedNote(), /OpenAlex의 하루 사용량을 다 썼습니다\. (오늘|내일) .+에 초기화되니/);
+  const before = sent.length;
+  await assert.rejects(f.plugin.citationHTTP(new AbortController().signal).getJSON('https://api.openalex.org/works/W1'), e => e.held === true);
+  assert.equal(sent.length, before);
+});
+
+test('a stop ends a lookup that is under way', async () => {
+  const f = discoverFixture(), stop = new AbortController();
+  let dropped = 0;
+  f.Z.HTTP.request = (method, url, options) => new Promise(() => options.cancellerReceiver(() => dropped++));
+  const asked = f.plugin.discoverJSON('https://api.openalex.org/works?filter=x', {signal: stop.signal});
+  stop.abort();
+  await assert.rejects(asked, {name: 'AbortError'});
+  assert.equal(dropped, 1);
+});
+
 test('after OpenAlex refuses for budget, no OpenAlex request is sent until it resets', async () => {
   const f = discoverFixture();
   let sent = 0;
@@ -1755,14 +1791,14 @@ test('an institution lookup that failed is asked again; "not found" holds for ni
   assert.equal(Object.keys(f.plugin.institutionTable()).length, 0, 'a failed batch writes nothing');
   fail = false;
   await f.plugin.sweepInstitutions();
-  assert.equal(asked, 2, 'so the next sweep asks again');
+  assert.equal(asked, 3, 'so the next sweep asks again (the first asked once more a second later)');
   const row = Object.values(f.plugin.institutionTable())[0];
   assert.equal(row.unknown, true, 'an answered batch without it is "not found"');
   await f.plugin.sweepInstitutions();
-  assert.equal(asked, 2, 'which is not asked again soon');
+  assert.equal(asked, 3, 'which is not asked again soon');
   row.checkedAt = new Date(Date.now() - 100 * 864e5).toISOString();
   await f.plugin.sweepInstitutions();
-  assert.equal(asked, 3, 'but is after ninety days');
+  assert.equal(asked, 4, 'but is after ninety days');
 });
 
 test('the last author\'s lab is kept when no one is marked corresponding', async () => {
@@ -3350,7 +3386,7 @@ test('a plan with a failed part says so and is not kept, and a spent budget is a
   assert.equal(f.plugin.discoverCache.has('path:' + f.plugin.identity(f.ref)), false, 'not remembered in memory either');
 
   const g = pathFixture({fail: url => /\/works\/doi:/.test(url) ? null : budget()});
-  await assert.rejects(() => g.plugin.readingPath(g.ref), /한도/);
+  await assert.rejects(() => g.plugin.readingPath(g.ref), error => error.status === 429 && /OpenAlex/.test(require('../src/failures.js').describe(error)));
 });
 
 test('without a DOI, a title search that finds a different paper is refused rather than analysed', async () => {

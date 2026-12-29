@@ -4,29 +4,41 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const failures = require("../src/failures.js");
 
-const now = new Date("2026-09-18T22:20:00Z");
-const budget = Object.assign(new Error(
+const now = new Date(2026, 8, 18, 9, 20);
+const refused = hold => Object.assign(new Error(
   "HTTP GET https://api.openalex.org/works?per_page=25&filter=author.id%3AA5024190906&sort=publication_date:desc&select=id,doi,title failed with status code 429"),
-  {status: 429});
+  {status: 429, ...(hold ? {hold} : {})});
 
-test("a spent quota says which service, how long, and that nothing was lost", () => {
-  const said = failures.describe(budget, {now});
+test("a spent quota says which service, until when, and that nothing was lost", () => {
+  const said = failures.describe(refused({until: new Date(2026, 8, 18, 13, 44, 20).getTime(), day: true}), {now});
   // The panel used to print that whole URL. It named no service the reader
   // could recognise, gave them nothing to do, and made a rate limit look like
   // a broken plugin.
   assert.doesNotMatch(said, /https?:\/\//);
   assert.doesNotMatch(said, /status code/);
-  assert.match(said, /OpenAlex/);
-  assert.match(said, /1시간 40분/);
+  assert.match(said, /OpenAlex의 하루 사용량/);
+  assert.match(said, /오늘 .*1:45/, "the reader's own clock, rounded up: a minute early is refused again");
   assert.match(said, /저장/, "the reader needs to know the run so far was kept");
+  assert.match(failures.describe(refused({until: new Date(2026, 8, 19, 0, 5).getTime(), day: true}), {now}), /내일 /);
 });
 
-test("the reset time is converted into the reader's own clock", () => {
-  // "UTC midnight" is arithmetic nobody should do while deciding whether to wait.
-  const {hours, rest} = failures.untilReset(new Date("2026-09-18T23:30:00Z"));
-  assert.equal(hours, 0);
-  assert.equal(rest, 30);
-  assert.match(failures.describe(budget, {now: new Date("2026-09-18T23:30:00Z")}), /30분 뒤\(/);
+test("too many requests at once is not called a spent quota", () => {
+  const busy = failures.describe(refused(), {now});
+  assert.match(busy, /OpenAlex에 요청이 몰려/); assert.doesNotMatch(busy, /하루/); assert.match(busy, /몇 분 뒤/);
+  const closed = failures.describe(refused({until: new Date(2026, 8, 18, 9, 50).getTime(), day: false}), {now});
+  assert.match(closed, /지금은 요청을 받지 않습니다\. 오늘 .*9:50/); assert.doesNotMatch(closed, /하루/);
+});
+
+test("the sentence is in the reader's language to the last word", () => {
+  const i18n = require("../src/i18n.js"), {en} = require("../src/strings.js");
+  i18n.load(en); i18n.use("en-US");
+  try {
+    for (const hold of [null, {until: new Date(2026, 8, 18, 13, 45).getTime(), day: true}, {until: new Date(2026, 8, 19, 0, 5).getTime(), day: false}]) {
+      const said = failures.describe(refused(hold), {now});
+      assert.doesNotMatch(said, /[가-힣]/); assert.match(said, /OpenAlex/);
+    }
+    assert.doesNotMatch(failures.describe(Object.assign(new Error("x"), {status: 503}), {now}), /[가-힣]/, "an unknown service is named in English too");
+  } finally { i18n.use("ko-KR"); }
 });
 
 test("each failure gets the sentence that fits it", () => {

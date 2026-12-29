@@ -82,7 +82,12 @@ Zotero.ZotPoP = {
 		if (!/^https:\/\//.test(String(updateURL || ""))) return null;
 		return Updater.create({
 			id: this.id, version: this.version, updateURL, appVersion: Zotero.version,
-			request: async url => (await Zotero.HTTP.request("GET", url, { responseType: "json", timeout: 20000, errorDelayMax: 0 })).response,
+			request: async (url, headers) => {
+				// successCodes: false, or Zotero waits out a refusal by itself, silently.
+				let answer = await Zotero.HTTP.request("GET", url, { responseType: "json", timeout: 20000, errorDelayMax: 0, successCodes: false, ...(headers ? { headers } : {}) });
+				if (answer.status !== 200) throw Object.assign(new Error("HTTP " + answer.status), { status: answer.status });
+				return answer.response;
+			},
 			install: entry => this.installAddon(entry),
 			compare: (a, b) => typeof Services !== "undefined" && Services.vc ? Services.vc.compare(a, b) : Updater.compareVersions(a, b),
 			prefs: {

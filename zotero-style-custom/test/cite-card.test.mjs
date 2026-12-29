@@ -95,8 +95,9 @@ test('a click on a citation with a DOI fetches its work once and shows title, au
  assert.equal(root.tagName.toLowerCase(),'section');assert.equal(root.getAttribute('role'),'dialog');assert.match(root.getAttribute('class'),/\bsc-cite-pop\b.*\bsc-cite-card\b/);
  assert.equal(root.hidden,false);assert.equal(root.getAttribute('data-tabstop'),'1','Zotero\'s focus manager can reach it');
  assert.equal(f.requests.length,1,'one request');
- assert.deepEqual({url:f.requests[0].url,method:f.requests[0].method,options:f.requests[0].options},
-  {url:'https://api.crossref.org/works/10.1038%2Fs41467-022-30269-9',method:'GET',options:{responseType:'json',timeout:15000,successCodes:[200,404]}});
+ const {responseType,timeout,successCodes,errorDelayMax}=f.requests[0].options;
+ assert.deepEqual({url:f.requests[0].url,method:f.requests[0].method,responseType,timeout,successCodes,errorDelayMax},
+  {url:'https://api.crossref.org/works/10.1038%2Fs41467-022-30269-9',method:'GET',responseType:'json',timeout:15000,successCodes:false,errorDelayMax:0},'a refusal is shown at once, not waited out');
  assert.equal(root.querySelector('.sc-cc-marker').textContent,'본문 인용 [1]');
  const title=root.querySelector('.sc-cc-title');
  assert.equal(title.tagName.toLowerCase(),'button');assert.equal(title.textContent,'Systematic and quantitative view of the antiviral arsenal of prokaryotes');

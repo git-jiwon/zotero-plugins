@@ -110,6 +110,72 @@ test("a failed fetch is reported, never thrown", async () => {
   assert.equal(updater.lastResult().message, "HTTP 404");
 });
 
+/* GitHub's plain file address refuses everyone behind one network address once there are too many requests from it. */
+function refusing({ api = "feed", status = 429 } = {}) {
+  const h = host();
+  h.asked = [];
+  const updater = Updater.create({
+    id: ID, version: "0.51.11", appVersion: "9.0.6", updateURL: "https://raw.githubusercontent.com/x/y/main/updates/style-custom.json",
+    request: async (url, headers) => {
+      h.asked.push([url, headers]);
+      if (/^https:\/\/raw\./.test(url)) throw Object.assign(new Error("HTTP GET failed with status code " + status), { status });
+      if (api === "feed") return feed("0.51.12");
+      if (api === "listing") return { name: "style-custom.json", encoding: "base64", content: "e30=" };
+      throw Object.assign(new Error("HTTP GET failed with status code 403"), { status: 403 });
+    },
+    install: async entry => { h.calls.installs.push(entry); },
+    prefs: { get: k => h.store.get(k), set: (k, v) => h.store.set(k, v) }, now: () => 1_700_000_000_000,
+    setTimeout: (fn, ms) => { h.timers.push({ fn, ms }); return h.timers.length; }, clearTimeout: () => {}
+  });
+  return { ...h, updater };
+}
+
+test("when GitHub refuses the plain address, the same file is read through its API", async () => {
+  const { updater, asked, calls } = refusing();
+  assert.equal((await updater.run({ reason: "user", force: true })).status, "installed");
+  assert.equal(calls.installs.length, 1);
+  assert.equal(asked[1][0], "https://api.github.com/repos/x/y/contents/updates/style-custom.json?ref=main");
+  assert.equal(asked[1][1].Accept, "application/vnd.github.raw+json", "the file itself, not a description of it");
+  assert.equal(Updater.otherAddress("https://example.org/feed.json"), null, "only GitHub has the second address");
+});
+
+test("refused at both addresses, the result says it was refused, and the check is not counted as made", async () => {
+  for (const api of ["refuse", "listing"]) {
+    const { updater, store } = refusing({ api });
+    const result = await updater.run({ reason: "user", force: true });
+    assert.equal(result.status, "error"); assert.equal(result.busy, true); assert.match(result.message, /429/, "the first refusal is the one reported");
+    assert.equal(updater.lastResult().busy, true, "the settings can say so later");
+    assert.equal(store.get("updateLastCheck"), undefined);
+  }
+  const { updater, asked } = refusing({ status: 404 });
+  assert.equal((await updater.run({ force: true })).busy, undefined); assert.equal(asked.length, 1, "a missing file is not looked for elsewhere");
+});
+
+test("a failed automatic check is made again half an hour later, not the next day", async () => {
+  const { updater, timers } = refusing({ api: "refuse" });
+  updater.start({ delayMs: 1000, intervalMs: 86_400_000, minGapMs: 3600_000, retryMs: 1800_000 });
+  timers[0].fn();
+  for (let i = 0; i < 8; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(updater.lastResult().status, "error");
+  assert.equal(timers.at(-1).ms, 1800_000);
+});
+
+test("a new version that would not install is not fetched again every half hour", async () => {
+  const store = new Map(), timers = [];
+  const updater = Updater.create({
+    id: ID, version: "0.51.11", appVersion: "9.0.6", updateURL: "https://example.org/feed.json",
+    request: async () => feed("0.51.12"), install: async () => { throw new Error("install failed (-3)"); },
+    prefs: { get: k => store.get(k), set: (k, v) => store.set(k, v) }, now: () => 1_700_000_000_000,
+    setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimeout: () => {}
+  });
+  updater.start({ delayMs: 1000, intervalMs: 86_400_000, retryMs: 1800_000 });
+  timers[0].fn();
+  for (let i = 0; i < 8; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(updater.lastResult().status, "error");
+  assert.equal(timers.at(-1).ms, 86_400_000);
+  assert.ok(store.get("updateLastCheck"), "the list was read, so the day's check is made");
+});
+
 test("start waits, checks, then re-arms daily; a recent check is not repeated at launch", async () => {
   const { updater, store, calls, timers } = host();
   updater.start({ delayMs: 1000, intervalMs: 5000, minGapMs: 3600_000 });

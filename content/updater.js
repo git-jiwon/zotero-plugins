@@ -51,6 +51,15 @@
     return best;
   }
 
+  /* The same file by GitHub's API. GitHub counts the requests to the plain address together for everyone behind one
+     network address, a university's or a phone company's, and refuses them all once there are too many; the API has a
+     count of its own. */
+  function otherAddress(url) {
+    const m = /^https:\/\/raw\.githubusercontent\.com\/([^/]+)\/([^/]+)\/([^/]+)\/([^?#]+)/.exec(String(url));
+    return m && { url: "https://api.github.com/repos/" + m[1] + "/" + m[2] + "/contents/" + m[4] + "?ref=" + m[3], headers: { Accept: "application/vnd.github.raw+json" } };
+  }
+  const refusal = error => [403, 429].includes(Number(error && error.status));
+
   function create(options) {
     const {
       id, version, updateURL, appVersion,
@@ -69,8 +78,15 @@
     function enabled() { return get("autoUpdate", true) !== false; }
 
     async function check() {
-      const url = updateURL + (updateURL.includes("?") ? "&" : "?") + "t=" + now();
-      const feed = await request(url);
+      let feed;
+      try { feed = await request(updateURL + (updateURL.includes("?") ? "&" : "?") + "t=" + now()); }
+      catch (error) {
+        const other = refusal(error) || Number(error && error.status) >= 500 ? otherAddress(updateURL) : null;
+        if (!other) throw error;
+        try { feed = await request(other.url, other.headers); }
+        catch (second) { log("the other address failed too: " + String(second && second.message || second)); }
+        if (!feed || !feed.addons) throw error;
+      }
       const entry = pick(feed, { id, version, appVersion, compare });
       return entry ? { status: "available", entry } : { status: "current" };
     }
@@ -83,8 +99,10 @@
         let result;
         if (!force && !enabled()) result = { status: "off" };
         else {
+          let asked = false;
           try {
             result = await check();
+            asked = true;
             if (result.status === "available") {
               if (!force && busy()) result = { status: "deferred", entry: result.entry };
               else {
@@ -94,18 +112,19 @@
             }
           }
           catch (error) {
-            result = { status: "error", message: String(error && error.message || error) };
+            result = { status: "error", message: String(error && error.message || error), busy: refusal(error) || undefined, unasked: !asked || undefined };
             log("update check failed: " + result.message);
           }
         }
         result.reason = reason;
         result.at = new Date(now()).toISOString();
         result.version = version;
-        if (result.status !== "off") set("updateLastCheck", result.at);
+        // A list that could not be read is no check: the timer and the next start ask again.
+        if (result.status !== "off" && !result.unasked) set("updateLastCheck", result.at);
         set("updateLastResult", JSON.stringify({
           status: result.status, at: result.at, version,
           latest: result.entry ? result.entry.version : undefined,
-          message: result.message
+          message: result.message, busy: result.busy
         }));
         state.last = result;
         return result;
@@ -116,7 +135,9 @@
 
     /* Once soon after start-up, then daily while Zotero stays open. The first
        delay keeps the check off the start-up path; a check made within the
-       last few hours is not repeated at every launch. */
+       last few hours is not repeated at every launch. When the list could not be
+       read, or a new version was found while the plugin was busy, it is made again
+       half an hour later. */
     function start({ delayMs = 45000, intervalMs = DAY, minGapMs = 6 * 60 * 60 * 1000, retryMs = 30 * 60 * 1000 } = {}) {
       stop();
       if (typeof setTimer !== "function") { log("no timer in this scope; updates are checked on request only"); return; }
@@ -129,7 +150,7 @@
         const due = deferred || !lastAt || now() - lastAt >= minGapMs;
         (due ? run({ reason: "timer" }) : Promise.resolve({ status: "recent" }))
           .catch(error => { log("update check failed: " + (error.message || error)); return {}; })
-          .then(result => { if (state.started) state.timer = setTimer(tick, result && result.status === "deferred" ? retryMs : intervalMs); });
+          .then(result => { if (state.started) state.timer = setTimer(tick, result && (result.status === "deferred" || result.unasked) ? retryMs : intervalMs); });
       };
       state.started = true;
       state.timer = setTimer(tick, delayMs);
@@ -148,5 +169,5 @@
     return { check, run, start, stop, enabled, lastResult, state };
   }
 
-  return { create, pick, compareVersions, DAY };
+  return { create, pick, compareVersions, otherAddress, DAY };
 });

@@ -258,7 +258,9 @@
   panel.dataset.density=ui.density==='compact'?'compact':'comfortable';panel.setAttribute('role','region');
   const head=node('header',null,panel,{class:'sc-header'}),brand=node('div',null,head,{class:'sc-brand'});node('img',null,brand,{src:runtime.rootURI+'content/icons/style-custom-small.svg',width:24,height:24,alt:'','aria-hidden':'true'});node('strong','Zotelier',brand);node('span','연구 작업 패널',brand,{class:'sc-subtitle'});const headerActions=node('div',null,head,{class:'sc-header-actions'});
   const status=node('div','준비',panel,{class:'sc-status',role:'status','aria-live':'polite'});
-  function message(value,error=false){if(disposed)return;status.textContent=String(T(value));status.dataset.error=String(error);}
+  // A summary of several lines is translated line by line.
+  const lines=value=>{const text=String(value??''),said=String(T(value));return said===text&&text.includes('\n')?text.split('\n').map(line=>T(line)).join('\n'):said;};
+  function message(value,error=false){if(disposed)return;status.textContent=lines(value);status.dataset.error=String(error);}
   /* An undo that outlives the redraw it follows: a small strip under the
      status line, kept eight seconds, one at a time. A second delete replaces
      the first strip (its undo is then gone, as the earlier one's time was up). */
@@ -6929,7 +6931,7 @@
     draw(report);
     /* A spent budget is said once, under the answer, and the partial answer
        above it is honest about being partial rather than being kept. */
-    if(report.budgetGone)node('p','OpenAlex 하루 한도를 다 썼습니다. 한국 시간 오전 9시에 초기화되니 그때 다시 확인하세요.',list,{class:'sc-muted sc-path-note'});
+    if(report.budgetGone)node('p',runtime.refusedNote(),list,{class:'sc-muted sc-path-note'});
     else if(report.partial)node('p','일부 조회가 실패해 결과를 저장하지 않았습니다. 다시 확인을 눌러 주세요.',list,{class:'sc-muted sc-path-note'});
    };
    button('다시 확인',()=>run(()=>ask({refresh:true})),head,{class:'sc-quiet-action'});
@@ -8141,7 +8143,7 @@
       const result=await runtime.classifyStoredNews();
       if(token!==epoch||disposed||state.tab!=='authors')return;
       refreshWatched();
-      if(result.budgetGone)message(T('OpenAlex 하루 한도를 다 썼습니다. 한국 시간 오전 9시에 초기화되니 그때 다시 확인하세요.'),true);
+      if(result.budgetGone)message(runtime.refusedNote(),true);
       else message(F('미분류 {0}편을 확인했습니다: {1}편은 이 저자의 논문, {2}편은 확인 필요로 옮겼습니다. 요청 {3}회.',result.asked,result.settled,result.held,result.requests+(result.orcidRequests||0)));
      }),line,{'data-writes':'cache',class:'sc-quiet-action',title:F('OpenAlex 요청 {0}회로 각 논문에 적힌 이 저자의 소속을 읽고, 보유 논문·ORCID 경력과 맞춰 가립니다',requests).text});
     }
@@ -8512,8 +8514,8 @@
       message(`새 논문 확인 중 ${done+1}/${total}`)});
      if(token!==epoch||disposed||state.tab!=='authors')return;
      refreshWatched();
-     message(T(result.budgetGone
-      ? `OpenAlex 하루 한도를 다 썼습니다. ${result.remaining}묶음이 남았고, 한국 시간 오전 9시에 초기화됩니다. 지금까지 확인한 결과는 저장했습니다.`
+     message((result.budgetGone?runtime.refusedNote()+' ':'')+T(result.budgetGone
+      ? `남은 요청: ${result.remaining}묶음`
       : result.withNews
        /* What this run turned up and what is still waiting are two answers.
           Reporting only the second made a week in which nothing happened read

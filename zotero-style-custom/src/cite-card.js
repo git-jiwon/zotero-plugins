@@ -171,7 +171,8 @@ Use ONLY what is supplied. No heading, no preamble.`;
    const job=(async()=>{
     if(!Z||!Z.HTTP||typeof Z.HTTP.request!=='function')throw own('이 Zotero에서는 문헌 정보를 가져올 수 없습니다.');
     const P=ps();
-    const get=async url=>{const response=await Z.HTTP.request('GET',url,{responseType:'json',timeout:15000,successCodes:[200,404]});let body=response&&response.response;if(typeof body==='string'){try{body=JSON.parse(body);}catch(_){body=null;}}return response&&response.status===404?null:body;};
+    const web=need('CustomStyleWeb','./web.js').of(runtime,Z);
+    const get=async url=>{const body=await web.read(url,{timeout:15000,missing:null});if(typeof body==='string'){try{return JSON.parse(body);}catch(_){return null;}}return body;};
     let work=null;
     if(ref.doi){const body=await get(CROSSREF+'/'+encodeURIComponent(ref.doi));work=P.crossrefWork(body&&body.message);}
     if(!work&&clean(ref.text)){

@@ -423,7 +423,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     if (!/^https:\/\//.test(String(updateURL || ''))) return null;
     return Updater.create({
       id: this.id, version: this.version, updateURL, appVersion: this.Z.version,
-      request: async url => (await this.Z.HTTP.request('GET', url, { responseType: 'json', timeout: 20000, errorDelayMax: 0 })).response,
+      request: (url, headers) => CustomStyleRuntime.web(this).read(url, { headers }),
       install: entry => this.installAddon(entry),
       compare: (a, b) => globalThis.Services?.vc ? globalThis.Services.vc.compare(a, b) : Updater.compareVersions(a, b),
       prefs: { get: name => this.pref(name, undefined), set: (name, value) => this.Z.Prefs.set('extensions.style-custom.' + name, value, true) },
@@ -444,6 +444,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   async checkUpdatesNow() {
     if (!this.updater) throw new Error('이 설치본에는 업데이트 주소가 없습니다. GitHub 배포 목록에서 받은 파일로 다시 설치하세요.');
     const result = await this.updater.run({ reason: 'user', force: true });
+    if (result.status === 'error' && result.busy) throw new Error(this.t('GitHub이 잠시 요청을 막아 새 버전을 확인하지 못했습니다. 몇 분 뒤에 다시 누르세요.'));
     if (result.status === 'error') throw new Error(this.t('새 버전을 확인하지 못했습니다. 인터넷 연결을 확인하고 다시 시도하세요. ({0})').replace('{0}', result.message));
     if (result.status === 'installed') return this.t('{0} 버전을 설치했습니다. 새 버전은 바로 적용됩니다.').replace('{0}', result.entry.version);
     return this.t('최신 버전입니다 ({0}).').replace('{0}', this.version || '');
@@ -455,7 +456,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     if (!last) return this.t('아직 확인하지 않았습니다.');
     const when = this.localStamp(last.at);
     const at = when ? this.formatStamp(when) : '';
-    const said = {installed: this.t(`${last.latest || ''} 설치함`), current: this.t('최신'), available: this.t(`${last.latest || ''} 있음`), off: this.t('자동 설치 꺼짐'), deferred: this.t('사용 중이라 다음에 설치'), error: this.t(`실패 · ${last.message || ''}`)}[last.status] || String(last.status || '');
+    const said = {installed: this.t(`${last.latest || ''} 설치함`), current: this.t('최신'), available: this.t(`${last.latest || ''} 있음`), off: this.t('자동 설치 꺼짐'), deferred: this.t('사용 중이라 다음에 설치'), error: last.busy ? this.t('GitHub이 잠시 요청을 막아 확인하지 못함') : this.t(`실패 · ${last.message || ''}`)}[last.status] || String(last.status || '');
     return `${at} · ${said}`;
   }
   /* What the settings pane's start-here list needs to know beyond the fields themselves: whether a
@@ -2691,8 +2692,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     }
     const url = this.supplementaryTools.searchURL(record, {email: this.contactEmail()});
     if (!url) return {status: 'unsupported', reason: '식별자가 없어 조회할 수 없습니다', added: 0};
-    const search = await this.Z.HTTP.request('GET', url, {responseType: 'json', timeout: 20000});
-    const article = this.supplementaryTools.pickArticle(search?.response, record);
+    const web = CustomStyleRuntime.web(this);
+    const article = this.supplementaryTools.pickArticle(await web.read(url, {signal}), record);
     if (!article) return {status: 'not-found', reason: 'Europe PMC에서 찾지 못했습니다', added: 0};
     if (article.needsConfirmation) return this.supplementaryCandidate(article);
     const filesURL = article.hasSupplementary ? this.supplementaryTools.supplementaryURL(article) : null;
@@ -2701,8 +2702,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         reason: article.source === 'PMC' ? '보충자료가 없는 논문입니다'
           : 'PMC에 보관된 본문이 아니라 받을 수 없습니다'};
     }
-    const archive = await this.Z.HTTP.request('GET', filesURL, {responseType: 'arraybuffer', timeout: 180000});
-    const buffer = archive?.response;
+    const buffer = await web.read(filesURL, {signal, responseType: 'arraybuffer', timeout: 180000});
     if (!buffer?.byteLength) return {status: 'error', reason: '빈 응답', added: 0};
     const bytes = new Uint8Array(buffer);
     // A closed-access article answers 200 with an XML error, not an archive.
@@ -2839,9 +2839,9 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       const url = this.supplementaryTools.searchURL(record, {email: this.contactEmail()});
       if (!url) { report.noIdentifier++; continue; }
       try {
-        const search = await this.Z.HTTP.request('GET', url, {responseType: 'json', timeout: 20000});
+        const search = await CustomStyleRuntime.web(this).read(url, {signal});
         report.checked++;
-        const article = this.supplementaryTools.pickArticle(search?.response, record);
+        const article = this.supplementaryTools.pickArticle(search, record);
         if (!article) { report.notFound++; continue; }
         if (article.needsConfirmation) { (report.candidates ||= []).push({id: String(item.id), title: record.title, ...this.supplementaryCandidate(article).candidate}); continue; }
         if (article.source !== 'PMC') { report.notArchived++; continue; }
@@ -3623,9 +3623,10 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     return hit && hit.citedness != null ? hit : null;
   }
 
-  // OpenAlex meters by the day. Running out mid-sweep is normal, not a fault:
-  // stop, keep what was learned, and say how many are left, because the cache
-  // is permanent and tomorrow's sweep resumes exactly where this one stopped.
+  // A service that refuses mid-sweep (OpenAlex meters by the day) is normal, not
+  // a fault: stop, keep what was learned, and say how many are left, because the
+  // cache is permanent and the next sweep resumes exactly where this one stopped.
+  // refusedNote() says which service it was and when to come back.
   outOfBudget(error) {
     const status = Number(error?.status ?? error?.xmlhttp?.status ?? 0);
     if (status === 429) return true;
@@ -5640,30 +5641,16 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     };
   }
 
-  /* Once OpenAlex has said the day's budget is spent, every loop that met the
-     refusal stopped -- but the next feature asked again, and the next. The
-     refusal is remembered until the budget resets (midnight UTC), and an
-     OpenAlex request in that window fails at once without being sent. */
+  /* Every lookup goes out through web.js: a refusal comes back at once, a stop ends the request, and once OpenAlex has
+     said that the day's budget is spent no feature asks it again before the hour it named. */
   async discoverJSON(url, {signal, headers} = {}) {
-    const openAlex = /^https:\/\/api\.openalex\.org\//.test(String(url));
-    if (openAlex && this.openAlexSpentUntil && Date.now() < this.openAlexSpentUntil) {
-      throw Object.assign(new Error('OpenAlex insufficient budget (held until reset)'), {status: 429, held: true});
-    }
-    try {
-      const response = await this.Z.HTTP.request('GET', url, {responseType: 'json', timeout: 30000, ...(headers ? {headers} : {})});
-      signal?.throwIfAborted?.();
-      return response?.response;
-    } catch (error) {
-      // Only OpenAlex's own refusal: a 429 whose body says so. The message carries the URL, and a title with "budget" in it is not a spent budget.
-      const status = Number(error?.status ?? error?.xmlhttp?.status ?? 0);
-      let body = '';
-      try { const raw = error?.xmlhttp?.response; body = typeof raw === 'string' ? raw : JSON.stringify(raw || ''); } catch (_) {}
-      if (openAlex && status === 429 && /insufficient budget|budget exceeded|daily .*limit/i.test(body)) {
-        const now = new Date();
-        this.openAlexSpentUntil = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
-      }
-      throw error;
-    }
+    return CustomStyleRuntime.web(this).read(url, {signal, headers, timeout: 30000});
+  }
+  static web(runtime) { return (typeof CustomStyleWeb !== 'undefined' ? CustomStyleWeb : require('./web.js')).of(runtime); }
+  // Why a run stopped at a refusal: which service it was and, when it said so, until when. In the reader's language.
+  refusedNote() {
+    const failures = typeof CustomStyleFailures !== 'undefined' ? CustomStyleFailures : require('./failures.js');
+    return failures.describe(CustomStyleRuntime.web(this).refusal() || {status: 429, url: this.discoverTools.API});
   }
 
   /* Titles for bare OpenAlex IDs -- the papers a citation map knows only as
@@ -6205,11 +6192,11 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     const seed = found0.work;
     if (!seed) return null;
     const partial = [];
-    let budgetGone = false;
+    let budgetGone = false, refusal = null;
     const settle = async (label, promise) => {
       try { return await promise; } catch (error) {
         if (signal?.aborted) throw error;
-        if (this.outOfBudget(error)) budgetGone = true;
+        if (this.outOfBudget(error)) { budgetGone = true; refusal = error; }
         this.Z.logError(error);
         partial.push(label);
         return null;
@@ -6239,11 +6226,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     signal?.throwIfAborted?.();
     const refs = refChunks.flatMap(list => list || []);
     const citers = [...(cited || []), ...(recent || [])];
-    if (ids.length && !refs.length && !citers.length && budgetGone) {
-      const error = new Error('OpenAlex 오늘 한도를 다 써서 참고문헌을 읽지 못했습니다. 설정에서 OpenAlex 키를 넣거나 내일 다시 찾으세요.');
-      error.status = 429;
-      throw error;
-    }
+    if (ids.length && !refs.length && !citers.length && refusal) throw refusal;
     const wanted = this.pathTools.foundationCandidates(seed, refs);
     const found = wanted.length ? await settle('foundations', fetchWorks(wanted.map(row => row.id))) || [] : [];
     signal?.throwIfAborted?.();
@@ -7039,28 +7022,12 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   // Both are answers about the paper, not transport failures, so they must not
   // abort the other half of the lookup.
   async signalsJSON(url, {signal} = {}) {
-    const openAlex = /^https:\/\/api\.openalex\.org\//.test(String(url));
-    // The same hold as every other OpenAlex request: a spent budget is not asked again today.
-    if (openAlex && this.openAlexSpentUntil && Date.now() < this.openAlexSpentUntil)
-      throw Object.assign(new Error("Insufficient budget"), {status: 429, held: true});
-    const response = await this.Z.HTTP.request("GET", url,
-      {responseType: "json", timeout: 20000, successCodes: false});
-    signal?.throwIfAborted?.();
-    // A 429 is not an answer about the paper. Left as null it reads as "no
-    // notices found", so a sweep during a budget outage would walk the whole
-    // library, learn nothing, and report it as a clean bill of health.
-    if (response?.status === 429) {
-      let body = ''; try { body = typeof response.response === 'string' ? response.response : JSON.stringify(response.response || ''); } catch (_) {}
-      if (openAlex && /insufficient budget|budget exceeded|daily .*limit/i.test(body)) { const now = new Date(); this.openAlexSpentUntil = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1); }
-      throw Object.assign(new Error("Insufficient budget"), {status: 429});
-    }
-    if (response?.status === 200) return response.response;
-    /* Only a 404 says the service does not know the paper. A 503, a 401 or a
-       dropped connection is no answer at all: read as "nothing", it turned a
-       recorded retraction into a clean paper. It is thrown, and the caller
-       leaves the earlier answer standing. */
-    if (response?.status === 404) return null;
-    throw Object.assign(new Error(`HTTP ${response?.status ?? 0} · ${String(url).split('?')[0]}`), {status: Number(response?.status ?? 0)});
+    /* Only a 404 says the service does not know the paper. A 429, a 503, a 401
+       or a dropped connection is no answer at all: read as "nothing", it turned
+       a recorded retraction into a clean paper, and a sweep while OpenAlex
+       refused into a clean bill of health for the whole library. It is thrown,
+       and the caller leaves the earlier answer standing. */
+    return CustomStyleRuntime.web(this).read(url, {signal, missing: null});
   }
 
   async fetchPaperSignals(item, {signal, crossrefOnly = false, record: given = null} = {}) {
@@ -7078,11 +7045,11 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     // day's OpenAlex budget is gone, a retracted paper is still worth recording
     // -- it is the fact this whole column exists for -- so that half is kept
     // and the entry is marked partial for a later run to finish.
-    let openAlexOut = false;
+    let openAlexOut = null;
     const [crossrefPayload, openAlexPayload] = await Promise.all([
       crossrefURL ? this.signalsJSON(crossrefURL, {signal}) : null,
       openAlexURL ? this.signalsJSON(openAlexURL, {signal})
-        .catch(error => { if (!this.outOfBudget(error)) throw error; openAlexOut = true; return null; })
+        .catch(error => { if (!this.outOfBudget(error)) throw error; openAlexOut = error; return null; })
         : null
     ]);
     const crossref = this.signalTools.readCrossref(crossrefPayload);
@@ -7097,7 +7064,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       // The title lookup is extra: its failure does not throw away what Crossref already said.
       let hits = null;
       try { hits = titleURL ? await this.signalsJSON(titleURL, {signal}) : null; }
-      catch (error) { if (error?.name === 'AbortError') throw error; if (this.outOfBudget(error)) openAlexOut = true; else this.Z.logError(error); }
+      catch (error) { if (error?.name === 'AbortError') throw error; if (this.outOfBudget(error)) openAlexOut = error; else this.Z.logError(error); }
       for (const raw of Array.isArray(hits?.results) ? hits.results : []) {
         const work = this.signalTools.readOpenAlex(raw);
         const match = this.signalTools.publishedVersionOf(work, record);
@@ -7105,13 +7072,13 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       }
     }
     if (!crossref?.valid && !openAlex) {
-      // Nothing was learned and the reason was a spent budget, not the paper.
-      if (openAlexOut) throw Object.assign(new Error("Insufficient budget"), {status: 429});
+      // Nothing was learned and the reason was the refusal, not the paper.
+      if (openAlexOut) throw openAlexOut;
       return {signals: null, reason: "not-found"};
     }
     const summary = this.signalTools.summarise({crossref, openAlex, published, record});
     if (openAlexOut && summary) summary.partial = true;
-    return {signals: summary, reason: "ok", openAlexOut};
+    return {signals: summary, reason: "ok", openAlexOut: !!openAlexOut};
   }
 
   /* What happened around a paper: issues (notices, comments) and reactions
@@ -7125,9 +7092,12 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       get: key => (this.cache.attention && typeof this.cache.attention === 'object' ? this.cache.attention[key] : null) || null,
       set: (key, value) => { const all = this.cache.attention && typeof this.cache.attention === 'object' && !Array.isArray(this.cache.attention) ? this.cache.attention : (this.cache.attention = {}); all[key] = value; this.dirty = true; }
     };
-    const fetch = async (url, {method = 'GET', headers, timeout} = {}) => {
-      if (/^https:\/\/api\.openalex\.org\//.test(url) && this.openAlexSpentUntil && Date.now() < this.openAlexSpentUntil) return {status: 429, json: null, url: ''};
-      const response = await this.Z.HTTP.request(method, url, {responseType: 'json', timeout: timeout || 8000, successCodes: false, headers});
+    const web = CustomStyleRuntime.web(this);
+    const fetch = async (url, {method = 'GET', headers, timeout, signal} = {}) => {
+      let response;
+      // attention.js bounds each request in time itself, so a refusal is not waited out here.
+      try { response = await web.ask(url, {method, headers, signal, timeout: timeout || 8000, again: 0}); }
+      catch (error) { if (error?.status) return {status: error.status, json: null, url: ''}; throw error; }
       // Zotero follows redirects; the address reached is on the request object.
       return {status: response?.status ?? 0, json: response?.response ?? null, url: response?.responseURL || response?.channel?.URI?.spec || ''};
     };
@@ -7136,7 +7106,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       userAgent: `ZotelierPlugin/${this.version || 'dev'} (Zotero plugin; paper attention)`,
       altmetricKey: () => this.pref('altmetricKey', ''),
       openAlexKey: () => this.openAlexKey(),
-      openAlexHeld: () => !!(this.openAlexSpentUntil && Date.now() < this.openAlexSpentUntil)
+      openAlexHeld: () => !!web.held(this.discoverTools.API)
     });
   }
 
@@ -7305,7 +7275,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         : `관심 저자: ${report.authors.authors}명 확인, 새 논문 없음`);
     }
     if (report.budgetGone) {
-      lines.push('', 'OpenAlex 하루 한도를 다 썼습니다. 한국 시간 오전 9시에 초기화되고, 다시 실행하면 남은 것부터 이어서 채웁니다.');
+      lines.push('', this.refusedNote(), '다시 실행하면 남은 것부터 이어서 채웁니다.');
     }
     return lines.join('\n');
   }
@@ -7828,28 +7798,9 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     const ttl=attempt.status==="error"?this.getSetting("citationRetryMinutes")*60*1000:attempt.status==="not-found"?24*60*60*1000:this.getSetting("citationRefreshDays")*24*60*60*1000;
     return !Number.isFinite(age)||age<0||age>=ttl;
   }
+  // citations.js waits and asks again by itself.
   citationHTTP(signal) {
-    return {getJSON:(url,headers={})=>new Promise((resolve,reject)=>{
-      let cancel,settled=false;
-      const finish=(fn,value)=>{if(settled)return;settled=true;signal.removeEventListener("abort",abort);fn(value);};
-      const abort=()=>{try{cancel?.();}catch(_){}finish(reject,Object.assign(new Error("Citation lookup cancelled"),{name:"AbortError"}));};
-      signal.addEventListener("abort",abort,{once:true});
-      if(signal.aborted){abort();return;}
-      // The citation lookups honour the same OpenAlex hold as every other request.
-      const openAlex=/^https:\/\/api\.openalex\.org\//.test(String(url));
-      if(openAlex&&this.openAlexSpentUntil&&Date.now()<this.openAlexSpentUntil){finish(reject,Object.assign(new Error("Insufficient budget"),{status:429,held:true}));return;}
-      try {
-        Promise.resolve(this.Z.HTTP.request("GET",url,{headers,responseType:"json",timeout:15000,successCodes:false,errorDelayMax:0,cancellerReceiver:fn=>{cancel=fn;if(signal.aborted)cancel();}}))
-          .then(response=>{
-            try {
-              const status=Number(response.status??200);
-              if(openAlex&&status===429){let body='';try{body=typeof response.response==='string'?response.response:JSON.stringify(response.response||'');}catch(_){}if(/insufficient budget|budget exceeded|daily .*limit/i.test(body)){const d=new Date();this.openAlexSpentUntil=Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate()+1);}}
-              if(status<200||status>=300)finish(reject,Object.assign(new Error("Citation HTTP "+status),{status,retryAfter:response.getResponseHeader?.("Retry-After")}));
-              else finish(resolve,response.response);
-            } catch(error){finish(reject,error);}
-          },error=>finish(reject,error));
-      } catch(error){finish(reject,error);}
-    })};
+    return {getJSON:(url,headers)=>CustomStyleRuntime.web(this).read(url,{signal,headers,timeout:15000,again:0})};
   }
   async refreshCitations(items, options={}) {
     if(!this.active||this.stopping)return {ok:0,"not-found":0,error:0,unsupported:0,skipped:items.length};
@@ -7962,10 +7913,10 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       if (!this.active) break;
       try {
         if (/\.pdf(?:[?#]|$)/i.test(record.sourceURL)) throw new Error("Official PDF snapshot requires a new catalog release");
-        if (!pages.has(record.sourceURL)) pages.set(record.sourceURL,this.Z.HTTP.request("GET",record.sourceURL,{responseType:"text",timeout:10000}));
-        const response = await pages.get(record.sourceURL);
+        if (!pages.has(record.sourceURL)) pages.set(record.sourceURL,CustomStyleRuntime.web(this).read(record.sourceURL,{responseType:"text",timeout:10000}));
+        const page = await pages.get(record.sourceURL);
         if (!this.active) break;
-        const parsed = this.journalTools.parsePage(response.responseText, record, DOMParser);
+        const parsed = this.journalTools.parsePage(page, record, DOMParser);
         if (!parsed) throw new Error("A matching journal and explicitly dated two-year IF could not be verified");
         this.cache.journals ||= {};
         this.cache.journals[key] = {...record,...parsed,checkedAt:new Date().toISOString().slice(0,10)};
@@ -9059,7 +9010,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         const result=await this.refreshJournalCitedness(papers);
         const lines=[`저널 ${result.journals}종 중 ${result.found}종 지표 확인 · ${result.missing}종은 OpenAlex에도 없음`];
         if(result.failed) lines.push(`${result.failed}종 조회 실패`);
-        if(result.budgetGone) lines.push(`OpenAlex 하루 한도를 다 썼습니다. ${result.remaining}종이 남았고, 한국 시간 오전 9시에 초기화됩니다.\n지금까지 받은 값은 저장했으니 내일 다시 실행하면 남은 것부터 이어서 채웁니다.`);
+        if(result.budgetGone) lines.push(this.refusedNote(),`남은 저널: ${result.remaining}종`,"다시 실행하면 남은 것부터 이어서 채웁니다.");
         else lines.push("공식 JIF가 있는 저널은 그대로 두고, 없는 저널만 ~추정치로 채웁니다.");
         this.say(win,lines.join("\n"));
       },upkeep,"journals","이 라이브러리의 저널마다 OpenAlex를 한 번 조회해, 공식 JIF가 없는 저널만 추정치로 채웁니다.");

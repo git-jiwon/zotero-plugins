@@ -75,6 +75,9 @@ test('the updates section says when the last check ran and why it failed, in wor
  f.runtime.updater={lastResult:()=>({status:'error',at:'2026-09-27T05:02:00.000Z',message:'download failed'}),run:async()=>({status:'error',message:'download failed'})};
  assert.match(f.runtime.getSetting('updateStatus'),/실패 · download failed/);
  await assert.rejects(f.runtime.checkUpdatesNow(),/새 버전을 확인하지 못했습니다/);
+ f.runtime.updater={lastResult:()=>({status:'error',at:'2026-09-27T05:02:00.000Z',message:'HTTP GET https://raw.githubusercontent.com/x failed with status code 429',busy:true}),run:async()=>({status:'error',message:'429',busy:true})};
+ assert.match(f.runtime.getSetting('updateStatus'),/GitHub이 잠시 요청을 막아/);assert.doesNotMatch(f.runtime.getSetting('updateStatus'),/429|http/);
+ await assert.rejects(f.runtime.checkUpdatesNow(),/GitHub이 잠시 요청을 막아.*몇 분 뒤에 다시/);
  f.runtime.updater.lastResult=()=>null;
  assert.equal(f.runtime.getSetting('updateStatus'),'아직 확인하지 않았습니다.');
  await f.runtime.stop();

@@ -40,6 +40,7 @@ function host({items = [], fetched = new Map(), budgetAt = null} = {}) {
     backfill: Runtime.prototype.backfill,
     runBackfill: Runtime.prototype.runBackfill,
     backfillSummary: Runtime.prototype.backfillSummary,
+    refusedNote: Runtime.prototype.refusedNote,
     stopBackfill: Runtime.prototype.stopBackfill,
     showBackfillProgress: Runtime.prototype.showBackfillProgress,
     watchedAuthors: () => [],
@@ -87,7 +88,7 @@ test("running out of budget stops the whole backfill rather than sweeping on bli
   // The later stages must not run: they would each spend the same dead budget.
   assert.equal(report.journals, null);
   assert.equal(report.authors, null);
-  assert.match(h.backfillSummary(report), /하루 한도/);
+  assert.match(h.backfillSummary(report), /OpenAlex.*다시 실행하면 남은 것부터/s);
 });
 
 test("the stages run cheapest and highest-stakes first", async () => {

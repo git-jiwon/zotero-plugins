@@ -111,7 +111,8 @@
           check();
           if (error?.name === 'AbortError') throw abortError();
           const status = statusOf(error);
-          if (attempt === 2 || status && status !== 429 && status < 500) throw safeError(status);
+          // `held`: refused before it was sent, and it would be again.
+          if (attempt === 2 || error?.held || error?.hold || status && status !== 429 && status < 500) throw safeError(status);
           // Never retain exception messages/URLs: adapters may include credentials.
           const retryHeader = error?.retryAfter ?? error?.response?.headers?.get?.('Retry-After');
           const retrySeconds = typeof retryHeader === 'number' || typeof retryHeader === 'string' && /^\d+(?:\.\d+)?$/.test(retryHeader)
