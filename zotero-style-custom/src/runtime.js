@@ -57,6 +57,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     this.windows = new Map(); this.columns = []; this.observers = [];
     this.queue = Promise.resolve(); this.writeQueue = Promise.resolve();
     this.cache = { schema: 1, items: {} }; this.active = false; this.dirty = false;
+    // Characters in one save before the lists that can be fetched again give way (makeRoom).
+    this.saveRoom = 48 * 1024 * 1024;
     this.journalTools = typeof CustomStyleJournals !== "undefined" ? CustomStyleJournals : require("./journals.js");
     this.catalog = catalog;
     /* Built when first asked for. start() builds the index again with the journals the reader's
@@ -135,7 +137,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   async pruneDeletedItems() {
     const store = this.cache.items;
     if (!store || typeof store !== 'object') return 0;
-    const works = this.paperWorks();
+    const works = this.paperWorks(), citers = this.citedByStore();
     const keys = Object.keys(store), workKeys = Object.keys(works);
     if (keys.length + workKeys.length < 200) return 0;
     const alive = new Set();
@@ -157,6 +159,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     // that the sweeps and the self-check counted as papers (1,214 against 1,204 live).
     for (const key of keys) if (!alive.has(key) && !ledgered.has(key)) { delete store[key]; removed++; }
     for (const key of workKeys) if (!alive.has(key) && !ledgered.has(key)) { delete works[key]; removed++; }
+    for (const key of Object.keys(citers)) if (!alive.has(key) && !ledgered.has(key)) { delete citers[key]; removed++; }
     if (removed) { this.dirty = true; this.scheduleFlush(5000); }
     return removed;
   }
@@ -902,8 +905,9 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     // in once, well after the library has opened, so 읽은 시간, 쪽 and the phone all know what
     // was read before this plugin arrived. Zotelier's own clock still wins every paper.
     if (!this.cache.legacyReadingImported) this.adoptLegacyReading();
-    for (const entry of Object.values(loaded.items)) {
-      if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw new Error("Invalid Zotelier item cache");
+    for (const [key, entry] of Object.entries(loaded.items)) {
+      // A row that holds nothing is left out; the other papers' records do not hang on it.
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) { delete loaded.items[key]; this.dirty = true; continue; }
       if (entry.citationPending) { delete entry.citationPending; this.dirty=true; }
       // A promotion is in flight only while the process lives; an older build wrote this flag to disk.
       if ('promoting' in entry) { delete entry.promoting; this.dirty=true; }
@@ -7977,7 +7981,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       if (!this.dirty) return;
       /* The text is the snapshot. It was made, read back and made again, a tenth of a second each on a large
          library. Storage that takes text (bootstrap.js) gets it as it is; any other, a copy read from it. */
-      const text = JSON.stringify(this.cache);
+      let text = JSON.stringify(this.cache);
+      if (text.length > this.saveRoom && this.makeRoom(text.length - this.saveRoom)) text = JSON.stringify(this.cache);
       this.dirty = false;
       try { await this.storage.write(this.storage.takesText ? text : JSON.parse(text)); this.writeFailed = false; this.shareFacts(() => JSON.parse(text)); }
       catch (error) {
@@ -7987,8 +7992,10 @@ var CustomStyleRuntime = class CustomStyleRuntime {
            until a write succeeds. */
         if (!this.writeFailed) {
           this.writeFailed = true;
+          const why = error?.tooLarge ? '기록이 저장할 수 있는 크기를 넘어 저장하지 못했습니다. 지금까지의 기록은 Zotero를 끄기 전까지 남아 있습니다.'
+            : '저장하지 못했습니다. 디스크 공간과 Zotero 폴더 권한을 확인하세요. 지금까지의 기록은 창을 닫기 전까지 남아 있습니다.';
           for (const [, state] of this.windows) {
-            try { state.workbench?.setStatus?.('저장하지 못했습니다. 디스크 공간과 Zotero 폴더 권한을 확인하세요. 지금까지의 기록은 창을 닫기 전까지 남아 있습니다.'); } catch (ignored) {}
+            try { state.workbench?.setStatus?.(why); } catch (ignored) {}
           }
         }
         throw error;
@@ -7996,6 +8003,33 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     });
     this.writeQueue = work.catch(error => this.Z.logError(error));
     return work;
+  }
+  /* The lists of citing papers are the one large thing in the store that can be asked for again, some thousand characters a paper.
+     When a save has outgrown what Zotero can write without a pause, the ones asked longest ago go, and some more than needed, so
+     that the next list does not start this again. Gives the characters freed. */
+  makeRoom(excess) {
+    const store = this.citedByStore(), at = key => String(store[key]?.checkedAt || '');
+    let freed = 0;
+    for (const key of Object.keys(store).sort((a, b) => at(a) < at(b) ? -1 : at(a) > at(b) ? 1 : 0)) {
+      if (freed >= excess + this.saveRoom / 8) break;
+      freed += JSON.stringify(store[key]).length;
+      delete store[key];
+    }
+    return freed;
+  }
+  /* The saved file was damaged or gone at this start (src/store.js). Said once, with up to when the records go and where
+     the damaged file is: the panel opens for it, since nothing else would tell the reader that today's memo is missing. */
+  tellRecovery(win) {
+    const found = this.storage?.recovered;
+    if (!found || this.recoveryTold) return;
+    this.recoveryTold = true;
+    const failures = typeof CustomStyleFailures !== 'undefined' ? CustomStyleFailures : require('./failures.js');
+    const put = (text, ...values) => values.reduce((said, value, n) => said.replace('{' + n + '}', () => value), this.t(text));
+    const {day, time} = found.at ? failures.clock(found.at) : {}, aside = String(found.aside || '').split(/[\\/]/).pop();
+    const text = !found.at ? put('저장 파일이 손상되었고 백업이 없어 빈 기록으로 시작했습니다. 손상된 파일은 Zotero 데이터 폴더에 남겨 두었습니다: {0}', aside)
+      : aside ? put('저장 파일이 손상되어 {0} {1} 백업으로 되살렸습니다. 그 뒤의 기록은 빠져 있습니다. 손상된 파일은 Zotero 데이터 폴더에 남겨 두었습니다: {2}', day, time, aside)
+      : put('저장 파일이 없어 {0} {1} 백업으로 되살렸습니다. 그 뒤의 기록은 빠져 있습니다.', day, time);
+    Promise.resolve(this.Z.uiReadyPromise).then(() => this.say(win, text, {error: true})).catch(error => this.Z.logError(error));
   }
   /* What the phone cannot work out for itself — the impact factor, the citation count, where the
      work was done — put beside the baked audio in the sync folder, so the app in a pocket can show
@@ -9150,6 +9184,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     state.readerCleanup=this.readerTools.attach(win);
     for(const tab of this.readerTools.tabs(win))if(tab.itemID)this.tabItems.set(tab.id,tab.itemID);
     state.workbench=this.Workbench.attach(win,{runtime:this,library:this.Library.create({Zotero:this.Z,runtime:this}),reader:this.readerTools,model:this.workspaceTools,assist:this.assist});
+    this.tellRecovery(win);
     const doc = win.document;
     state.menuNodes = [];
     this.buildMenus(win, state);

@@ -115,6 +115,15 @@ function fixture(initialCache,toolbar,{nativeJCR=false,catalog,locale}={}){
  return {choose:list=>{chosen=typeof list==='function'?list:()=>list;},win,doc,bench,runtime,library,reader,assist,model,calls,errors,papers,refs,body,click,input,findButton,setLibrary:id=>{libraryID=id;},setSelection:ids=>{mainSelection=ids.map(id=>refs.get(id));},notify:(...what)=>notify(...what),record};
 }
 
+test('a notice sent while the panel is closed is there once the panel has opened, and the last of several is the one that stays',async()=>{
+ const f=fixture(),status=f.bench.panel.querySelector('.sc-status');assert.equal(f.bench.panel.hidden,true);
+ const first=f.bench.notify('저널 지표를 채우는 중입니다.'),last=f.bench.notify('저널 지표를 채웠습니다.',{full:'저널 지표를 채웠습니다.\n3종'});
+ await Promise.all([first,last]);await settle();
+ assert.equal(f.bench.panel.hidden,false);assert.equal(status.textContent,'저널 지표를 채웠습니다.');assert.match(status.title,/3종/);
+ // An open panel says it at once, and a page turned to afterwards clears it as before.
+ f.bench.notify('끝났습니다.',{error:true});assert.equal(status.textContent,'끝났습니다.');assert.equal(status.dataset.error,'true');
+ await f.bench.show('notes');await settle();assert.equal(status.textContent,'');
+});
 test('the notes tab offers the open, recent and searched papers when none is chosen, and the pick brings the editor', async () => {
  const f=fixture();await f.bench.show('notes');f.bench.state.selected=new Set();await f.bench.render();
  assert.equal(f.body().querySelector('textarea'),null,'no editor without a paper');

@@ -46,7 +46,7 @@ async function startup(data) {
       }
     } catch (error) { chromeHandle = null; Zotero.debug("Zotelier: chrome address not registered: " + (error && error.message)); }
     let heldFrom = Date.now();
-    for (const name of ["settings-schema", "data", "journals", "citations", "citation-formats", "supplementary", "discover", "paper-signals", "attention", "legacy-reading", "journal-metrics", "i18n", "strings", "author-portrait", "attachment-kinds", "library-facts", "item-kinds", "patents", "journal-identity", "jcr-categories", "jcr-browser", "affiliations", "paper-graph", "reading-path", "failures", "web", "brand-icons", "selfcheck", "selfcheck-reader", "workspace", "paper-chat", "paper-study", "paper-translate", "read-aloud", "reader-figures", "paper-structure", "figure-hover", "layout-translate", "cite-card", "dictionary", "infographic", "panel-text", "assist", "library", "reader-study", "reader-assist", "select-menu", "reader-tools", "workbench", "marquee", "item-cells", "reading", "updater", "bridge-setup", "runtime"]) {
+    for (const name of ["settings-schema", "data", "journals", "citations", "citation-formats", "supplementary", "discover", "paper-signals", "attention", "legacy-reading", "journal-metrics", "i18n", "strings", "author-portrait", "attachment-kinds", "library-facts", "item-kinds", "patents", "journal-identity", "jcr-categories", "jcr-browser", "affiliations", "paper-graph", "reading-path", "failures", "web", "store", "brand-icons", "selfcheck", "selfcheck-reader", "workspace", "paper-chat", "paper-study", "paper-translate", "read-aloud", "reader-figures", "paper-structure", "figure-hover", "layout-translate", "cite-card", "dictionary", "infographic", "panel-text", "assist", "library", "reader-study", "reader-assist", "select-menu", "reader-tools", "workbench", "marquee", "item-cells", "reading", "updater", "bridge-setup", "runtime"]) {
       Services.scriptloader.loadSubScript(rootURI + "src/" + name + ".js", globalThis);
       if (Date.now() - heldFrom < 8) continue;
       await breathe();
@@ -120,19 +120,7 @@ async function startup(data) {
     customStyle = plugin = new globalThis.CustomStyleRuntime({ Zotero, catalog, io: IOUtils, paths: PathUtils,
       model: globalThis.CustomStyleData, marquee: globalThis.CustomStyleMarquee,
       reading: globalThis.CustomStyleReading, legacy,
-      storage: {
-        async read() {
-          if (!await IOUtils.exists(path)) return { schema: 1, items: {} };
-          if ((await IOUtils.stat(path)).size > 50 * 1024 * 1024) throw new Error("Zotelier cache is too large");
-          return JSON.parse(await IOUtils.readUTF8(path));
-        },
-        takesText: true,   // the store may come as the text it was made into (runtime.flush)
-        async write(value) {
-          const encoded=typeof value==='string'?value:JSON.stringify(value);
-          if(encoded.length>16*1024*1024)throw new Error('Zotelier storage is too large. Remove boards and drafts you no longer use.');
-          await IOUtils.writeUTF8(path, encoded, { tmpPath: path + ".tmp" });
-        }
-      }
+      storage: globalThis.CustomStyleStore.create({ io: IOUtils, path, wait: ms => Zotero.Promise.delay(ms), log: error => Zotero.logError(error) })
     });
     customStyle.jcrCatalog = null;
     customStyle.jcrCatalogError = null;

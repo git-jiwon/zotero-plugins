@@ -3208,8 +3208,10 @@ test('stale works rows and trashed items are pruned too, except where a merge le
  plugin.cache.works[plugin.identity(trashed)] = {references: []};
  plugin.cache.works['1:GONEW'] = {references: []};
  plugin.cache.works['1:LEDGER'] = {references: []};
+ plugin.cache.citedBy = {'1:GONEC': {citers: []}, '1:LEDGER': {citers: []}, [plugin.identity(alive)]: {citers: []}, [plugin.identity(trashed)]: {citers: []}};
  plugin.cache.mergeUndo = {'77': {preprintKey: '1:LEDGER'}};
  await plugin.pruneDeletedItems();
+ assert.deepEqual(Object.keys(plugin.cache.citedBy).sort(), [plugin.identity(alive), '1:LEDGER'].sort(), 'and so do the lists of who cited them');
  assert.deepEqual(Object.keys(plugin.cache.works).sort(), [plugin.identity(alive), '1:LEDGER'].sort(), 'works rows of gone and trashed papers go, a ledgered one stays');
  assert.ok(!(plugin.identity(trashed) in plugin.cache.items), 'a trashed paper keeps no items row');
  assert.equal(plugin.cache.items[plugin.identity(alive)].seconds, 99);
@@ -3236,7 +3238,51 @@ test('a write that fails says so once in the panel, and says it again only after
  plugin.dirty = true;
  await assert.rejects(() => plugin.flush(), /read-only/);
  assert.equal(said.length, 2, 'a failure after a good write is news again');
+ // Records that have outgrown the file are another matter than a full disk, and say so.
+ plugin.storage = {write: async () => {}}; plugin.dirty = true; await plugin.flush();
+ plugin.storage = {write: async () => { throw Object.assign(new Error('too large'), {tooLarge: true}); }};
+ plugin.dirty = true;
+ await assert.rejects(() => plugin.flush(), /too large/);
+ assert.match(said[2], /크기를 넘어 저장하지 못했습니다/); assert.doesNotMatch(said[2], /디스크/);
  plugin.cancelScheduledFlush();
+});
+
+test('a store that has outgrown a quick save gives up the lists of citing papers, the oldest first, and nothing of the reader\'s own', async () => {
+ const {plugin} = fixture(); plugin.active = true;
+ const written = []; plugin.storage = {takesText: true, write: async text => { written.push(text); }};
+ const list = day => ({openalex: 'W1', citers: [{id: 'W2', title: 'x'.repeat(900)}], checkedAt: `2026-12-${day}T00:00:00.000Z`});
+ plugin.cache.items = {'1:MINE': {remark: 'mine'.repeat(500), seconds: 60}};
+ plugin.cache.works = {'1:MINE': {references: ['W3']}};
+ plugin.cache.citedBy = {'1:C': list('20'), '1:A': list('01'), '1:D': list('28'), '1:B': list('10')};
+ plugin.dirty = true; await plugin.flush();
+ assert.deepEqual(Object.keys(plugin.cache.citedBy).sort(), ['1:A', '1:B', '1:C', '1:D'], 'a store of the usual size keeps them all');
+ plugin.saveRoom = JSON.stringify(plugin.cache).length - 500;
+ plugin.dirty = true; await plugin.flush();
+ assert.deepEqual(Object.keys(plugin.cache.citedBy).sort(), ['1:C', '1:D'], 'one list more than needed, so the next one fetched does not start it again');
+ const last = JSON.parse(written.at(-1));
+ assert.deepEqual([last.items['1:MINE'].remark.length, last.works['1:MINE'].references, Object.keys(last.citedBy).length], [2000, ['W3'], 2]);
+ assert.ok(written.at(-1).length <= plugin.saveRoom);
+ // Nothing left to give: it is written as it is, and only the file's own limit can refuse it.
+ plugin.cache.citedBy = {}; plugin.saveRoom = 100; plugin.dirty = true; await plugin.flush();
+ assert.equal(JSON.parse(written.at(-1)).items['1:MINE'].seconds, 60);
+ plugin.cancelScheduledFlush();
+});
+
+test('a start on a restored file is told once in the panel: up to when the records go, and where the damaged file is', async () => {
+ const at = new Date(2026, 11, 28, 18, 5).getTime(), aside = 'C:\\Users\\t\\Zotero\\style-custom.json.damaged-2026-12-29T09-00-00';
+ for (const [recovered, wanted] of [
+  [{at, aside}, /^저장 파일이 손상되어 12월 28일 오후 0?6:05 백업으로 되살렸습니다\. 그 뒤의 기록은 빠져 있습니다\. .*: style-custom\.json\.damaged-2026-12-29T09-00-00$/],
+  [{at, aside: null}, /^저장 파일이 없어 12월 28일 오후 0?6:05 백업으로 되살렸습니다\./],
+  [{at: null, aside}, /^저장 파일이 손상되었고 백업이 없어 빈 기록으로 시작했습니다\. .*: style-custom\.json\.damaged-2026-12-29T09-00-00$/],
+  [null, null]]) {
+  const {plugin} = fixture(), said = [], win = {closed: false};
+  plugin.windows.set(win, {workbench: {notify: (text, options) => { said.push([text, options.error]); }}});
+  plugin.storage = {recovered};
+  plugin.tellRecovery(win); plugin.tellRecovery(win);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(said.length, wanted ? 1 : 0);
+  if (wanted) { assert.match(said[0][0], wanted); assert.equal(said[0][1], true); }
+ }
 });
 
 test('a menu verb stays short and says the rest in its tooltip', () => {

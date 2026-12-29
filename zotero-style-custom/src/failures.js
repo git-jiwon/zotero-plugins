@@ -48,7 +48,7 @@
   function clock(at, now = new Date()) {
     const then = new Date(Math.ceil(at / 60000) * 60000), locale = root.CustomStyleI18N?.locale?.() || undefined;
     const day = d => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(), days = Math.round((day(then) - day(now)) / 864e5);
-    return {day: days <= 0 ? say('오늘') : days === 1 ? say('내일') : then.toLocaleDateString(locale, {month: 'long', day: 'numeric'}),
+    return {day: days === 0 ? say('오늘') : days === 1 ? say('내일') : then.toLocaleDateString(locale, {month: 'long', day: 'numeric'}),
       time: then.toLocaleTimeString(locale, {hour: '2-digit', minute: '2-digit'})};
   }
 

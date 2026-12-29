@@ -4,7 +4,7 @@ const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 // checkout that has not been built yet still finds the file under its own name.
 const shipped=name=>{const open=path.join(root,'data',name.replace(/\.json$/,'.open.json'));
  return fs.existsSync(open)?open:path.join(root,'data',name);};
-async function boot({failJCR=false,invalidJCR=false,licensed=null,chrome=null,offAt=null,beside=null}={}){
+async function boot({failJCR=false,invalidJCR=false,licensed=null,chrome=null,offAt=null,beside=null,files={}}={}){
  const prefs=new Map(),columns=new Map(),observers=new Map(),registered=new Set(),writes=[],errors=[],debug=[],loaded=[],attached=[],started=[],timers=[],asked=[],reads=[];let next=1;
  const Z={initializationPromise:Promise.resolve(),uiReadyPromise:Promise.resolve(),Profile:{dir:'/isolated/profile'},DataDirectory:{dir:'/isolated/data'},Libraries:{userLibraryID:1,get:()=>({editable:true})},Reader:{_readers:[]},getMainWindows:()=>[{testWindow:true}],getMainWindow:()=>null,debug:value=>debug.push(value),logError:e=>errors.push(e),
   Prefs:{get:k=>prefs.get(k),set:(k,v)=>prefs.set(k,v),registerObserver:(k,fn)=>{const id=next++;observers.set(id,{k,fn});return id;},unregisterObserver:id=>observers.delete(id)},
@@ -22,8 +22,13 @@ async function boot({failJCR=false,invalidJCR=false,licensed=null,chrome=null,of
  // The archive carries the openly licensed build of each table; a reader's own
  // licensed copy, when they have placed one, is read from the data directory.
  const local=new Map(Object.entries(licensed||{}).map(([name,value])=>['/isolated/data/style-custom-journals/'+name,JSON.stringify(value)]));
+ const times=new Map();for(const [name,text] of Object.entries(files))local.set(name,text);
  const context=vm.createContext({Zotero:Z,console,URL,PathUtils:{join:(...p)=>p.join('/')},
-  IOUtils:{exists:async p=>local.has(p),stat:async p=>({size:local.get(p).length}),readUTF8:async p=>{reads.push(p);if(p.endsWith('/'+offAt))off();return local.get(p);},writeUTF8:async(...args)=>{writes.push(args);if(beside)local.set(args[0],args[1]);}},pref:(k,v)=>prefs.set(k,v),setTimeout:(fn,ms)=>{timers.push({fn,ms});return timers.length;},clearTimeout(){}});
+  // As Gecko's: a copy keeps the time of what it was made from, and a move writes over what is there.
+  IOUtils:{exists:async p=>local.has(p),stat:async p=>({size:local.get(p).length,lastModified:times.get(p)??0}),read:async p=>new Uint8Array(local.get(p).length),
+   readUTF8:async p=>{reads.push(p);if(p.endsWith('/'+offAt))off();return local.get(p);},writeUTF8:async(...args)=>{writes.push(args);local.set(args[0],args[1]);times.set(args[0],Date.now());return args[1].length;},
+   copy:async(from,to)=>{local.set(to,local.get(from));times.set(to,times.get(from));},move:async(from,to)=>{local.set(to,local.get(from));times.set(to,times.get(from));local.delete(from);},
+   setModificationTime:async(p,at)=>{times.set(p,at);return at;}},pref:(k,v)=>prefs.set(k,v),setTimeout:(fn,ms)=>{timers.push({fn,ms});return timers.length;},clearTimeout(){}});
  context.Services={scriptloader:{loadSubScript:(url,scope)=>{assert.equal(scope,vm.runInContext('globalThis',context));const name=url.split('/').at(-1);loaded.push(name);vm.runInContext(fs.readFileSync(path.join(root,'src',name),'utf8'),context,{filename:name});
   if(name===offAt)off();
   if(name==='runtime.js'){
@@ -174,5 +179,23 @@ test('beside a Style Custom that is on, nothing of Zotelier is registered, read 
   await vm.runInContext('shutdown()',context);
   assert.deepEqual([watch.listeners.size,watch.observers.size,columns.size],[0,0,0],'nothing left listening');
   assert.deepEqual(errors,[],how);
+ }
+});
+
+test('a saved file damaged by a power cut does not keep the plugin from starting: it goes on from the copy, and what is written next is whole',async()=>{
+ const licensed={'if-catalog.json':[{title:'Nature',aliases:[],issns:['0028-0836'],impactFactor:50,year:2025,sourceURL:'https://www.nature.com/metrics',checkedAt:'2026-09-13',evidence:'made up'}],
+  'journal-registry.json':{subjects:[],journals:[{title:'Nature',issns:['0028-0836'],impactFactor:50}]}};
+ const store='/isolated/data/style-custom.json',good=JSON.stringify({schema:1,items:{'1:AAAA1111':{remark:'mine'},'1:BBBB2222':null}}),cut=good.slice(0,25);
+ for(const [files,memo] of [[{[store]:cut,[store+'.bak']:good},'mine'],[{[store]:cut},undefined],[{[store]:good},'mine']]){
+  const what=Object.keys(files).length+' files, '+(files[store]===cut?'cut off':'whole');
+  const {Z,context,columns,local,errors}=await boot({licensed,files}),plugin=Z.StyleCustom;
+  assert.equal(columns.size,30,what);
+  assert.equal(plugin.cache.items['1:AAAA1111']?.remark,memo,what);
+  assert.ok(!('1:BBBB2222' in plugin.cache.items),'a row that holds nothing is left out, and does not stop the start');
+  if(files[store]===cut)assert.equal(local.get(plugin.storage.recovered.aside),cut,'the damaged file is kept: '+what);else assert.equal(plugin.storage.recovered,null);
+  plugin.cache.items['1:CCCC3333']={remark:'after'};plugin.dirty=true;await plugin.flush();
+  const now=JSON.parse(local.get(store));assert.deepEqual([now.items['1:AAAA1111']?.remark,now.items['1:CCCC3333'].remark],[memo,'after'],what);
+  await vm.runInContext('shutdown()',context);
+  assert.deepEqual(errors,[],what);
  }
 });
