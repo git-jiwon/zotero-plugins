@@ -3432,8 +3432,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   // used only when it belongs to that library.
   async importWork(work, win, target = {}) {
     if (!work?.doi) throw new Error('DOI가 없어 자동으로 가져올 수 없습니다. 문헌 정보에 DOI를 넣은 뒤 다시 실행하세요.');
-    const selected = win?.ZoteroPane?.getSelectedCollection?.();
-    const libraryID = target.libraryID ?? win?.ZoteroPane?.getSelectedLibraryID?.();
+    const selected = this.workspaceTools.paneCollections(win?.ZoteroPane)[0];
+    const libraryID = target.libraryID ?? this.paneLibrary(win) ?? undefined;
     const collection = selected && (selected.libraryID == null || libraryID == null || selected.libraryID === libraryID) ? selected : null;
     const known = await this.findExistingWork(libraryID, work);
     if (known) return Object.assign([known], {existing: true, collectionName: ''});
@@ -5682,10 +5682,11 @@ var CustomStyleRuntime = class CustomStyleRuntime {
 
   /* Which library "held" refers to: the one the reader is looking at, else their own. */
   currentLibraryID() {
-    let id = null;
-    try { id = this.Z.getMainWindow?.()?.ZoteroPane?.getSelectedLibraryID?.(); } catch (_) { }
-    return Number(id) || this.Z.Libraries.userLibraryID;
+    let win = null; try { win = this.Z.getMainWindow?.(); } catch (_) { }
+    return Number(this.paneLibrary(win)) || this.Z.Libraries.userLibraryID;
   }
+  // The library selected on the left of a window, or null.
+  paneLibrary(win) { return this.workspaceTools.paneLibrary(win?.ZoteroPane); }
   /* The active (not trashed) regular items with a DOI, read live from Zotero, each with the library it is in.
      The stored rows only say which items exist: they carry no DOI, and a trashed paper's row outlives the paper. */
   /* Built once and reused: itemForDOI is asked once per result row, and reading
@@ -9006,7 +9007,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       make("menuseparator",null,suppl);
       action("먼저 세어만 보기",async()=>{
         const chosen=this.selected(win);
-        const items=chosen.length?chosen:await this.libraryItems(win.ZoteroPane?.getSelectedLibraryID?.());
+        const items=chosen.length?chosen:await this.libraryItems(this.paneLibrary(win));
         const report=await this.previewSupplementary(items,
           {onProgress:(done,total)=>this.showBackfillProgress(win,'files',done,total)});
         this.say(win,
@@ -9035,7 +9036,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
          pointer; among twenty-six lines nothing said which. They have a menu. */
       const upkeep=make("menupopup",null,iconic(make("menu","라이브러리 정리",body),"fill"));
       action("라이브러리 저널 지표 채우기",async()=>{
-        const items=await this.libraryItems(win.ZoteroPane?.getSelectedLibraryID?.());
+        const items=await this.libraryItems(this.paneLibrary(win));
         const papers=items.filter(item=>this.isRegular(item));
         this.say(win,"저널 지표를 조회합니다. 저널마다 한 번만 조회하고 결과는 보관합니다.");
         const result=await this.refreshJournalCitedness(papers);
@@ -9053,16 +9054,16 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         this.say(win,`읽기 기록 ${result.imported}편 · ${hours}시간을 가져왔습니다.\n이미 더 많이 기록된 ${result.skipped}편은 그대로 두었습니다.`+(result.unresolved?`\n대상 문헌을 찾지 못한 노트 ${result.unresolved}개`:""));
       },upkeep,"reading","이전 플러그인이 노트에 남긴 읽기 시간을 찾아 옮깁니다.");
       action("제목 앞 별 태그 정리",async()=>{
-        const found=await this.starTagItems(win.ZoteroPane?.getSelectedLibraryID?.());
+        const found=await this.starTagItems(this.paneLibrary(win));
         if(!found.length){this.say(win,"정리할 별 태그가 없습니다.");return;}
         const {moved,skipped}=await this.migrateStarTags(found);
         this.say(win,`${moved}개 항목의 별 태그를 정리했습니다. 평점은 그대로 유지됩니다.`+(skipped?` · 편집할 수 없어 건너뜀 ${skipped}개`:""));
       },upkeep,"star","이 라이브러리 전체에서 ★★처럼 별점으로 쓰인 태그를 별점으로 옮기고 태그를 지웁니다. 즐겨찾기로 쓰는 ★ 하나는 그대로 둡니다.");
       action("평점 태그를 Extra로 옮기기",async()=>{
-        const found=await this.visibleRatingTagItems(win.ZoteroPane?.getSelectedLibraryID?.());
+        const found=await this.visibleRatingTagItems(this.paneLibrary(win));
         if(!found.length){this.say(win,"태그로 남은 평점이 없습니다.");return;}
         const {fixed,skipped}=await this.hideRatingTags(found);
-        const stray=await this.moveStrayRatingTags(win.ZoteroPane?.getSelectedLibraryID?.());
+        const stray=await this.moveStrayRatingTags(this.paneLibrary(win));
         const lines=[`${fixed}개 항목의 평점을 Extra의 "Rating: N"으로 옮기고 태그를 지웠습니다. 별점은 그대로입니다.`+(skipped?` · 편집할 수 없어 건너뜀 ${skipped}개`:"")];
         if(stray.moved||stray.alreadyRated)lines.push(`첨부파일에 붙어 있던 평점 ${stray.moved+stray.alreadyRated}개를 정리했습니다(${stray.moved}개는 본 문헌으로 옮김).`);
         if(stray.orphans)lines.push(`독립 첨부파일 ${stray.orphans}개는 본 문헌이 없어 태그를 그대로 두었습니다.`);
@@ -9122,7 +9123,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
          fill for the whole library and the lookup for the rows selected both stand here. */
       const fillAll=async()=>{
         if(this.backfilling){this.stopBackfill();this.say(win,"채우기를 중지했습니다. 지금까지 받은 값은 저장했습니다.");return;}
-        const report=await this.runBackfill({libraryID:win.ZoteroPane?.getSelectedLibraryID?.(),
+        const report=await this.runBackfill({libraryID:this.paneLibrary(win),
           onProgress:({stage,done,total})=>this.showBackfillProgress(win,stage,done,total)});
         this.say(win,this.backfillSummary(report));
       };
@@ -9136,7 +9137,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       const stopItem=action("인용 수 조회 중지",()=>{if(!this.citationJob)throw new Error("진행 중인 인용 수 조회가 없습니다. 중지할 것이 없습니다.");this.citationJob.controller.abort();this.say(win,"인용 수 조회를 중지했습니다. 지금까지 받은 값은 저장했습니다.");},body,"stop");
       action("첨부파일 종류 판별",async()=>{
         const chosen=this.selected(win);
-        const items=chosen.length?chosen:await this.libraryItems(win.ZoteroPane?.getSelectedLibraryID?.());
+        const items=chosen.length?chosen:await this.libraryItems(this.paneLibrary(win));
         const result=await this.scanAttachmentKinds(items,
           {onProgress:(done,total)=>this.showBackfillProgress(win,'files',done,total)});
         this.say(win,
@@ -9151,7 +9152,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         const result=await this.refreshPaperSignals(this.selected(win));
         this.say(win,`신호 확인 ${result.ok}개 · 미확인 ${result["not-found"]}개 · DOI 없음 ${result.unsupported}개 · 조회 오류 ${result.error}개`);
       },body,"signal","선택한 문헌이 철회됐는지, 공개접근본이 있는지 확인합니다.");
-      action("라이브러리 전체 인용 수 조회",async()=>{const r=await this.syncLibraryCitations(win.ZoteroPane.getSelectedLibraryID?.()||this.Z.Libraries.userLibraryID);this.say(win,r.cancelled?`인용 수 저장 ${r.saved||0}개 · 확인 불가 ${r.unavailable||0}개 · 중지됨`:`인용 수 저장 ${r.saved||0}개 · 확인 불가 ${r.unavailable||0}개`);},upkeep,"citations","이 라이브러리의 모든 문헌에 인용 수를 채우고 Extra에 기록합니다.");
+      action("라이브러리 전체 인용 수 조회",async()=>{const r=await this.syncLibraryCitations(this.paneLibrary(win)||this.Z.Libraries.userLibraryID);this.say(win,r.cancelled?`인용 수 저장 ${r.saved||0}개 · 확인 불가 ${r.unavailable||0}개 · 중지됨`:`인용 수 저장 ${r.saved||0}개 · 확인 불가 ${r.unavailable||0}개`);},upkeep,"citations","이 라이브러리의 모든 문헌에 인용 수를 채우고 Extra에 기록합니다.");
       action("저널 IF 공식 값 새로고침",async()=>{
         const result = await this.refreshJournalMetrics(this.selected(win), win.DOMParser);
         this.say(win,`IF 확인 ${result.updated}개 · 조회 실패 ${result.failed}개 · 미등록 저널 ${result.unknown}개. 기존 확인된 값은 유지됩니다.`);

@@ -479,6 +479,18 @@
   if(seen.size){lines.push(`## ${L.references}`,'');for(const e of seen.values())lines.push(basketReference(e));lines.push('');}
   return lines.join('\n');
  }
- const api={matchesQuery,journalKeys,journalScore,journalChoices,legacyRules,parseQuery,parseTree,isBoolean,plainQuery,syntaxQuery,RULE_KINDS,RULE_FIELDS,RULE_LABELS:KIND_LABELS,FIELD_LABELS,STATUS_LABELS,ruleActive,cleanRules,cleanRulesByTab,ruleHas,applyRules,countOptions,collectionContext,describeRule,filter,sortItems,norm,matches,relevance,rankByQuery,csv,matrix,layout,progress,createBoard,addToBoard,addBoardNote,moveCard,linkCards,removeCard,renameBoard,updateCard,unlinkCards,deleteBoard,restoreBoard,BASKET_LIMIT,basketEntry,basketItems,basketAdd,basketRemove,basketMove,basketClear,basketRestore,basketSignature,basketRuns,basketCitation,basketMarkdown,basketStore};
+ /* What is selected in the list on the left of Zotero's window: the library of the first row, and the collections chosen in
+    that library. From Zotero 10 on several rows can be selected, and getSelectedLibraryID() and getSelectedCollection()
+    throw then; Zotero 9 has only those two. Nothing is selected in a window whose list is not there yet. */
+ function paneLibrary(pane){
+  try{return (typeof pane?.getSelectedLibraryIDs==='function'?pane.getSelectedLibraryIDs()[0]:pane?.getSelectedLibraryID?.())||null;}catch(_){return null;}
+ }
+ function paneCollections(pane){
+  try{
+   const library=paneLibrary(pane),all=typeof pane?.getSelectedCollections==='function'?pane.getSelectedCollections():[pane?.getSelectedCollection?.()];
+   return all.filter(c=>c&&(library===null||c.libraryID===undefined||c.libraryID===null||c.libraryID===library));
+  }catch(_){return [];}
+ }
+ const api={paneLibrary,paneCollections,matchesQuery,journalKeys,journalScore,journalChoices,legacyRules,parseQuery,parseTree,isBoolean,plainQuery,syntaxQuery,RULE_KINDS,RULE_FIELDS,RULE_LABELS:KIND_LABELS,FIELD_LABELS,STATUS_LABELS,ruleActive,cleanRules,cleanRulesByTab,ruleHas,applyRules,countOptions,collectionContext,describeRule,filter,sortItems,norm,matches,relevance,rankByQuery,csv,matrix,layout,progress,createBoard,addToBoard,addBoardNote,moveCard,linkCards,removeCard,renameBoard,updateCard,unlinkCards,deleteBoard,restoreBoard,BASKET_LIMIT,basketEntry,basketItems,basketAdd,basketRemove,basketMove,basketClear,basketRestore,basketSignature,basketRuns,basketCitation,basketMarkdown,basketStore};
  root.CustomStyleWorkspace=api;if(typeof module!=='undefined'&&module.exports)module.exports=api;
 })(globalThis);

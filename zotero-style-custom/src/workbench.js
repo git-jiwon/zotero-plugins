@@ -314,7 +314,7 @@
      concurrent redraws; a fill or a link done here asks again. */
   let noticeRead=null;
   function noticeData(force){
-   const key=String(win.ZoteroPane?.getSelectedLibraryID?.()??'')+':'+loadEpoch;
+   const key=String(paneLibrary()??'')+':'+loadEpoch;
    if(!force&&noticeRead&&noticeRead.key===key&&Date.now()-noticeRead.at<6e4)return noticeRead.promise;
    const promise=(async()=>{
     // Counting means reading every item, and reading items is asynchronous in
@@ -1825,11 +1825,20 @@
    return c;
   }
   function copy(value){runtime.Z.Utilities.Internal.copyTextToClipboard(value);message('클립보드에 복사했습니다.');}
-  const scopeContext=()=>JSON.stringify([win.ZoteroPane?.getSelectedLibraryID?.()||runtime.Z.Libraries.userLibraryID,state.scope,state.scope.startsWith('collection')?(win.ZoteroPane?.getSelectedCollection?.()?.id??null):null]);
-  async function load(){const token=++loadEpoch,context=scopeContext();if(observedContext!==context){state.collectionIDs=[];epoch++;clear();}observedContext=context;pageAnnotations.clear();pageAnnotationLoads.clear();message('문헌을 읽는 중…');const libraryID=win.ZoteroPane?.getSelectedLibraryID?.()||runtime.Z.Libraries.userLibraryID;
+  const paneLibrary=()=>model.paneLibrary(win.ZoteroPane),paneCollections=()=>model.paneCollections(win.ZoteroPane);
+  const scopeContext=()=>JSON.stringify([paneLibrary()||runtime.Z.Libraries.userLibraryID,state.scope,state.scope.startsWith('collection')?paneCollections().map(c=>c.id):null]);
+  async function load(){const token=++loadEpoch,context=scopeContext();if(observedContext!==context){state.collectionIDs=[];epoch++;clear();}observedContext=context;pageAnnotations.clear();pageAnnotationLoads.clear();message('문헌을 읽는 중…');const libraryID=paneLibrary()||runtime.Z.Libraries.userLibraryID;
    if(state.libraryID!==libraryID){state.libraryID=libraryID;state.items=[];state.annotationIDs.clear();bindAI(null);}
    const snapshot=await library.snapshot(libraryID);if(disposed||token!==loadEpoch||panel.hidden)return;if(context!==scopeContext())return load();
-   if(state.scope.startsWith('collection')){state.collectionIDs=[];const collection=win.ZoteroPane?.getSelectedCollection?.();if(collection){const members=await library.collectionItems(collection.id,{libraryID,recursive:state.scope==='collection-recursive'});if(disposed||token!==loadEpoch||panel.hidden)return;if(context!==scopeContext())return load();state.collectionIDs=members;}}
+   if(state.scope.startsWith('collection')){
+    // Several collections can be selected on the left: the papers of all of them.
+    state.collectionIDs=[];const members=new Set();
+    for(const collection of paneCollections()){
+     for(const id of await library.collectionItems(collection.id,{libraryID,recursive:state.scope==='collection-recursive'}))members.add(id);
+     if(disposed||token!==loadEpoch||panel.hidden)return;if(context!==scopeContext())return load();
+    }
+    state.collectionIDs=[...members];
+   }
    // The reader's memo rides with each paper, so the search finds a paper by what was written about it.
    const read=[],stood=runtime.stateGeneration;
    for(const i of snapshot){
@@ -1920,7 +1929,7 @@
   /* 추가: where an imported paper goes is said before and after. The label
      names the collection selected behind the panel (the import lands there);
      the status line says whether it was imported or already held. */
-  const importTarget=()=>{try{return String(win.ZoteroPane?.getSelectedCollection?.()?.name||'');}catch(_){return '';}};
+  const importTarget=()=>String(paneCollections()[0]?.name||'');
   const importLabel=()=>{const name=importTarget();return name?`추가 → ${name}`:'추가';};
   const importTip=()=>{const name=importTarget();return name?`선택한 컬렉션 ‘${name}’에 가져옵니다`:'지금 보는 라이브러리에 가져옵니다 (선택한 컬렉션이 없습니다)';};
   async function importHere(work){
@@ -2707,7 +2716,7 @@
     openalex:bareWork(work&&work.openalex),references:work&&Array.isArray(work.references)?work.references.map(bareWork):[]};
   };
   const itemOf=id=>state.items.find(i=>String(i.id)===String(id))||null;
-  const graphLibraryID=()=>win.ZoteroPane?.getSelectedLibraryID?.()||runtime.Z.Libraries?.userLibraryID||1;
+  const graphLibraryID=()=>paneLibrary()||runtime.Z.Libraries?.userLibraryID||1;
   // The paper the one-paper graph is about: the reader's pick, else the first selected paper (kept from then on).
   function graphPaperID(){
    if(state.graphPaper&&itemOf(state.graphPaper))return String(state.graphPaper);
@@ -4222,7 +4231,7 @@
    // One paper: a child note through Zotero's own serializer. Several: one standalone note, a heading per run of one paper, in basket order.
    if(papers.length===1)id=await library.noteFromAnnotations(list.map(e=>e.id));
    else{
-    const collection=win.ZoteroPane?.getSelectedCollection?.();
+    const collection=paneCollections()[0];
     id=await library.synthesisNote(model.basketRuns(list).map(run_=>({id:run_.paper,evidence:[],annotationIDs:run_.ids})),{title:T('주석 바구니')+' · '+new Date().toISOString().slice(0,10),collectionID:collection?.id});
    }
    noteCache=null;
@@ -4283,7 +4292,7 @@
     let id;
     if(owners.length>1&&!owners.includes('')){
      const entries=owners.map(owner=>({id:owner,evidence:[],annotationIDs:chosen.filter(c=>annotationPaper.get(String(c))===owner)}));
-     const collection=win.ZoteroPane?.getSelectedCollection?.();
+     const collection=paneCollections()[0];
      id=await library.synthesisNote(entries,{title:T('주석 모음')+' · '+new Date().toISOString().slice(0,10),collectionID:collection?.id});
     }else id=await library.noteFromAnnotations(chosen);
     noteCache=null;
@@ -5120,20 +5129,20 @@
   async function findingsReport(token){
    if(typeof runtime.attachmentFindings!=='function')return null;
    let found=null;
-   try{found=await runtime.attachmentFindings(win.ZoteroPane?.getSelectedLibraryID?.());}
+   try{found=await runtime.attachmentFindings(paneLibrary());}
    catch(error){runtime.Z.logError?.(error);return null;}
    if(token!==epoch||disposed)return null;
    // The clean-up list (preprint + published both held, papers held twice) rides with the scan.
    found.cleanup={merge:[],copies:[]};
    if(typeof runtime.cleanupFindings==='function'){
-    try{found.cleanup=await runtime.cleanupFindings(win.ZoteroPane?.getSelectedLibraryID?.());}
+    try{found.cleanup=await runtime.cleanupFindings(paneLibrary());}
     catch(error){runtime.Z.logError?.(error);}
     if(token!==epoch||disposed)return null;
    }
    // Tag trouble the reader settles: several status tags on one paper, a rating tag on a lone attachment.
    found.cleanup.statusTags=[];found.cleanup.ratingTags=[];
    if(typeof runtime.tagFindings==='function'){
-    try{const tags=await runtime.tagFindings(win.ZoteroPane?.getSelectedLibraryID?.());found.cleanup.statusTags=tags.status||[];found.cleanup.ratingTags=tags.ratingTags||[];}
+    try{const tags=await runtime.tagFindings(paneLibrary());found.cleanup.statusTags=tags.status||[];found.cleanup.ratingTags=tags.ratingTags||[];}
     catch(error){runtime.Z.logError?.(error);}
     if(token!==epoch||disposed)return null;
    }
@@ -5174,7 +5183,7 @@
    else node('span',T('이상 없음'),summary,{class:'sc-findings-fact'});
    if(found.unread){
     button(`아직 안 읽은 ${found.unread}개 판별`,()=>run(async()=>{
-     const items=await runtime.libraryItems(win.ZoteroPane?.getSelectedLibraryID?.());
+     const items=await runtime.libraryItems(paneLibrary());
      const result=await runtime.scanAttachmentKinds(items,{onProgress:(d,t)=>message(`첨부파일 판별 중 ${d+1}/${t}`)});
      message(`본문 ${result.article} · 보충자료 ${result.supplementary} · 중복 ${result.duplicate} · 다른 논문 ${result.foreign}`);
      await render();
@@ -5261,7 +5270,7 @@
     const stop=button('중지',()=>{sweepJob?.controller.abort();},sweepBar,{class:'sc-pdf-sweep-stop'});stop.hidden=!sweepJob;
     const sweepButton=button(`PDF 모두 찾기 · ${ordered.length}편`,async()=>{
      if(sweepJob)return;
-     const controller=new AbortController(),job={controller};sweepJob=job;
+     const controller=runtime.abortController(),job={controller};sweepJob=job;
      for(const current of panel.querySelectorAll('.sc-pdf-sweep-stop'))current.hidden=false;
      for(const current of panel.querySelectorAll('.sc-pdf-sweep-start'))current.disabled=true;
      try{
@@ -5293,7 +5302,7 @@
    section('copies','같은 DOI·제목으로 여러 번 보유',cleanup.copies.map(group=>({id:group.items[0].id,title:group.items[0].title,year:group.items[0].year,
     why:`${group.items.length}건 · ${group.reason==='doi'?'같은 DOI':'같은 제목·연도'}`,ids:group.items.map(row=>row.id)})),'warn',(row,actions)=>{
     button('Zotero 중복 항목에서 보기',()=>run(async()=>{
-     await runtime.showInDuplicatesPane(win,win.ZoteroPane?.getSelectedLibraryID?.(),row.ids);showMain();
+     await runtime.showInDuplicatesPane(win,paneLibrary()||runtime.Z.Libraries.userLibraryID,row.ids);showMain();
      message('Zotero 중복 항목 화면을 열었습니다. 합치기는 거기서 고르세요.');
     }),actions,{'data-opens':'pane',title:T('Zotero 본창의 중복 항목 화면에서 이 문헌들을 보여 줍니다. 새 창은 열리지 않습니다')});
    });
@@ -6191,7 +6200,7 @@
      const entries=values.map(v=>({id:v.id,evidence:EVIDENCE.map(([key,label])=>[label,v['ev_'+key]]),annotationIDs:marks.filter(m=>String(m.parentID)===String(v.id)).map(m=>m.id)}))
       .filter(entry=>entry.annotationIDs.length||entry.evidence.some(([,text])=>String(text||'').trim()));
      if(!entries.length){message('적어 둔 근거 칸이나 고른 주석이 없어 노트를 만들지 않았습니다. 칸에 내용을 적거나 주석 탭에서 주석을 고르세요.',true);return;}
-     const collection=win.ZoteroPane?.getSelectedCollection?.();
+     const collection=paneCollections()[0];
      const id=await library.synthesisNote(entries,{title:T('논문 비교 종합')+' · '+new Date().toISOString().slice(0,10),collectionID:collection?.id});
      noteCache=null;await library.openItem(id);
      message(T(`문헌 ${entries.length}편으로 종합 노트를 만들었습니다 — 아이템 창에서 선택했습니다.`)+(marks.length?T(` 주석 ${marks.length}개 포함`):''));
@@ -6368,7 +6377,7 @@
      empty visible at a glance, subcollections sit under their parents, and
      a name is the way in. */
   async function drawCollections(token){
-   const collections=await library.collections(win.ZoteroPane?.getSelectedLibraryID?.()||runtime.Z.Libraries.userLibraryID);if(token!==epoch||disposed)return;
+   const collections=await library.collections(paneLibrary()||runtime.Z.Libraries.userLibraryID);if(token!==epoch||disposed)return;
    const tilesAt=node('div',null,body,{class:'sc-stat-slot'});
    const b=bar();
    const find=node('input',null,b,{type:'search',placeholder:'컬렉션 이름 검색','aria-label':'컬렉션 검색'});

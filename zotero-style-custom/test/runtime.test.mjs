@@ -1534,6 +1534,21 @@ test('an import goes through the same translator path Zotero uses, into the open
   assert.equal(options.saveAttachments, true, 'the PDF is the reason for importing');
 });
 
+test('with several collections selected on the left a paper is brought into the first of them, in the library of the first row', async () => {
+  const f = discoverFixture(), asked = [];
+  f.Z.Translate = {Search: class {setIdentifier() {} setTranslator() {} async getTranslators() { return ['t']; } async translate(options) { asked.push(options); return [{getField: () => 'Saved'}]; }}};
+  f.Z.Libraries.userLibraryID = 1;
+  const several = () => { throw new Error('ZoteroPane.getSelectedCollection() was removed'); };
+  const pane = {getSelectedCollection: several, getSelectedLibraryID: several, getSelectedLibraryIDs: () => [3, 1], getSelectedCollections: () => [{id: 5, libraryID: 1, name: 'Mine'}, {id: 7, libraryID: 3, name: 'Group'}, {id: 8, libraryID: 3, name: 'Other'}]};
+  const saved = await f.plugin.importWork({doi: '10.1/x', title: 'A paper'}, {ZoteroPane: pane});
+  assert.deepEqual([asked[0].libraryID, asked[0].collections, saved.collectionName], [3, [7], 'Group']);
+  // A window whose list is not there yet: the reader's own library, and no collection.
+  const empty = {getSelectedLibraryIDs: () => [], getSelectedCollections: () => { throw new TypeError('collectionsView is null'); }};
+  await f.plugin.importWork({doi: '10.1/y', title: 'Another paper'}, {ZoteroPane: empty});
+  assert.deepEqual([asked[1].libraryID, asked[1].collections], [1, undefined]);
+  f.Z.getMainWindow = () => ({ZoteroPane: pane}); assert.equal(f.plugin.currentLibraryID(), 3);
+});
+
 test('importing a paper already on the shelf is reported and not done twice, by DOI and then by title', async () => {
   const f = discoverFixture();
   const held = f.item(1);

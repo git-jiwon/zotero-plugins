@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import {parseHTML} from 'linkedom';
 import {createRequire} from 'node:module';
 import Workbench from '../src/workbench.js';
+import Runtime from '../src/runtime.js';
 import Model from '../src/workspace.js';
 import JournalIdentity from '../src/journal-identity.js';
 import JCRCategories from '../src/jcr-categories.js';
@@ -39,9 +40,11 @@ function fixture(initialCache,toolbar,{nativeJCR=false,catalog,locale}={}){
  if(!nativeJCR&&cache.workbenchUI?.journalBrowser===undefined)cache.workbenchUI={...(cache.workbenchUI||{}),journalBrowser:'openalex'};
  const papers=[{id:'1',key:'K1',libraryID:1,title:'Paper Alpha',authors:'Ada Lovelace',year:'2025',venue:'Science',doi:'10.1234/a',itemType:'journalArticle',tags:['topic/a'],abstract:'An abstract',related:['2']},{id:'2',key:'K2',libraryID:1,title:'Paper Beta',authors:'Ada Lovelace',year:'2024',venue:'Nature',itemType:'journalArticle',tags:['topic/b'],abstract:'Other abstract',related:['1']}];
  let libraryID=1,mainSelection=[refs.get(1)],notify;
- win.ZoteroPane={getSelectedLibraryID:()=>libraryID,collectionsView:{selectCollection:id=>calls.push(['collection',id])}};
+ // The list on the left as Zotero 10 has it: several rows can be selected, and the two calls for a single one throw then.
+ let chosen=()=>[];const single=(name,value)=>()=>{if(chosen().length>1)throw new Error(`ZoteroPane.${name}() was removed`);return value();};
+ win.ZoteroPane={getSelectedLibraryIDs:()=>[libraryID],getSelectedLibraryID:single('getSelectedLibraryID',()=>libraryID),getSelectedCollections:()=>chosen(),getSelectedCollection:single('getSelectedCollection',()=>chosen()[0]),collectionsView:{selectCollection:id=>calls.push(['collection',id])}};
  const record=(name,result)=>async(...args)=>{calls.push([name,...args]);return typeof result==='function'?result(...args):result;};
- const runtime={rootURI:'file:///plugin/',cache,dirty:false,selected:()=>mainSelection,pref:(key,fallback)=>({aiEndpoint:'https://ai.example/v1',aiModel:'test-model'})[key]??fallback,entry:ref=>cache.items[ref.id]||=( {}),state:()=>({citations:3,impactFactor:4,status:'reading'}),flush:record('flush'),refreshWindows:record('refresh'),publicationTags:()=>['Q1'],refreshJournalMetrics:record('journal',{updated:1,failed:0,unknown:0}),setPanelCSS:record('css'),toggleAppTheme:record('appTheme'),setCustomFields:record('customFields'),refreshPublicationRanks:record('ranks'),pageProgress:()=>({pages:{0:2,550:7},total:601,visited:2,percent:0,attachmentID:'99'})};
+ const runtime={rootURI:'file:///plugin/',cache,dirty:false,abortController:Runtime.prototype.abortController,windows:new Map(),selected:()=>mainSelection,pref:(key,fallback)=>({aiEndpoint:'https://ai.example/v1',aiModel:'test-model'})[key]??fallback,entry:ref=>cache.items[ref.id]||=( {}),state:()=>({citations:3,impactFactor:4,status:'reading'}),flush:record('flush'),refreshWindows:record('refresh'),publicationTags:()=>['Q1'],refreshJournalMetrics:record('journal',{updated:1,failed:0,unknown:0}),setPanelCSS:record('css'),toggleAppTheme:record('appTheme'),setCustomFields:record('customFields'),refreshPublicationRanks:record('ranks'),pageProgress:()=>({pages:{0:2,550:7},total:601,visited:2,percent:0,attachmentID:'99'})};
  runtime.jcrBrowser=JCRBrowser;
  if(nativeJCR)runtime.jcrCatalog=catalog===null?null:catalog||shippedCatalog();
  // Discovery goes out to OpenAlex; the panel only needs the shapes it returns.
@@ -109,7 +112,7 @@ function fixture(initialCache,toolbar,{nativeJCR=false,catalog,locale}={}){
  const click=async label=>{const b=findButton(label);assert.ok(b,'button: '+label);b.dispatchEvent(new win.Event('click',{bubbles:true}));await settle();};
  // The panel search waits 150ms before it acts; a test types and then looks.
  const input=(label,value)=>{const el=bench.panel.querySelector('[aria-label="'+label+'"]');assert.ok(el,label);el.value=value;el.dispatchEvent(new win.Event('input',{bubbles:true}));bench.flushSearch?.();return el;};
- return {win,doc,bench,runtime,library,reader,assist,model,calls,errors,papers,refs,body,click,input,findButton,setLibrary:id=>{libraryID=id;},setSelection:ids=>{mainSelection=ids.map(id=>refs.get(id));},notify:(...what)=>notify(...what),record};
+ return {choose:list=>{chosen=typeof list==='function'?list:()=>list;},win,doc,bench,runtime,library,reader,assist,model,calls,errors,papers,refs,body,click,input,findButton,setLibrary:id=>{libraryID=id;},setSelection:ids=>{mainSelection=ids.map(id=>refs.get(id));},notify:(...what)=>notify(...what),record};
 }
 
 test('the notes tab offers the open, recent and searched papers when none is chosen, and the pick brings the editor', async () => {
@@ -560,9 +563,33 @@ test('tag rename annotation recolor relationship removal and collection scope ha
  const f=fixture();await f.bench.show('tags');f.input('기존 태그 경로','topic');f.input('새 태그 경로','review');await f.click('선택 문헌 태그 이름 변경');assert.deepEqual(f.calls.find(c=>c[0]==='renameTagBranch').slice(1),[['1'],'topic','review',{subtree:true}]);
  await f.bench.show('annotations');await f.click('보이는 주석 전체 선택');f.input('선택 주석 새 색상','#ff6666');await f.click('선택 주석 색 바꾸기');assert.deepEqual(f.calls.find(c=>c[0]==='recolor').slice(1),[['3'],'#ff6666']);
  f.bench.state.selected=new Set(['1','2']);await f.bench.render();await f.click('선택 문헌끼리 연결 해제');assert.deepEqual(f.calls.find(c=>c[0]==='unrelate')[1],['1','2']);
- f.win.ZoteroPane.getSelectedCollection=()=>({id:4,libraryID:1});const scope=f.bench.panel.querySelector('[aria-label="표시 범위"]');scope.value='collection-recursive';scope.dispatchEvent(new f.win.Event('change',{bubbles:true}));await settle();assert.deepEqual(f.calls.find(c=>c[0]==='collectionItems').slice(1),[4,{libraryID:1,recursive:true}]);
+ f.choose([{id:4,libraryID:1}]);const scope=f.bench.panel.querySelector('[aria-label="표시 범위"]');scope.value='collection-recursive';scope.dispatchEvent(new f.win.Event('change',{bubbles:true}));await settle();assert.deepEqual(f.calls.find(c=>c[0]==='collectionItems').slice(1),[4,{libraryID:1,recursive:true}]);
  await f.bench.show('explore');assert.match(f.body().textContent,/Beta/);assert.doesNotMatch(f.body().textContent,/Alpha/);await f.bench.show('notes');assert.deepEqual(f.calls.filter(c=>c[0]==='notes').at(-1)[1],['2']);
- f.win.ZoteroPane.getSelectedCollection=()=>null;await f.bench.load();assert.deepEqual(f.bench.state.collectionIDs,[]);f.bench.destroy();
+ f.choose([]);await f.bench.load();assert.deepEqual(f.bench.state.collectionIDs,[]);f.bench.destroy();
+});
+
+test('with several collections selected on the left the panel shows the papers of all of them, and what is made goes to the first',async()=>{
+ const f=fixture();await f.bench.show('explore');
+ f.library.collectionItems=async(id,options)=>{f.calls.push(['collectionItems',id,options]);return id===4?['1']:['1','2'];};
+ f.choose([{id:4,libraryID:1,name:'Review'},{id:5,libraryID:1,name:'Methods'},{id:9,libraryID:2,name:'Of a group'}]);
+ await f.bench.load();assert.match(f.body().textContent,/Alpha/,'the panel is not empty');assert.match(f.body().textContent,/Beta/);
+ f.bench.state.scope='collection';await f.bench.load();
+ assert.deepEqual(f.calls.filter(c=>c[0]==='collectionItems').map(c=>c[1]),[4,5],'those of the library shown');assert.deepEqual(f.bench.state.collectionIDs,['1','2']);
+ // One more chosen while the papers are read: they are read again.
+ f.choose([{id:4,libraryID:1,name:'Review'}]);await f.bench.load();assert.deepEqual(f.bench.state.collectionIDs,['1']);
+ f.bench.destroy();
+});
+
+test('the search for every missing PDF starts in the plugin\'s own scope, which has no AbortController, and its stop reaches it',async()=>{
+ const f=fixture(),own=globalThis.AbortController;let signal,done;
+ f.runtime.Z.getMainWindow=()=>({AbortController:own});
+ f.runtime.attachmentFindings=async()=>({supplementary:[],duplicate:[],foreign:[],orphan:[],unknown:[],unread:0,missing:[{id:'4',title:'No file A',year:'2024'},{id:'5',title:'No file B',year:'2024'}]});
+ f.runtime.findPDFs=(ids,options)=>{signal=options.signal;return new Promise(r=>{done=()=>r({found:0,none:1,failed:0,cancelled:true,done:1,total:2});});};
+ await f.bench.show('attachments');
+ try{delete globalThis.AbortController;f.findButton('PDF 모두 찾기 · 2편').dispatchEvent(new f.win.Event('click'));await settle();}finally{globalThis.AbortController=own;}
+ assert.ok(signal,'the search has started');assert.equal(signal.aborted,false);
+ await f.click('중지');assert.equal(signal.aborted,true);done();await settle();
+ assert.match(f.bench.panel.querySelector('.sc-status').textContent,/1\/2편에서 중지/);f.bench.destroy();
 });
 
 test('tab and view editing plus margin and reset controls reach the reader service',async()=>{
@@ -606,7 +633,7 @@ test('rapid comparison field changes compose while persistence is still pending'
 });
 
 test('collection changes during pending membership lookup discard the old scope and follow the current collection',async()=>{
- const f=fixture(),pending=deferred();let collectionID=4;f.win.ZoteroPane.getSelectedCollection=()=>({id:collectionID});f.library.collectionItems=id=>id===4?pending.promise:Promise.resolve(id===5?['2']:['1']);f.bench.state.scope='collection';const loading=f.bench.show('explore');await settle();collectionID=5;pending.resolve(['1']);await loading;
+ const f=fixture(),pending=deferred();let collectionID=4;f.choose(()=>[{id:collectionID}]);f.library.collectionItems=id=>id===4?pending.promise:Promise.resolve(id===5?['2']:['1']);f.bench.state.scope='collection';const loading=f.bench.show('explore');await settle();collectionID=5;pending.resolve(['1']);await loading;
  assert.deepEqual(f.bench.state.collectionIDs,['2']);assert.match(f.body().textContent,/Beta/);assert.doesNotMatch(f.body().textContent,/Alpha/);
  collectionID=6;await new Promise(resolve=>setTimeout(resolve,600));await settle();assert.deepEqual(f.bench.state.collectionIDs,['1']);assert.match(f.body().textContent,/Alpha/);f.bench.destroy();
 });
@@ -6157,7 +6184,7 @@ test('r20 an empty 보유 문헌 search offers the same words in ZotPoP',async()
 
 test('r20 an unowned paper added from the inbox is redrawn as owned and can be put on 읽기 대기; the button names the collection and a duplicate is said',async()=>{
  const f=fixture();
- f.win.ZoteroPane.getSelectedCollection=()=>({id:7,name:'Review'});
+ f.choose([{id:7,name:'Review'}]);
  f.runtime.watchedAuthorsByNews=()=>[{id:'A1',name:'First Person',seen:[],news:[{id:'W1',title:'Brand new',doi:'10.1/brandnew',date:'2026-09-03'}]}];
  f.runtime.importWork=async work=>{f.calls.push(['import',work.doi]);return Object.assign([{id:55,key:'K55',libraryID:1,getField:()=>'Brand new'}],{existing:false,collectionName:'Review'});};
  await f.bench.show('authors');

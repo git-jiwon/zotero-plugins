@@ -709,12 +709,13 @@
     }
     async function openItem(id,options={}) {
       let item=await get(id);const pane=Z.getMainWindow?.()?.ZoteroPane;if(!pane)throw new Error('No Zotero window is available');
-      const location={};if(Number.isInteger(options.pageIndex)&&options.pageIndex>=0)location.pageIndex=options.pageIndex;if(options.annotationKey)location.annotationKey=String(options.annotationKey);
+      // Where in it: a page, or an annotation, which the reader knows by its key as annotationID. Without one the reader goes to where the paper was left; an empty place would open it at its first page.
+      let location=Number.isInteger(options.pageIndex)&&options.pageIndex>=0?{pageIndex:options.pageIndex}:null;
       // A note is selected in the item pane (no separate note window); the library tab is brought forward to show it.
       if(item.isNote?.()){try{Z.getMainWindow?.()?.Zotero_Tabs?.select?.('zotero-pane');}catch(_){}return pane.selectItem(item.id);}
-      if(item.isAnnotation?.()){location.annotationKey=item.key;item=await get(item.parentID);}
-      if(item.isAttachment?.()&&['application/pdf','application/epub','text/html'].includes(item.attachmentContentType)&&item.isFileAttachment?.())return Z.Reader.open(item.id,location);
-      return pane.viewItems([item],undefined,{location});
+      if(item.isAnnotation?.()){location={annotationID:item.key};item=await get(item.parentID);}
+      // As a double click in Zotero opens it: a file that is not on this computer yet is downloaded first, and one that is gone is said to be.
+      return pane.viewItems([item],undefined,location?{location}:{});
     }
     /* 컬렉션으로 저장: a new collection named by the reader, with the chosen
        papers in it (the papers stay where they are; a collection only lists
