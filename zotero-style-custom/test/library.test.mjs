@@ -251,6 +251,13 @@ function mergeFixture(){
 test('R15 adjacent-page merge preserves geometry, paragraphs, comments and tags in reading order',async()=>{
  const f=mergeFixture();assert.equal(await f.service.mergeAnnotations([5,3]),'3');assert.equal(f.second.deleted,true);assert.equal(f.annotation.deleted,undefined);assert.deepEqual(JSON.parse(f.annotation.annotationPosition),{pageIndex:2,rects:[[0,0,10,10]],nextPageRects:[[1,1,20,20]]});assert.equal(f.annotation.annotationText,'First paragraph\n\nSecond paragraph');assert.equal(f.annotation.annotationComment,'First comment\n\nSecond comment');assert.deepEqual(f.annotation.tags,[{tag:'one',type:1},{tag:'two',type:0}]);
 });
+test('an annotation merged into another leaves the PDF that is open, and only that one; a reader that cannot be told undoes nothing',async()=>{
+ const f=mergeFixture(),told=[],reader=(itemID,tell)=>({itemID,unsetAnnotations:tell||(keys=>{told.push([itemID,keys]);return Promise.resolve();})});
+ f.Z.Reader={_readers:[reader(2),reader(77),reader(2,()=>{throw Error('dead object');}),reader(2,()=>Promise.reject(Error('closed')))]};
+ assert.equal(await f.service.mergeAnnotations([3,5]),'3');assert.deepEqual(told,[[2,['K5']]]);assert.equal(f.second.deleted,true);
+ const g=mergeFixture(),none=[];g.Z.Reader={_readers:[{itemID:2,unsetAnnotations:async keys=>{none.push(keys);}}]};g.second.fail=true;
+ await assert.rejects(g.service.mergeAnnotations([3,5]),/write failed/);assert.deepEqual(none,[],'nothing was merged, so nothing leaves');
+});
 test('R15 merge rejects stale, external, mismatched or unsupported selections without writes',async()=>{
  const f=mergeFixture();await assert.rejects(f.service.mergeAnnotations([3,5],{isCurrent:()=>false}),/changed|active/);f.second.annotationIsExternal=true;await assert.rejects(f.service.mergeAnnotations([3,5]),/external/i);f.second.annotationIsExternal=false;
  f.second.annotationColor='#ff0000';await assert.rejects(f.service.mergeAnnotations([3,5]),/color/);f.second.annotationColor='#ffff00';f.second.annotationPosition=JSON.stringify({pageIndex:4,rects:[[1,1,20,20]]});await assert.rejects(f.service.mergeAnnotations([3,5]),/adjacent/);assert.equal(f.second.deleted,undefined);assert.equal(f.annotation.annotationText,'First paragraph');
@@ -397,6 +404,53 @@ test('reading the annotations of 1,200 papers costs a few thousand lookups, not 
  assert.ok(counts.getAsync<=2500,'parent lookups are shared: '+counts.getAsync+' getAsync calls (was about 13,200)');
  const all=await f.service.annotations();
  assert.ok(all.length>=12000);assert.equal(counts.getAll,1,'the whole-library read is one getAll');
+});
+
+// A Zotero that keeps pictures with a note, in a transaction of its own, and says an unsaved note's pictures in its text.
+function pictureWorld(f){
+ const imported=[],saved=[];let inside=0,next=90;
+ const run=f.Z.DB.executeTransaction;f.Z.DB.executeTransaction=async fn=>{inside++;try{return await run.call(f.Z.DB,fn);}finally{inside--;}};
+ f.Z.Attachments={importEmbeddedImage:async({blob,parentItemID})=>{
+  assert.equal(inside,0,'Zotero opens a transaction of its own for it');const note=f.items.get(parentItemID);saved.push(note.html);
+  imported.push([blob.type,Buffer.from(await blob.arrayBuffer()).toString()]);return f.add('attachment',++next,{parentID:parentItemID,key:'PIC'+next});}};
+ f.Z.getString=key=>key==='annotation-image-not-available'?'[Image not available]':key;
+ f.Z.EditorInstance={createNoteFromAnnotations:async(input,opts)=>{assert.equal(opts.noSave,true);const note=new f.Z.Item('note');
+  note.setNote('<div data-schema-version="9"><h1>Annotations</h1>\n'+input.map(i=>i.annotationType==='highlight'?'<p>'+i.annotationText+'</p>'
+   :'<p><img class="image" src="data:image/png;base64,'+Buffer.from('bytes of '+i.id).toString('base64')+'" width="200" height="100" data-annotation="%7B%22key%22%3A%22'+i.key+'%22%7D"/><br/>(cited) '+i.annotationComment+'</p>').join('')+'</div>');return note;}};
+ f.add('annotation',5,{parentID:2,annotationType:'image',annotationText:'',annotationComment:'a device',annotationPosition:'{"pageIndex":3}'});
+ f.add('annotation',6,{parentID:2,annotationType:'image',annotationText:'',annotationComment:'its curve',annotationPosition:'{"pageIndex":4}'});
+ return {imported,saved};
+}
+test('a note made from picture annotations keeps its pictures as Zotero does, with the note and not inside its text, which would be too long to sync',async()=>{
+ const f=fixture(),{imported,saved}=pictureWorld(f);
+ const id=await f.service.noteFromAnnotations([3,5,6]),note=f.items.get(Number(id));
+ assert.deepEqual(imported,[['image/png','bytes of 5'],['image/png','bytes of 6']],'each picture, byte for byte');
+ assert.doesNotMatch(saved[0],/data:image|<img/);assert.match(saved[0],/a device[\s\S]*its curve/,'the words were saved before a picture was');
+ assert.equal(note.html,'<div data-schema-version="9"><h1>Annotations</h1>\n<p>Quote</p>'
+  +'<p><img data-attachment-key="PIC91" width="200" height="100" data-annotation="%7B%22key%22%3A%22K5%22%7D"/><br/>(cited) a device</p>'
+  +'<p><img data-attachment-key="PIC92" width="200" height="100" data-annotation="%7B%22key%22%3A%22K6%22%7D"/><br/>(cited) its curve</p></div>');
+ assert.equal(note.parentID,1);assert.deepEqual([91,92].map(n=>f.items.get(n).parentID),[note.id,note.id]);
+ // The note of several papers is one note of its own, with every paper's pictures.
+ f.add('journalArticle',7);f.add('attachment',8,{parentID:7,attachmentContentType:'application/pdf'});f.add('annotation',9,{parentID:8,annotationType:'image',annotationText:'',annotationComment:'',annotationPosition:'{"pageIndex":0}'});
+ const both=f.items.get(Number(await f.service.synthesisNote([{id:1,annotationIDs:[5]},{id:7,annotationIDs:[9]}],{title:'모음'})));
+ assert.deepEqual(both.html.match(/data-attachment-key="[^"]*"/g),['data-attachment-key="PIC93"','data-attachment-key="PIC94"']);assert.doesNotMatch(both.html,/data:image/);
+ assert.deepEqual([f.items.get(93).parentID,f.items.get(94).parentID],[both.id,both.id]);
+});
+test('a picture that cannot be kept is said to be missing in Zotero\'s words, and a note whose second save fails keeps its words and no stray picture',async()=>{
+ const f=fixture(),{imported}=pictureWorld(f),keep=f.Z.Attachments.importEmbeddedImage;
+ f.Z.Attachments.importEmbeddedImage=async given=>{if(!imported.length){imported.push('refused');throw Error('files are not kept here');}return keep(given);};
+ const some=f.items.get(Number(await f.service.noteFromAnnotations([5,6]))).html;
+ assert.match(some,/<p>\[Image not available\]<br\/>\(cited\) a device<\/p><p><img data-attachment-key="PIC91"/);
+ const g=fixture();pictureWorld(g);const erased=[],kept=g.Z.Attachments.importEmbeddedImage;
+ g.Z.Attachments.importEmbeddedImage=async given=>{const picture=await kept(given);picture.eraseTx=async()=>{erased.push(picture.id);g.items.delete(picture.id);};return picture;};
+ const proto=Object.getPrototypeOf(g.parent),set=proto.setNote;proto.setNote=function(html){if(/data-attachment-key/.test(html))throw Error('locked');return set.call(this,html);};
+ const plain=g.items.get(Number(await g.service.noteFromAnnotations([5,6])));
+ assert.match(plain.html,/a device[\s\S]*its curve/);assert.doesNotMatch(plain.html,/data:image|<img/);assert.deepEqual(erased,[91,92]);
+});
+test('in a group library a note is made from annotations of someone else, which are only read; the paper it goes under has to be editable',async()=>{
+ const f=fixture();f.annotation.isEditable=()=>false;f.attachment.isEditable=()=>false;
+ assert.equal(f.items.get(Number(await f.service.noteFromAnnotations([3]))).parentID,1);
+ const count=f.items.size;f.parent.isEditable=()=>false;await assert.rejects(f.service.noteFromAnnotations([3]),/read-only/);assert.equal(f.items.size,count);
 });
 
 test('audit4 a multi-paper annotation note uses the native serializer per paper, so images, ink and citations survive',async()=>{

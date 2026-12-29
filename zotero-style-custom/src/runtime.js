@@ -6693,6 +6693,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   }
   static memoFromNoteHTML(html) {
     const text = String(html ?? '')
+      // Zotero's editor puts a line break beside every block it writes: how its HTML is laid out, and no line of the memo.
+      .replace(/\n?(<\/?(?:p|div|h[1-6]|pre|ol|ul|li|hr|blockquote|table|thead|tbody|tfoot|tr|th|td)\b[^>]*>)\n?/gi, '$1')
       .replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|h[1-6]|li)>/gi, '\n').replace(/<[^>]+>/g, '')
       .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
     return text.replace(/\n+$/, '');

@@ -442,6 +442,16 @@ test('a caption is cut at its panels however it writes them: right after the tit
   for (const [text, want] of say) assert.deepEqual(cutUp(text), want, text);
 });
 
+test('a panel that shows a part of another names it right behind its own letter: two brackets with nothing between them are one run only when their letters go on', () => {
+  const cut = text => cutUp(text).map(([letters, words]) => [letters, words.trim()]);
+  assert.deepEqual(cut('그림 3. (a) 전체 모습, (b) (a)의 확대도, (c) 측정 결과.'), [['a', '(a) 전체 모습,'], ['b', '(b) (a)의 확대도,'], ['c', '(c) 측정 결과.']]);
+  assert.deepEqual(cut('그림 6. 구. (a) 장치. (b) (a)의 점선 부분, (c) (b)의 확대 (d) 전하.'), [['a', '(a) 장치.'], ['b', '(b) (a)의 점선 부분,'], ['c', '(c) (b)의 확대'], ['d', '(d) 전하.']]);
+  assert.deepEqual(cut('그림 3. 구. (a) 전체 모습. (b) (c)의 확대도. (c) 측정 결과.'), [['a', '(a) 전체 모습.'], ['b', '(b) (c)의 확대도.'], ['c', '(c) 측정 결과.']], 'one that comes after it too');
+  assert.deepEqual(cut('Fig. 3. (a) Overall view, (b) (a) at higher magnification, (c) results.'), [['a', '(a) Overall view,'], ['b', '(b) (a) at higher magnification,'], ['c', '(c) results.']]);
+  assert.deepEqual(named('그림 3. (a) 전체 모습, (b) (a)의 확대도, (c) 측정 결과.'), [['a', '(a)']]);
+  assert.deepEqual(cut('Fig. 4. Two spheres. (a)(b) Glass. (c) (d) Quartz.'), [['ab', '(a)(b) Glass.'], ['cd', '(c) (d) Quartz.']], 'a run without a comma stays one');
+});
+
 test('a letter before the name of a species is the panel\'s, the initial of the genus is not', () => {
   assert.deepEqual(cutUp('Fig. 1 | Growth. a, E. coli on glass. b, E. coli on quartz vs. time. c, d, S. aureus.').map(x => x[0]), ['a', 'b', 'cd']);
   assert.deepEqual(cutUp('Figure 1. Growth. A, E. coli on glass. B, S. aureus. C, D, C. elegans. E, the field.'), [['A', 'A, E. coli on glass. '], ['B', 'B, S. aureus. '], ['CD', 'C, D, C. elegans. '], ['E', 'E, the field.']]);

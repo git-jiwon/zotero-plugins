@@ -1783,6 +1783,29 @@ test('with 머문 쪽 자동 번역 off a page shows its original under 이 쪽 
  s.lt.detach(s.session);
 });
 
+test('a paragraph that says the same stays the node it is while others come in and the paper is scrolled, so the words selected in it stay selected',async()=>{
+ const s=columnSetup({auto:true});
+ await s.lt.setMode(s.session,'column');await sleep(1000);
+ const job=s.service.calls[0],node=key=>s.body.querySelector('[data-unit="'+key+'"]');
+ job.deliver(job.paragraphs.find(p=>p.unit.key==='1').id,SAY('1'));await sleep(40);
+ const read=node('1'),words=read.querySelector('.sc-tc-s').firstChild,waiting=node('3');
+ // Whatever takes the paragraph out of the column, even to put it back, lets go of a selection in it.
+ let left=0;const spy=(on,name,moves)=>{const was=on[name];on[name]=function(...args){if(moves(args))left++;return was.apply(this,args);};};
+ for(const name of ['insertBefore','appendChild','removeChild'])spy(s.body,name,args=>args[0]===read);spy(s.body,'replaceChildren',()=>true);spy(read,'remove',()=>true);
+ finishJob(job,['0','3']);await sleep(40);
+ assert.deepEqual(colUnits(s.body),[['0','done'],['1','done'],['3','done']]);
+ assert.ok(node('3')!==waiting,'what came is drawn');assert.equal(node('3').textContent,SAY('3'));
+ // A scroll of the paper settles: the page is asked for again, and there is nothing to send.
+ s.core.first.scroll();await sleep(1000);
+ assert.ok(node('1')===read&&read.querySelector('.sc-tc-s').firstChild===words,'the same words, not others like them');assert.equal(left,0);
+ assert.equal(s.service.calls.length,1);
+ turnTo(s,2);await sleep(40);assert.ok(!node('1'),'another page, other paragraphs');
+ assert.deepEqual(colUnits(s.body).map(x=>x[0]),['3','5']);
+ turnTo(s,1);await sleep(40);assert.deepEqual(colUnits(s.body),[['0','done'],['1','done'],['3','done']]);
+ assert.equal(node('1').textContent,SAY('1'));
+ s.lt.detach(s.session);
+});
+
 test('모든 페이지 goes from the page shown to the end and round to the first, a page a request, says how far it got, and stops when asked',async()=>{
  const s=columnSetup({auto:false});
  s.core.first.pv.currentPageNumber=3;

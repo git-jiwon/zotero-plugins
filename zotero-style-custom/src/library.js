@@ -370,14 +370,43 @@
         return {id,picture:false};
       }
     }
+    /* Zotero's unsaved note says its pictures in its text (data:image/…), and a note with a few of them is longer than Zotero syncs.
+       Each is kept the way Zotero keeps a note's pictures: an attachment of the note, which the text names. The words are saved
+       first, so a picture that cannot be kept (a group library that takes no files) takes no words with it; Zotero's own words for
+       a picture that is not there stand in its place. */
+    const PICTURE=/<img\b[^>]*?\ssrc="data:(image\/[a-z0-9.+-]+);base64,([a-z0-9+/=]+)"[^>]*>/gi;
+    const noPicture=()=>{const key='annotation-image-not-available',said=String(safe(()=>Z.getString(key)));return said===key?'':escape(said);};
+    async function saveNote(note,parents) {
+      const html=String(note.getNote()||''),found=Array.from(html.matchAll(PICTURE),([,type,data])=>({type,data}));
+      if(!found.length||typeof Z.Attachments?.importEmbeddedImage!=='function'){await mutate(parents,()=>note.save());return String(note.id);}
+      const page=kept=>{let n=0;return html.replace(PICTURE,tag=>{const picture=kept[n++];return picture?tag.replace(/\ssrc="[^"]*"/i,` data-attachment-key="${escape(picture.key)}"`).replace(/\sclass="[^"]*"/i,''):noPicture();});};
+      note.setNote(page([]));await mutate(parents,()=>note.save());
+      const kept=[];
+      try{
+        guard([note]);
+        for(const {type,data} of found){
+          let picture=null;
+          // Outside mutate(): it runs a transaction of its own, which would wait for ours for good.
+          try{picture=await Z.Attachments.importEmbeddedImage({blob:new Blob([Uint8Array.from(atob(data),c=>c.charCodeAt(0))],{type}),parentItemID:note.id});}catch(error){Z.logError?.(error);}
+          kept.push(picture);
+        }
+        if(kept.some(Boolean))await mutate([note],()=>{note.setNote(page(kept));return note.save();});
+      }catch(error){
+        Z.logError?.(error);
+        // Nothing half done is left: the note goes back to its words, and a picture it does not show is taken away.
+        try{await note.reload?.(['note'],true);for(const picture of kept)await picture?.eraseTx?.();}catch(cleanup){Z.logError?.(cleanup);}
+      }
+      return String(note.id);
+    }
     async function noteFromAnnotations(ids) {
       if(!Array.isArray(ids))throw new Error('Select annotations explicitly');
-      const input=await selected(ids);if(!input.length||input.some(i=>!i.isAnnotation?.()))throw new Error('Select annotations to extract');guard(input);
+      const input=await selected(ids);if(!input.length||input.some(i=>!i.isAnnotation?.()))throw new Error('Select annotations to extract');
       const atts=await Promise.all(input.map(i=>get(i.parentID))),parents=[...new Set(atts.map(i=>i.parentID))];
       if(parents.length!==1||!parents[0])throw new Error('Annotations must share a regular parent item');
-      const parent=await get(parents[0]);guard([parent,...atts]);
+      // The annotations are only read: in a group library those of someone else make a note too.
+      const parent=await get(parents[0]);guard([parent]);
       const note=await Z.EditorInstance.createNoteFromAnnotations(input,{parentID:parent.id,noSave:true});note.libraryID=parent.libraryID;note.parentID=parent.id;
-      await mutate([parent,...atts,...input],()=>note.save());return String(note.id);
+      return saveNote(note,[parent]);
     }
     /* 종합 노트: ONE standalone note (no parent) in the papers' library, built
        from several papers' evidence fields and chosen annotations. Each paper
@@ -449,8 +478,7 @@
       }
       const note=new Z.Item('note');note.libraryID=libraryID;note.setNote(`<div${citationItems.size?` data-citation-items="${encodeURIComponent(JSON.stringify([...citationItems.values()]))}"`:''} data-schema-version="${schemaVersion}">${html}</div>`);
       if(collectionID)note.addToCollection(collectionID);
-      await Z.DB.executeTransaction(async()=>{await note.save();});
-      return String(note.id);
+      return saveNote(note,[]);
     }
     /* A note on one annotation, written where Zotero already keeps one.
 
@@ -640,8 +668,8 @@
         for(const item of input){if(item===first)continue;for(const link of await findBacklinks(item.id,{strict:true}))if(link.kind==='note')quoting.set(link.id,link.title||'');current();}
         if(quoting.size){const names=[...quoting.values()].map(title=>title||'제목 없는 노트').slice(0,3).join(', ');throw new Error(`병합하면 사라질 주석을 노트 ${quoting.size}개가 인용하고 있어 병합하지 않았습니다(${names}). 노트의 인용을 먼저 정리하세요.`);}
       }
-      let survivor=null,written=null;const deleted=[];
-      try{return await Z.DB.executeTransaction(async()=>{
+      let survivor=null,written=null,merged;const deleted=[];
+      try{merged=await Z.DB.executeTransaction(async()=>{
         current();guard([...input,...parents]);
         if(input.some(item=>item.annotationIsExternal))throw new Error('External annotations cannot be merged');
         const type=input[0].annotationType,color=input[0].annotationColor;
@@ -686,6 +714,9 @@
         if(survivor)try{await attachment.reload?.(['childItems'],true);}catch(reloadError){Z.logError?.(reloadError);}
         throw error;
       }
+      // Zotero takes an annotation off an open PDF when it is erased. One that goes to the trash stays drawn there until the PDF is told.
+      for(const reader of safe(()=>[...Z.Reader._readers],[]))try{if(reader.itemID===attachment.id)reader.unsetAnnotations?.(deleted.map(item=>item.key))?.catch?.(error=>Z.logError?.(error));}catch(error){Z.logError?.(error);}
+      return merged;
     }
     async function relate(ids) {
       if(!Array.isArray(ids)||ids.length<2)throw new Error('Select at least two items');const input=await selected(ids);

@@ -989,7 +989,7 @@ const LETTER_RUN = ['a-z', 'A-Z'].map(x => panelRun(`[${x}](?![\\p{L}\\p{N}])`))
 const IN_BRACKETS = new RegExp(`${BRACKET_RUN}(?:\\s*${PANEL_JOIN}?\\s*${BRACKET_RUN})*`, 'gu');
 const WITH_SIGN = new RegExp(`(?<![\\p{L}\\p{N}(\uff08])(${LETTER_RUN})\\s*([,\uff0c\u3001:\uff1a)\uff09.])(?=\\s*[^\\s,.;:)\\]\u3001\uff0c])`, 'gu');
 const BARE_LETTER = new RegExp(`(?<![\\p{L}\\p{N}(\uff08])(${LETTER_RUN})\\s+(?=[^\\sa-z,.;:)\\]\u3001\uff0c&-])`, 'gu');
-const ONLY_JOIN = new RegExp(`^\\s*${PANEL_JOIN}\\s*$`);
+const ONE_BRACKET = new RegExp(BRACKET_RUN, 'gu'), ONLY_JOIN = new RegExp(`^\\s*${PANEL_JOIN}\\s*$`);
 const LABEL_HEAD = '^\\s*(?:(?:[Ss]upplementa(?:ry|l)|SUPPLEMENTA(?:RY|L)|[Ee]xtended\\s+[Dd]ata|[Ss]ource\\s+[Dd]ata)\\s+)?[\\p{L}.]{1,14}\\s*\\.?\\s*(?:S\\s*)?(?:\\d+(?:[.\\-\u2013]\\d+)*|[IVX]+)[A-Za-z]?\\s*[|.:\uff1a\uff5c)\\]\u2013\u2014-]*\\s*';
 const CAPTION_HEAD = new RegExp(LABEL_HEAD, 'u'), ONLY_HEAD = new RegExp(LABEL_HEAD + '$', 'u');
 const AFTER_AND = /(?:^|[\s,])(?:and|or|&|\ubc0f|\uadf8\ub9ac\uace0|\ub610\ub294)$/i;
@@ -1003,6 +1003,20 @@ function runLetters(run) {
   const letters = expandPanelRun(String(run).replace(/[~\uff5e]|\bto\b/g, '\u2013').replace(/[\uff0c\u3001]/g, ','));
   const upper = letters.length > 0 && letters[0] !== letters[0].toLowerCase();
   return letters.filter(x => (x !== x.toLowerCase()) === upper);
+}
+/* The runs of letters in brackets: {at, to}. Two brackets with no sign between them are one run when their letters go on in
+   order and the second closes nothing: "(a) (b) Two spheres" names a and b, "(b) (a)의 확대도" names b and says what it shows of a. */
+function* bracketRuns(text) {
+  for (const m of text.matchAll(IN_BRACKETS)) {
+    let at = m.index, to = at, last = '';
+    for (const one of m[0].matchAll(ONE_BRACKET)) {
+      const from = m.index + one.index, end = from + one[0].length, letters = runLetters(one[0]);
+      if (to > at && !text.slice(to, from).trim() && (PARTICLE.test(text.slice(end)) || !letters.length || letterCode(letters[0]) <= letterCode(last || '`'))) { yield {at, to}; at = from; }
+      to = end;
+      if (letters.length) last = letters[letters.length - 1];
+    }
+    yield {at, to};
+  }
 }
 // What stands before a letter: 3 the start, the label or the end of a sentence, 2 a comma or "and", 1 a word, 0 a word it is glued to.
 function panelBefore(text, at) {
@@ -1058,15 +1072,16 @@ function captionPanels(caption, {after = '', letters = null} = {}) {
   const mark = (at, to, names, sure, before) => ({at, mark: to, end: to + /^\s*/.exec(text.slice(to))[0].length, letters: names, before, weight: sure * names.length});
   const bracketed = [], signed = [], bare = [], said = [], unsure = [];
   let behind = 0;
-  for (const m of text.matchAll(IN_BRACKETS)) {
-    const at = m.index, to = at + m[0].length, names = wanted(m[0]), before = panelBefore(text, at);
+  for (const {at, to} of bracketRuns(text)) {
+    const names = wanted(text.slice(at, to)), before = panelBefore(text, at);
     if (!names.length || (before === 0 && /[A-Za-z0-9]/.test(text[at - 1]))) continue;
     if (before && panelBegins(text, to, before)) {
       const sign = (/^\s*[:\uff1a]/.exec(text.slice(to)) || (before === 3 && /^[.,](?=\s)/.exec(text.slice(to))) || [''])[0];
       (before === 1 ? unsure : bracketed).push(mark(at, to + sign.length, names, before, before));
     } else {
       said.push({at, end: to, letters: names});
-      if (before < 2) behind++;
+      // Behind words; what it stands behind in "(b) (a)의 확대도" is a letter.
+      if (before < 2 && !/[)\uff09]\s*$/.test(text.slice(0, at))) behind++;
     }
   }
   if (behind) said.push(...unsure.map(x => ({at: x.at, end: x.mark, letters: x.letters})));

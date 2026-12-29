@@ -1432,6 +1432,15 @@
    for(const u of units){const p=plans.get(u.key);if(p&&(p.label||(p.from&&lifted.has(p.from))))lifted.add(u.key);}
    return {units:units.filter(u=>lifted.has(u.key)).concat(units.filter(u=>!lifted.has(u.key))),plans,up:lifted.size};
   }
+  /* The column's paragraphs changed for `out`. One that says the same already is left where it is, and with it the words
+     the reader has selected there, or is selecting: the column is drawn again each time a translation arrives or the
+     paper has been scrolled, and a paragraph taken out, even to be put back, lets go of its selection. */
+  function putColumn(body,out){
+   const name=n=>n.getAttribute('data-unit')||n.className,had=new Map(Array.from(body.children).map(n=>[name(n),n]));
+   const next=out.map(n=>{const old=had.get(name(n));return old&&old.isEqualNode(n)?old:n;}),stay=new Set(next);
+   for(const n of Array.from(body.childNodes))if(!stay.has(n))n.remove();
+   next.forEach((n,i)=>{const there=body.childNodes[i]||null;if(there!==n)body.insertBefore(n,there);});
+  }
   /* The page's paragraphs: a translation as its sentences, a paragraph on its way as grey lines, one
      not asked for (or that failed) as its original, greyed. A heading stays a heading. The words the column was
      scrolled to stay in place while translations come in; another page starts at its top. */
@@ -1475,7 +1484,7 @@
     b.textContent=t('이 쪽 번역');b.addEventListener('click',evt=>{stopEvent(evt);translatePage(session);},false);
     out.unshift(bar);
    }
-   body.replaceChildren(...out);
+   putColumn(body,out);
    body.setAttribute('data-page',String(index+1));
    c.page=index;
    try{body.scrollTop=keep;}catch(_){}

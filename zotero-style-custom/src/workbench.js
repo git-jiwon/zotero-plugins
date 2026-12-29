@@ -9577,8 +9577,9 @@
     // Grouped by the level beneath the one chosen: fields by default, subfields once a field is picked.
     const groupLevel=pick.field?'subfield':pick.domain?'field':'field';
     for(const j of shown){const path=j.levels.find(x=>journalPathMatches(x,pick));const index=groupLevel==='field'?1:2;
-     const key=path?journalPathKey(path,index):'\u0000none';const group=groups.get(key)||{label:path?journalPathLabel(path,index):T('분야 미확인'),list:[]};group.list.push(j);groups.set(key,group);}
-    const sections=[...groups.values()].sort((a,b)=>b.list.length-a.list.length||a.label.localeCompare(b.label));
+     const key=path?journalPathKey(path,index):'\u0000none';const group=groups.get(key)||{label:path?journalPathLabel(path,index):T('분야 미확인'),unknown:!path,list:[]};group.list.push(j);groups.set(key,group);}
+    // The journals of no known field come last, however many they are.
+    const sections=[...groups.values()].sort((a,b)=>(a.unknown?1:0)-(b.unknown?1:0)||b.list.length-a.list.length||a.label.localeCompare(b.label));
     for(const {label:field,list} of sections){
      const gr=node('tr',null,tbody,{class:'sc-journal-group'});node('th',`${field} · ${list.length}종`,gr,{colspan:'9',scope:'colgroup',class:'sc-hit-group'});
      list.sort(order).forEach(j=>journalRow(j,tbody,j.globalRank));

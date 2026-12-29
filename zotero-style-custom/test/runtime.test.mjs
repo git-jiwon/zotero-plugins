@@ -3881,6 +3881,29 @@ test('memo text and note HTML round-trip, with markup escaped', () => {
   assert.equal(Runtime.memoFromNoteHTML('<p>one</p><p>two<br/>three</p>'), 'one\ntwo\nthree');
 });
 
+test('a memo note that was edited in Zotero reads back line for line: the line breaks its editor lays the HTML out with are no lines of the memo', async () => {
+  // As Zotero's note editor writes it: a line break after every block, and one inside every block that holds others.
+  const edited = text => '<div data-schema-version="8">' + text.split('\n').map(line => '<p>' + line + '</p>\n').join('') + '</div>';
+  for (const text of ['one\ntwo', 'one\n\ntwo\nthree', 'one']) assert.equal(Runtime.memoFromNoteHTML(edited(text)), text);
+  assert.equal(Runtime.memoFromNoteHTML('<div data-schema-version="8"><h1>Title</h1>\n<ul>\n<li>\nfirst\n</li>\n<li>\nsecond\n</li>\n</ul>\n<blockquote>\n<p>said<br>so</p>\n</blockquote>\n</div>'), 'Title\nfirst\nsecond\nsaid\nso');
+  const fx = fixture(), {plugin} = fx, {paper} = noteWorld(fx), a = paper(fx.item(1));
+  plugin.entry(a).remark = 'one\ntwo';
+  await plugin.memoToNote(a);
+  const note = plugin.memoNoteOf(a);
+  // A word is added in Zotero, then a line in the panel: the memo and the note keep the lines that were typed.
+  note.setNote(edited('one\ntwo more'));
+  assert.equal(plugin.mirrorMemoNote(note.id), true);
+  assert.equal(plugin.entry(a).remark, 'one\ntwo more');
+  plugin.entry(a).remark = 'one\ntwo more\nthree';
+  assert.equal((await plugin.memoToNote(a)).conflict, false);
+  assert.equal(note.getNote(), Runtime.memoNoteHTML('one\ntwo more\nthree'));
+  // A memo that had already taken the doubled line breaks loses them the next time the note is read.
+  note.setNote(edited('one\ntwo more\nthree'));
+  plugin.entry(a).remark = plugin.entry(a).memoSynced = 'one\n\ntwo more\n\nthree';
+  assert.equal(plugin.mirrorMemoNote(note.id), true);
+  assert.equal(plugin.entry(a).remark, 'one\ntwo more\nthree');
+});
+
 test('memoToNote makes one tagged child note, updates it in place, and the memo mirrors it', async () => {
   const fx = fixture(), {plugin} = fx;
   const {paper, all} = noteWorld(fx);
