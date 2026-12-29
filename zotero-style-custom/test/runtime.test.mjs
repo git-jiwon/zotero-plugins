@@ -558,7 +558,7 @@ function listWindow(plugin, items) {
  plugin.Library={create:()=>({})};plugin.Workbench={attach:()=>({destroy(){}})};
  plugin.readerTools={attach:()=>()=>{},tabs:()=>[],stop:()=>{}};
  const calls=[],list={overscanCount:2};let tick=null;
- const view={collectionTreeRow:{},getRow:i=>({ref:items[i]}),
+ const view={collectionTreeRows:[{}],getRow:i=>({ref:items[i]}),
   async refreshAndMaintainSelection(){calls.push('search again and scroll to the selection');},
   invalidateRowCache(ids){calls.push(['drop cached rows',ids]);},
   tree:{_jsWindow:list,invalidate(){calls.push('draw the rows again');}}};
@@ -599,6 +599,17 @@ test('a value of ours that changes repaints the rows where they stand, and a lis
  delete w.view.tree.invalidate;w.calls.length=0;
  await plugin.refreshWindows();
  assert.deepEqual(w.calls,['search again and scroll to the selection']);
+ await plugin.removeWindow(w.win);
+});
+test('the list is drawn again in Zotero 10, which keeps every row selected on the left, and in Zotero 9, which keeps the one; a list that shows no place yet is left alone',async()=>{
+ const {plugin,item}=fixture(),papers=[1,2].map(id=>item(id)),w=listWindow(plugin,papers);
+ plugin.addWindow(w.win);await new Promise(r=>setTimeout(r,10));
+ const drawn=[];w.view.getRowIndexByID=id=>id===2?false:0;w.view.tree.invalidateRow=row=>drawn.push(row);
+ const both=async()=>{w.calls.length=0;drawn.length=0;await plugin.refreshWindows();const all=w.calls.length;w.calls.length=0;await plugin.refreshRows(papers);return [all,[...drawn]];};
+ assert.deepEqual(await both(),[2,[0]]);
+ w.view.collectionTreeRows=[];assert.deepEqual(await both(),[0,[]]);
+ delete w.view.collectionTreeRows;assert.deepEqual(await both(),[0,[]]);
+ w.view.collectionTreeRow={};assert.deepEqual(await both(),[2,[0]]);
  await plugin.removeWindow(w.win);
 });
 /* Less work for the same list. */
@@ -4147,6 +4158,36 @@ test('F5: a preprint and a journal article found by title are offered for mergin
   assert.deepEqual(out.copies, []);
 });
 
+test('the annotations of a paper are counted and laid out when a web link is attached beside its PDF', () => {
+  const {plugin, item, Z} = fixture(), ref = item(1), logged = [];
+  Z.logError = error => logged.push(String(error.message || error));
+  const mark = pageIndex => ({deleted: false, annotationColor: '#ffd400', annotationPosition: JSON.stringify({pageIndex, rects: [[0, 0, 1, 1]]})});
+  // Zotero's own rule: an attachment that is no file has no annotations, and asking throws.
+  const attachment = (id, file, list) => ({id, deleted: false, isFileAttachment: () => file, getAnnotations() { if (!file) throw new Error('getAnnotations() can only be called on file attachments'); return list; }});
+  const files = new Map([attachment(9, true, [mark(0), mark(3)]), attachment(10, false), {...attachment(11, true, [mark(1)]), deleted: true}].map(a => [a.id, a]));
+  Z.Items = {get: id => files.get(id)};
+  for (const ids of [[9], [9, 10], [10, 9, 11, 404]]) {
+    ref.getAttachments = () => ids; plugin.annotationMemo = null;
+    assert.equal(plugin.value('annotationCount', ref), '2', ids.join());
+    assert.deepEqual(plugin.annotationDistribution(ref).map(p => [p.attachmentID, p.pageIndex]), [[9, 0], [9, 3]], ids.join());
+  }
+  ref.getAttachments = () => [10]; plugin.annotationMemo = null;
+  assert.equal(plugin.value('annotationCount', ref), '0'); assert.deepEqual(plugin.annotationDistribution(ref), []);
+  assert.deepEqual(logged, []);
+});
+
+test('a stored file that is not on this computer yet is a file and no broken link; with file syncing off, or for a link to a file, it is one', async () => {
+  const fx = fixture(), {plugin, Z} = fx, files = new Map();
+  const add = (id, stored, exists) => files.set(id, {id, libraryID: 1, deleted: false, attachmentFilename: id + '.pdf', attachmentPath: id + '.pdf', isFileAttachment: () => true, isStoredFileAttachment: () => stored, fileExists: async () => exists, getFilePath: () => id + '.pdf'});
+  add(10, true, false); add(11, false, false); add(12, true, true);
+  Z.Items = {get: id => files.get(Number(id))};
+  const papers = [10, 11, 12].map((file, i) => { const r = fx.item(i + 1); r.fields = {title: 'Paper ' + (i + 1), date: '2020', DOI: '10.1/' + i}; r.itemType = 'journalArticle'; r.getAttachments = () => [file]; return r; });
+  plugin.libraryItems = async () => papers;
+  const broken = async on => { Z.Sync = {Storage: {Local: {getEnabledForLibrary: id => id === 1 && on}}}; const out = await plugin.attachmentFindings(1); assert.deepEqual(out.missing, []); return out.broken.map(row => row.id); };
+  assert.deepEqual(await broken(true), ['2']);
+  assert.deepEqual(await broken(false), ['1', '2']);
+});
+
 test('F6/F7: attachmentFindings separates broken file links, and keeps non-papers and copies out of the PDF-finding list', async () => {
   const fx = fixture(), {plugin, Z} = fx;
   const files = new Map();
@@ -5839,7 +5880,7 @@ test('a journal travels to the phone in its own signature ink, and an unknown jo
 test('the file the phone reads carries the reading progress and the journal inks, and the setting still turns it off',async()=>{
  const {plugin,item,Z}=fixture();plugin.active=true;
  const written=new Map();
- plugin.io={writeUTF8:async(path,text)=>{written.set(path,text);},makeDirectory:async()=>{},exists:async path=>path==='/Users/test/Dropbox'};
+ plugin.io={writeUTF8:async(path,text)=>{written.set(path,text);},makeDirectory:async()=>{},exists:async path=>/^\/Users\/test\/Dropbox(\/논문 음성)?$/.test(path)};
  plugin.paths={join:(...parts)=>parts.join('/'),homeDir:'/Users/test'};
  const paper=item(1);paper.getAttachments=()=>[100];
  plugin.getSetting=key=>({shareLibraryFacts:true,audioFolder:''}[key]);
@@ -6513,13 +6554,12 @@ test('the phone\'s folder is the one the bridge bakes into: OneDrive on a Window
  there.clear();
  assert.equal(await plugin.audioFolder(),'C:\\Users\\t\\Music\\논문 음성','no sync folder: Music, as the bridge');
  // The file itself lands in OneDrive, and no Dropbox folder is made on the way there.
- there.add('C:\\Users\\t\\OneDrive');
+ there.add('C:\\Users\\t\\OneDrive');there.add('C:\\Users\\t\\OneDrive\\논문 음성');
  plugin.getSetting=key=>({shareLibraryFacts:true,audioFolder:''}[key]);
  plugin.readingFacts=async()=>({});
  plugin.factTools={libraryFacts:()=>({v:2,papers:{1:{impactFactor:50}},journals:{}})};
  plugin.factsAt=0;plugin.shareFacts({items:{}});
  await new Promise(resolve=>setTimeout(resolve,20));
- assert.deepEqual(made,['C:\\Users\\t\\OneDrive\\논문 음성']);
  assert.deepEqual([...written.keys()],['C:\\Users\\t\\OneDrive\\논문 음성\\library.json']);
  assert.ok(!made.concat([...written.keys()]).some(path=>/Dropbox/.test(path)),'no Dropbox that nothing syncs');
  // macOS: Dropbox when it is there, else Music. Zotero never opens iCloud Drive, where macOS can ask for permission in a window.
@@ -6532,6 +6572,30 @@ test('the phone\'s folder is the one the bridge bakes into: OneDrive on a Window
  assert.deepEqual(asked,['/Users/t/Dropbox'],'only Dropbox is looked for');
  there.add('/Users/t/Dropbox');
  assert.equal(await plugin.audioFolder(),'/Users/t/Dropbox/논문 음성');
+});
+
+test('the phone\'s file is written where PathUtils has no homeDir, and no folder is made in a sync folder for a phone nobody uses',async()=>{
+ const {plugin,Z}=fixture();plugin.active=true;
+ const there=new Set(['C:\\Users\\t\\OneDrive']),made=[],written=[];let read=0;
+ plugin.io={exists:async path=>there.has(path),makeDirectory:async path=>{made.push(path);},writeUTF8:async path=>{written.push(path);}};
+ // As in Zotero 9 and 10: the directory service knows the home folder, PathUtils does not.
+ plugin.paths={join:(...parts)=>parts.join('\\')};
+ const had=globalThis.Ci;globalThis.Ci={nsIFile:'nsIFile'};
+ try{
+  plugin.Services={dirsvc:{get:(name,type)=>{assert.deepEqual([name,type],['Home','nsIFile']);return {path:'C:\\Users\\t'};}},env:{get:()=>''}};
+  Z.isWin=true;Z.isMac=false;let named='';
+  plugin.getSetting=key=>({shareLibraryFacts:true,audioFolder:named}[key]);
+  plugin.readingFacts=async()=>{read++;return {};};
+  plugin.factTools={libraryFacts:()=>({v:2,papers:{1:{jif:50}},journals:{}})};
+  const share=async()=>{plugin.factsAt=0;plugin.shareFacts({items:{}});await new Promise(resolve=>setTimeout(resolve,20));};
+  assert.equal(await plugin.audioFolder(),'C:\\Users\\t\\OneDrive\\논문 음성');
+  await share();assert.deepEqual([made,written,read],[[],[],0],'nothing is made, and nothing is worked out for it');
+  there.add('C:\\Users\\t\\OneDrive\\논문 음성');
+  await share();assert.deepEqual(written,['C:\\Users\\t\\OneDrive\\논문 음성\\library.json']);
+  // A folder the reader names is made when it is not there.
+  written.length=0;made.length=0;named='D:\\phone';
+  await share();assert.deepEqual([made,written],[['D:\\phone'],['D:\\phone\\library.json']]);
+ }finally{if(had===undefined)delete globalThis.Ci;else globalThis.Ci=had;}
 });
 
 test('the settings say where the data lives with the folder\'s own separator, so a Windows path has no \'/\' in it',()=>{

@@ -1144,10 +1144,8 @@
       const ai = handle && handle.ai;
       const wall = () => Date.now();
       const since = wall() - 2000;
-      // PathUtils.homeDir is absent in Zotero 9's Gecko; the directory service's Home is the fallback.
-      let home = null;
-      try { home = paths && paths.homeDir; } catch (e) {}
-      if (!home) { try { home = Services.dirsvc.get('Home', Ci.nsIFile).path; } catch (e) {} }
+      const Assist = root.CustomStyleAssist || (typeof require === 'function' ? require('./assist.js') : null);
+      const home = Assist ? Assist.homeFolder(paths) : '';
       const logPath = opts.bridgeLog || (paths && home ? (Zotero.isWin === true || Zotero.isLinux === true ? paths.join(home, '.style-custom-bridge', 'bridge.log') : paths.join(home, 'Library', 'Logs', 'StyleCustomBridge.log')) : null);
       const pages = (ai && ai.pages()) || (extraction && extraction.structured && extraction.structured.stats && extraction.structured.stats.pages) || 0;
       const readLog = async () => {

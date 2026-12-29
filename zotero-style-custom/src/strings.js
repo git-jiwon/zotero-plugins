@@ -2721,7 +2721,7 @@
  "읽음 · {0}": "Read · {0}",
  "읽음·안 읽음 제목 구분 사용": "Distinguish read and unread titles",
  "읽지 않음": "not read",
- "임팩트 팩터, 인용 수, 저자가 일한 나라를 작은 파일 하나로 동기화 폴더(구운 오디오가 들어가는 곳)에 둡니다. 폰 앱이 그것을 읽어 목록에 함께 보여줍니다. Zotero API는 이 셋을 알지 못하므로 이 파일이 없으면 폰은 보여줄 수 없습니다. 제목이나 초록은 들어가지 않습니다.": "Puts the impact factor, the citation count and the countries the authors worked in into one small file in the sync folder — the same one the baked audio goes to. The phone app reads it and shows them beside each paper. Zotero's API knows none of the three, so without this file the phone cannot show them. No titles and no abstracts go in it.",
+ "임팩트 팩터, 인용 수, 저자의 기관과 나라, 읽은 정도를 작은 파일 하나로 구운 오디오가 들어가는 폴더에 둡니다. 그 폴더가 이미 있거나 위에 경로를 적어 두었을 때만 만듭니다. 폰 앱이 그것을 읽어 목록에 함께 보여줍니다. Zotero API는 이런 값을 알지 못하므로 이 파일이 없으면 폰은 보여줄 수 없습니다. 제목이나 초록은 들어가지 않습니다.": "Puts the impact factor, the citation count, the authors' institutions and countries and how far you have read into one small file in the folder the baked audio goes to. The file is made only when that folder is already there or a path is entered above. The phone app reads it and shows them beside each paper. Zotero's API knows none of these, so without this file the phone cannot show them. No titles and no abstracts go in it.",
  "입력칸에 넣기": "Put in the input box",
  "입력칸이 닫혀 있어 넣지 못했습니다. 입력 내용은 그대로 남아 있습니다.": "The input box is closed, so nothing was put in. The input is still kept.",
  "입력한 값이 너무 깁니다. 짧게 줄여서 다시 저장하세요.": "That value is too long. Shorten it and save again.",

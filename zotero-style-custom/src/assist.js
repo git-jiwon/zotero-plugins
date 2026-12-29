@@ -105,6 +105,16 @@ function installAdvice(kind,Z){const pair=ADVICE[kind];return pair?withCommand(p
  function providerOf(response){
   try{const value=String(response&&response.getResponseHeader&&response.getResponseHeader('x-bridge-provider')||'').trim().toLowerCase();return value==='codex'||value==='claude'?value:null;}catch(_){return null;}
  }
+ /* The reader's own folder. PathUtils.homeDir is not there in every Gecko the plugin runs on (Zotero 9 and 10 have
+    none), so the directory service's "Home" is asked next, then $HOME. */
+ function homeFolder(paths,services=null){
+  if(!paths)return '';
+  let home='';try{home=paths.homeDir||'';}catch(_){}
+  const S=services||(typeof Services!=='undefined'?Services:null);
+  if(!home){try{const C=typeof Ci!=='undefined'?Ci:(typeof Components!=='undefined'?Components.interfaces:null);if(S&&C)home=S.dirsvc.get('Home',C.nsIFile).path||'';}catch(_){}}
+  if(!home){try{home=S?.env?.get?.('HOME')||S?.env?.get?.('USERPROFILE')||'';}catch(_){}}
+  return home;
+ }
  function create({Zotero,runtime,timers=null,io=null,paths=null}){
   let active=true;const jobs=new Set();
   const timer=timers||{set:(fn,ms)=>setTimeout(fn,ms),clear:id=>clearTimeout(id)};
@@ -114,13 +124,7 @@ function installAdvice(kind,Z){const pair=ADVICE[kind];return pair?withCommand(p
   const pathTools=()=>paths||runtime.paths||(typeof PathUtils!=='undefined'?PathUtils:null);
   const explicitEndpoint=()=>String(runtime.pref('aiEndpoint','')||'').trim();
   function bridgePath(){
-   const p=pathTools();if(!p)return null;
-   /* PathUtils.homeDir is not there in every Gecko the plugin runs on (Zotero 9 measured: the bridge was
-      never found), so the directory service's "Home" is the fallback, then $HOME. */
-   let home=null;try{home=p.homeDir;}catch(_){}
-   if(!home){try{const S=runtime.Services||(typeof Services!=='undefined'?Services:null),C=typeof Ci!=='undefined'?Ci:(typeof Components!=='undefined'?Components.interfaces:null);if(S&&C)home=S.dirsvc.get('Home',C.nsIFile).path;}catch(_){}}
-   if(!home){try{const S=runtime.Services||(typeof Services!=='undefined'?Services:null);home=S?.env?.get?.('HOME')||S?.env?.get?.('USERPROFILE')||null;}catch(_){}}
-   if(!home)return null;
+   const p=pathTools(),home=homeFolder(p,runtime.Services);if(!home)return null;
    /* macOS keeps its Application Support folder. On Windows and Linux the bridge lives in the home folder
       (~/.style-custom-bridge, see bridge/ai-bridge.mjs supportDir), the one place both sides agree on. */
    let mac=true;try{if(Zotero&&(Zotero.isWin===true||Zotero.isLinux===true||Zotero.isMac===false))mac=false;}catch(_){}
@@ -442,5 +446,5 @@ Do not invent findings; where the abstracts are silent, say so. Preserve numbers
   async function bridge(){const config=await detectBridge();return config?{port:config.port,token:config.token,base:`http://127.0.0.1:${config.port}`}:null;}
   return {run,chat,paperSummary,translateParagraphs,available,status,local,chatgptModels,bridgeInfo,refresh,cancel,stop,bridge,installCommand:()=>installCommand(Zotero),installAdvice:kind=>installAdvice(kind,Zotero),isWindows:()=>isWindows(Zotero),setupHere:()=>setupHere(Zotero)};
  }
- const api={create,endpoint,bridgeConfig,bridgeChoice,chatgptModelsOf,versionAtLeast,BRIDGE_LABEL,installCommand,installAdvice,isWindows,setupHere,ADVICE,BRIDGE_FEATURES_FROM,BRIDGE_MODELS_FROM,BRIDGE_OWN_LEVEL_FROM,BRIDGE_LATEST,EFFORTS,MAX_IMAGE_CHARS};root.CustomStyleAssist=api;if(typeof module!=='undefined'&&module.exports)module.exports=api;
+ const api={create,homeFolder,endpoint,bridgeConfig,bridgeChoice,chatgptModelsOf,versionAtLeast,BRIDGE_LABEL,installCommand,installAdvice,isWindows,setupHere,ADVICE,BRIDGE_FEATURES_FROM,BRIDGE_MODELS_FROM,BRIDGE_OWN_LEVEL_FROM,BRIDGE_LATEST,EFFORTS,MAX_IMAGE_CHARS};root.CustomStyleAssist=api;if(typeof module!=='undefined'&&module.exports)module.exports=api;
 })(globalThis);

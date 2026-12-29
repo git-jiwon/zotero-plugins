@@ -1245,7 +1245,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         return [...this.fileFormats(kinds.filter(k=>k.kind==='article')).map(([label,list])=>`${label}×${list.length}`),of('supplementary')?`SI×${of('supplementary')}`:"",
           of('duplicate')?`중복×${of('duplicate')}`:"",of('foreign')?`다른논문×${of('foreign')}`:"",of('unknown')?`미확인×${of('unknown')}`:""]
           .filter(Boolean).join(" · ");}
-      if (key === "annotationCount")return String((item.getAttachments?.()||[]).reduce((n,id)=>n+(this.Z.Items.get(id)?.deleted?0:(this.Z.Items.get(id)?.getAnnotations?.()||[]).filter(annotation=>!annotation.deleted).length),0));
+      if (key === "annotationCount")return String((item.getAttachments?.()||[]).reduce((n,id)=>n+this.annotationsOf(this.Z.Items.get(id)).length,0));
       if (key.startsWith('field-'))return String(item.getField(key.slice(6))||'');
       return item.getTags().map(t => t.tag).filter(t => !/^\/(unread|reading|done)$/.test(t) && !/^style-custom:/.test(t) && !/^[★⭐]+$/.test(t)).join(" · ");
     } catch (error) { this.Z.logError(error); return ""; }
@@ -1314,6 +1314,12 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     }
     return [...groups].sort((a, b) => (b[0] === 'PDF') - (a[0] === 'PDF'));
   }
+  // The annotations of one attachment. A web link has none, and Zotero throws when it is asked for them.
+  annotationsOf(attachment) {
+    if (!attachment || attachment.deleted || typeof attachment.getAnnotations !== 'function') return [];
+    if (typeof attachment.isFileAttachment === 'function' && !attachment.isFileAttachment()) return [];
+    return (attachment.getAnnotations() || []).filter(annotation => !annotation.deleted);
+  }
   attachmentKinds(item) {
     const kinds = [];
     const read = this.fileVerdicts();
@@ -1351,6 +1357,12 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     } catch (error) { return ''; }
   }
 
+  // A stored file of a library whose files are synced: Zotero downloads it when it is opened.
+  awaitsDownload(attachment) {
+    try { return !!attachment?.isStoredFileAttachment?.() && !!this.Z.Sync?.Storage?.Local?.getEnabledForLibrary?.(attachment.libraryID); }
+    catch (_) { return false; }
+  }
+
   // Everything the scan found that the user can act on, gathered once so the
   // panel can list it. Detection with nowhere to go is half a feature.
   async attachmentFindings(libraryID) {
@@ -1361,13 +1373,14 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       if (!this.isRegular(item)) continue;
       const all = this.attachmentKinds(item);
       // A link whose file is gone is not a file: the paper cannot be read from it,
-      // and downloading is not the fix, relinking is.
+      // and downloading is not the fix, relinking is. A file Zotero keeps online and
+      // has not brought to this computer yet is a file: opening it downloads it.
       const kinds = [];
       for (const kind of all) {
         const attachment = this.Z.Items.get(Number(kind.id));
         let exists = true;
         try { if (typeof attachment?.fileExists === 'function') exists = !!(await attachment.fileExists()); } catch (_) { exists = true; }
-        if (exists) { kinds.push(kind); continue; }
+        if (exists || this.awaitsDownload(attachment)) { kinds.push(kind); continue; }
         let path = '';
         try { path = String(attachment.getFilePath?.() || attachment.attachmentPath || ''); } catch (_) { path = String(attachment?.attachmentPath || ''); }
         found.broken.push({id: String(item.id), title: field(item, 'title'), year: field(item, 'date').slice(0, 4),
@@ -1537,7 +1550,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     const attachments=(item.getAttachments?.()||[]).join(',');
     if(held&&this.itemObserver!=null&&held.attachments===attachments)return held.pages;
     const signature=[];
-    for(const id of item.getAttachments?.()||[]){const attachment=this.Z.Items.get(id);if(!attachment||attachment.deleted)continue;const list=attachment.getAnnotations?.()||[];let latest='';for(const a of list)if(String(a.dateModified||'')>latest)latest=String(a.dateModified);signature.push(id+':'+list.length+':'+latest);}
+    for(const id of item.getAttachments?.()||[]){const attachment=this.Z.Items.get(id);if(!attachment||attachment.deleted)continue;const list=this.annotationsOf(attachment);let latest='';for(const a of list)if(String(a.dateModified||'')>latest)latest=String(a.dateModified);signature.push(id+':'+list.length+':'+latest);}
     const key=signature.join('|');
     if(held&&held.key===key){held.attachments=attachments;return held.pages;}
     const pages=this.annotationPagesOf(item);
@@ -1548,9 +1561,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   annotationPagesOf(item) {
     const pages=new Map();
     for(const id of item.getAttachments?.()||[]) {
-      const attachment=this.Z.Items.get(id);if(!attachment||attachment.deleted)continue;
-      for(const annotation of attachment.getAnnotations?.()||[]) {
-        if(annotation.deleted)continue;
+      for(const annotation of this.annotationsOf(this.Z.Items.get(id))) {
         let position;try{position=JSON.parse(annotation.annotationPosition);}catch(_){continue;}
         if(!Number.isSafeInteger(position.pageIndex)||position.pageIndex<0)continue;
         const indexes=[position.pageIndex];if(Array.isArray(position.nextPageRects)&&position.nextPageRects.length&&Number.isSafeInteger(position.pageIndex+1))indexes.push(position.pageIndex+1);
@@ -8046,15 +8057,19 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     if (this.factsAt && now - this.factsAt < 60000) return;
     this.factsAt = now;
     Promise.resolve().then(async () => {
+      const io = this.io || (typeof IOUtils !== 'undefined' ? IOUtils : null);
+      const paths = this.paths || (typeof PathUtils !== 'undefined' ? PathUtils : null);
+      if (!io || !paths || !io.writeUTF8) return;
+      /* Only where the reader already keeps the audio, or in the folder the setting names: a folder in
+         somebody's Dropbox or OneDrive is not made for a phone nobody uses. */
+      const folder = await this.audioFolder();
+      if (!folder) return;
+      let named = ''; try { named = String(this.getSetting?.('audioFolder') || '').trim(); } catch (_) {}
+      if (!named && !(await io.exists(folder))) return;
       if (typeof snapshot === 'function') snapshot = snapshot();
       const reading = await this.readingFacts(snapshot && snapshot.items);
       const facts = this.factTools.libraryFacts({...snapshot, reading}, {inkOf: name => this.journalInk(name)});
       if (!Object.keys(facts.papers).length) return;
-      const folder = await this.audioFolder();
-      if (!folder) return;
-      const io = this.io || (typeof IOUtils !== 'undefined' ? IOUtils : null);
-      const paths = this.paths || (typeof PathUtils !== 'undefined' ? PathUtils : null);
-      if (!io || !paths || !io.writeUTF8) return;
       await io.makeDirectory(folder, {ignoreExisting: true}).catch(() => {});
       await io.writeUTF8(paths.join(folder, 'library.json'), JSON.stringify(facts));
     }).catch(error => { this.factsAt = 0; this.Z.logError?.(error); });
@@ -8156,9 +8171,9 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     if (asked) return asked;
     const paths = this.paths || (typeof PathUtils !== 'undefined' ? PathUtils : null);
     const io = this.io || (typeof IOUtils !== 'undefined' ? IOUtils : null);
-    let home = '';
-    try { home = paths && paths.homeDir ? paths.homeDir : ''; } catch (ignored) {}
-    if (!home || !paths) return '';
+    const Assist = typeof CustomStyleAssist !== 'undefined' ? CustomStyleAssist : require('./assist.js');
+    const home = Assist.homeFolder(paths, this.Services);
+    if (!home) return '';
     let mac = true, oneDrive = '';
     try { if (this.Z.isWin === true || this.Z.isLinux === true || this.Z.isMac === false) mac = false; } catch (ignored) {}
     if (!mac) { try { const S = this.Services || globalThis.Services; oneDrive = String(S?.env?.get?.('OneDrive') || ''); } catch (ignored) {} }
@@ -8173,6 +8188,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     }
     return paths.join(home, 'Music', '논문 음성');
   }
+  // Whether a list shows a place of the library yet: Zotero 10 keeps every row selected on the left (collectionTreeRows), Zotero 9 the one.
+  showsPlace(view) { return Array.isArray(view?.collectionTreeRows) ? view.collectionTreeRows.length > 0 : !!view?.collectionTreeRow; }
   /* The rows of these papers alone, drawn again where they stand. */
   async refreshRows(items) {
     this.bumpState();
@@ -8180,7 +8197,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       let closed = true; try { closed = win.closed; } catch (_) { closed = true; }
       if (closed) continue;
       const view = win.ZoteroPane?.itemsView;
-      if (view?.collectionTreeRow) {
+      if (this.showsPlace(view)) {
         if (typeof view.invalidateRowCache === 'function' && typeof view.getRowIndexByID === 'function' && typeof view.tree?.invalidateRow === 'function') {
           view.invalidateRowCache(items.map(item => item.id));
           for (const item of items) { const row = view.getRowIndexByID(item.id); if (Number.isInteger(row)) view.tree.invalidateRow(row); }
@@ -8199,7 +8216,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         state.refreshing = true;
         try {
           const view = win.ZoteroPane?.itemsView;
-          if (view?.collectionTreeRow && !this.repaintView(view)) await view.refreshAndMaintainSelection();
+          if (this.showsPlace(view) && !this.repaintView(view)) await view.refreshAndMaintainSelection();
           state.workbench?.refreshReading?.();
         }
         finally { state.refreshing = false; }
