@@ -27,6 +27,7 @@ const textWith=(root,words)=>texts(root).find(t=>t.data.includes(words));
 class Span{
  constructor(a,i,b,j,rects){Object.assign(this,{startContainer:a,startOffset:i,endContainer:b,endOffset:j});this.rects=rects||[{left:40,right:160,top:200,bottom:216,width:120,height:16}];}
  setStart(n,i){this.startContainer=n;this.startOffset=i;}setEnd(n,i){this.endContainer=n;this.endOffset=i;}
+ selectNodeContents(n){this.setStart(n,0);this.setEnd(n,n.childNodes.length);}collapse(start){if(start)this.setEnd(this.startContainer,this.startOffset);else this.setStart(this.endContainer,this.endOffset);}
  getClientRects(){return this.rects;}
  intersectsNode(n){return n.contains(this.startContainer)||n.contains(this.endContainer);}
  toString(){const all=[],doc=this.startContainer.ownerDocument,walk=n=>{for(const c of n.childNodes)c.nodeType===3?all.push(c):walk(c);};walk(doc.body);
@@ -161,6 +162,13 @@ test('a line\'s key runs it and closes the menu; copy stays a moment to say it i
  const input=f.doc.querySelector('.sc-ra-input');let back=0;input.focus=()=>back++;
  f.focus(input);f.fire(p,'pointerdown');f.select();f.focus(null);f.fire(p,'mouseup');await settle();assert.equal(back,1);
  f.focus(input);f.fire(p,'pointerdown');f.select(from(first,'fast'));f.focus(null);f.fire(p,'mouseup');await settle();assert.equal(back,1);assert.ok(f.menu());f.texts.close(f.session);
+ // The caret with it, where it was among the words typed: Firefox gives an editable box the keyboard with the caret before the first letter.
+ const words=input.firstChild,caret=()=>{const r=f.sel.getRangeAt(0);return [r.startContainer,r.startOffset,r.endOffset];};
+ input.focus=()=>{f.focus(input);f.select(new Span(words,0,words,0));};
+ f.focus(input);f.select(new Span(words,4,words,4));f.fire(p,'pointerdown');f.select();f.focus(null);f.fire(p,'mouseup');await settle();assert.equal(f.active(),input);assert.deepEqual(caret(),[words,4,4]);
+ f.fire(p,'contextmenu',{button:2});assert.equal(f.active(),f.menu());f.select();f.texts.close(f.session);assert.equal(f.active(),input);assert.deepEqual(caret(),[words,4,4]);
+ // Nothing known of where it was: after the last word.
+ f.focus(input);f.select();f.fire(p,'pointerdown');f.focus(null);f.fire(p,'mouseup');await settle();assert.deepEqual(caret(),[input,1,1]);
  f.fire(f.doc.querySelector('#elsewhere p'),'pointerdown');assert.deepEqual(key('a',{ctrlKey:true}),[false,false]);
 });
 

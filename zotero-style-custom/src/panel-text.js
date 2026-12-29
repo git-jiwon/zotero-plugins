@@ -137,16 +137,33 @@
    return text?{text,block,ranges,around:aroundOf(ranges[0])}:null;
   }
   function clear(session){try{const sel=selectionOf(session.doc);if(sel&&selected(session,ANY))sel.removeAllRanges();}catch(error){log(error);}}
+  /* Where the caret stands in the question box, an editable <div>: Firefox puts it before the first letter of one that is
+     given the keyboard again. A text field keeps its own. */
+  function caretIn(doc,box){
+   try{
+    const sel=box&&tagOf(box)==='DIV'&&selectionOf(doc),r=sel&&sel.rangeCount?sel.getRangeAt(0):null;
+    return r&&box.contains(r.startContainer)&&box.contains(r.endContainer)?[r.startContainer,r.startOffset,r.endContainer,r.endOffset]:null;
+   }catch(_){return null;}
+  }
+  // The keyboard back to a box, with the caret where it was: after the last word when that place is gone.
+  function focusBox(doc,box,caret=null){
+   try{
+    box.focus({preventScroll:true});if(tagOf(box)!=='DIV')return;
+    const sel=selectionOf(doc),r=doc.createRange();
+    if(caret&&box.contains(caret[0])&&box.contains(caret[2])){r.setStart(caret[0],caret[1]);r.setEnd(caret[2],caret[3]);}else{r.selectNodeContents(box);r.collapse(false);}
+    sel.removeAllRanges();sel.addRange(r);
+   }catch(_){}
+  }
 
   /* ---- the menu ------------------------------------------------------------------ */
   const isOpen=session=>{const st=states.get(session);return !!(st&&st.menu);};
   function close(session,{drop=false}={}){
    const st=states.get(session);if(!st)return;
    if(st.menu){
-    const back=st.back,active=session.doc.activeElement,inside=!!active&&st.menu.contains(active);
+    const back=st.back,caret=st.backCaret,active=session.doc.activeElement,inside=!!active&&st.menu.contains(active);
     try{st.menu.remove();}catch(_){}
-    st.menu=null;st.keys=[];st.at=null;st.back=null;
-    if(inside&&back&&back.isConnected)try{back.focus({preventScroll:true});}catch(_){}
+    st.menu=null;st.keys=[];st.at=null;st.back=st.backCaret=null;
+    if(inside&&back&&back.isConnected)focusBox(session.doc,back,caret);
    }
    if(drop)clear(session);
   }
@@ -190,7 +207,7 @@
    (doc.body||doc.documentElement).appendChild(menu);
    // Opened with the right button while a text box has the focus: the menu's keys would be typed into it.
    const active=doc.activeElement;
-   if(active&&near(active,BOX))try{menu.setAttribute('tabindex','-1');menu.focus({preventScroll:true});st.back=active;}catch(error){log(error);}
+   if(active&&near(active,BOX))try{st.backCaret=caretIn(doc,active);menu.setAttribute('tabindex','-1');menu.focus({preventScroll:true});st.back=active;}catch(error){log(error);}
    st.menu=menu;st.at=at;st.ranges=source.ranges||null;st.block=source.block;place(session,st);
    return true;
   }
@@ -207,21 +224,23 @@
      Zotero stopped every press here. */
   function giveBack(press){
    const had=press.had,doc=press.block.ownerDocument;
-   if(had&&had!==doc.body&&had!==doc.activeElement&&had.isConnected)try{had.focus({preventScroll:true});}catch(_){}
+   if(!had||had===doc.body||had===doc.activeElement||!had.isConnected)return;
+   if(near(had,BOX)===had)focusBox(doc,had,press.caret);else try{had.focus({preventScroll:true});}catch(_){}
   }
   // The left button; with Ctrl on a Mac it is the right one.
   const primary=event=>!event.button&&!(event.ctrlKey&&ctx.isMac());
   function attach(session){
-   const doc=session.doc,win=doc.defaultView,st={menu:null,at:null,keys:[],ranges:null,block:null,back:null,press:null,last:null};
+   const doc=session.doc,win=doc.defaultView,st={menu:null,at:null,keys:[],ranges:null,block:null,back:null,backCaret:null,press:null,last:null};
    states.set(session,st);
    const on=(target,type,fn,capture)=>ctx.on(session,target,type,event=>{try{return fn(event);}catch(error){log(error);}},capture);
    on(doc,'pointerdown',event=>{
     if(st.menu&&!near(event.target,'.sc-tm'))close(session);
     const block=near(event.target,ANY),free=block&&!near(event.target,PRESSED)&&!near(block,PICKING);
     if(!near(event.target,'.sc-tm'))st.last=free?block:null;
+    const had=doc.activeElement,caret=caretIn(doc,had);
     // What was selected goes with the press, as on the page: pressed inside it, a drag would carry the words away.
     if(primary(event)&&!event.shiftKey&&!near(event.target,'.sc-tm,'+PRESSED))clear(session);
-    st.press=free&&primary(event)?{block,at:Date.now(),had:doc.activeElement}:null;
+    st.press=free&&primary(event)?{block,at:Date.now(),had,caret}:null;
    },true);
    // On its way up, after everything of the panel's own and before Zotero's listener on the window.
    on(doc,'pointerdown',event=>{if(st.press&&primary(event))event.stopPropagation();},false);
@@ -313,7 +332,7 @@
    }catch(error){log(error);}
    return out;
   }
-  return {attach,detach,release,open,close,isOpen,key,selected,holding,keep,done};
+  return {attach,detach,release,open,close,isOpen,key,selected,holding,keep,done,focusBox};
  }
  const api={create,textOf,wordsOf,TEXT,PLAIN};
  root.CustomStylePanelText=api;if(typeof module!=='undefined'&&module.exports)module.exports=api;

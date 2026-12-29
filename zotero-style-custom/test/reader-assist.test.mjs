@@ -8055,6 +8055,127 @@ test('closed while an answer is written, the conversation keeps what had come an
  assert.equal(k.sessionOf().data.chat[1].streaming,undefined);assert.match(talkList(k).textContent,/stopped partway/);assert.ok(talkList(k).querySelector('.sc-ra-msg-actions'));k.stop();
 });
 
+// The first words of an answer, and then the connection is gone.
+const breaksOff=words=>options=>{
+ const listeners={},xhr={readyState:3,responseText:'',getResponseHeader:()=>'text/event-stream',addEventListener:(n,fn)=>(listeners[n]||=[]).push(fn)};
+ options.requestObserver(xhr);xhr.responseText+='data: '+JSON.stringify({choices:[{delta:{content:words}}]})+'\n\n';for(const fn of listeners.progress||[])fn();
+ return Promise.reject(Object.assign(new Error('network down'),{status:0}));
+};
+const RESTORE='Restore the previous answer';
+const SAID=['First?','One.','Second?','Two.','Third?','Three.'];
+
+test('until the new answer to a question put right is whole, the old question and answer are kept: under one that is stopped or breaks off a button brings them back, and a whole one keeps nothing of them',async()=>{
+ const f=fixture();await f.open();await talk(f,...THREE);
+ const saved=async()=>{await new Promise(r=>setTimeout(r,900));return JSON.parse(f.fileIO.files.get(f.folder+'1-ATT.state.json')).chat;};
+ const again=async(q,words,reply)=>{f.aiReplies.push(reply);typed(f,await putRight(f,q),words);f.press(f.byText('Send',fixCard(f)));await settle(60);};
+ // Stopped after its first words.
+ const hold={};await again('Second?','Second, better?',sse(['Two, ','better.'],{hold}));
+ assert.equal(f.byText(RESTORE,talkList(f)),undefined,'nothing to bring back while it is written');
+ f.press(f.byText('Stop',askBar(f)));await settle(40);
+ assert.deepEqual(stands(f).map(s=>s.trim()),['First?','One.','Second, better?','Two,','Third?','Three.']);
+ const back=f.byText(RESTORE,talkList(f));assert.ok(back);assert.equal(back.closest('.sc-ra-msg'),talkList(f).querySelectorAll('.sc-ra-msg')[3],'under the answer that was cut');
+ assert.deepEqual(ReaderAssist.unmarkedButtons(f.panel()),[]);
+ f.press(back);await settle(12);assert.deepEqual(stands(f),SAID);assert.equal(f.byText(RESTORE,talkList(f)),undefined);
+ // Broken off by the network, and kept so with the paper.
+ await again('Second?','Second, better?',breaksOff('Two, '));
+ assert.deepEqual((await saved())[3].replaced.map(m=>m.content),['Second?','Two.']);
+ // Put right once more from there and cut again: what comes back is the last answer that was whole.
+ await again('Second, better?','Second, at last?',breaksOff('Well, '));
+ assert.deepEqual(stands(f).map(s=>s.trim()),['First?','One.','Second, at last?','Well,','Third?','Three.']);
+ f.press(f.byText(RESTORE,talkList(f)));await settle(12);assert.deepEqual(stands(f),SAID);
+ // A whole answer: the old one goes, from the file too. The next question is sent without what was replaced.
+ await again('Second?','Second, better?','Two, better.');
+ assert.deepEqual(stands(f),['First?','One.','Second, better?','Two, better.','Third?','Three.']);
+ assert.ok((await saved()).every(m=>!('replaced' in m)));
+ // An answer asked for the first time and cut has nothing before it.
+ f.aiReplies.push(breaksOff('Fo'));typeText(f,'Fourth?');f.press(f.byText('Send',askBar(f)));await settle(60);assert.equal(f.byText(RESTORE,talkList(f)),undefined);
+ f.stop();
+});
+
+test('the reader closed while a question put right is being answered: the button is there on the next opening; with nothing come yet the old answer stands there again',async()=>{
+ const f=fixture();await f.open();await talk(f,...THREE);
+ const hold={};f.aiReplies.push(sse(['One, ','better.'],{hold}));typed(f,await putRight(f,'First?'),'First, better?');f.press(f.byText('Send',fixCard(f)));await settle(40);
+ f.stop();await settle(12);
+ const g=fixture({io:f.fileIO});await g.open();await settle(10);
+ assert.deepEqual(stands(g).slice(0,2).map(s=>s.trim()),['First, better?','One,']);
+ g.press(g.byText(RESTORE,talkList(g)));await settle(12);assert.deepEqual(stands(g),SAID);g.stop();await settle(12);
+ // A state left by a Zotero that ended in the middle, before the first word.
+ const path=f.folder+'1-ATT.state.json',state=JSON.parse(f.fileIO.files.get(path)),old=state.chat.slice(2,4);
+ state.chat.splice(2,2,{role:'user',content:'Second, better?',at:5},{role:'assistant',content:'',streaming:true,at:6,replaced:old});f.fileIO.files.set(path,JSON.stringify(state));
+ const h=fixture({io:f.fileIO});await h.open();await settle(10);assert.deepEqual(stands(h),SAID);h.stop();
+});
+
+test('an entry of its own that stands under an answer stays there when the question over it is put right',async()=>{
+ const f=fixture();await f.open();await talk(f,...THREE.slice(0,2));
+ // As an older version sent a dictionary entry to the conversation: an answer with no question of its own.
+ f.sessionOf().data.chat.splice(2,0,{role:'assistant',content:'thumb: the part that grips',at:3});
+ f.aiReplies.push('One, better.');typed(f,await putRight(f,'First?'),'First, better?');f.press(f.byText('Send',fixCard(f)));await settle(40);
+ assert.deepEqual(stands(f),['First, better?','One, better.','thumb: the part that grips','Second?','Two.']);
+ f.stop();
+});
+
+test('a question typed and one put right both wait for the answer being written, each on a line of its own, and both are asked; either can be dropped, and a waiting one is taken back with its pencil',async()=>{
+ const f=fixture();await f.open();await talk(f,...THREE.slice(0,2));
+ const lines=()=>[...askBar(f).querySelectorAll('.sc-ra-queued')].filter(n=>!n.hidden).map(n=>n.textContent);
+ const fix=async(q,words)=>{typed(f,await putRight(f,q),words);f.press(f.byText('Send',fixCard(f)));await settle(12);};
+ const type=async words=>{typeText(f,words);f.press(f.byText('Send',askBar(f)));await settle(12);};
+ let hold=later(f);await type('Third?');
+ await type('A long fourth question?');await fix('First?','First, better?');await fix('Second?','Second, better?');
+ assert.deepEqual(lines(),['Next question: A long fourth question?','Next question: First, better?','Next question: Second, better?']);
+ assert.deepEqual(ReaderAssist.unmarkedButtons(askBar(f)),[]);assert.equal(inputOf(f).textContent,'');
+ // Put right once more before it was asked: its own words are in the box, and it takes its own place only.
+ let box=await putRight(f,'First?');assert.equal(box.textContent,'First, better?');assert.deepEqual(lines(),['Next question: A long fourth question?','Next question: Second, better?']);
+ typed(f,box,'First, at last?');f.press(f.byText('Send',fixCard(f)));await settle(12);
+ assert.deepEqual(lines(),['Next question: A long fourth question?','Next question: Second, better?','Next question: First, at last?']);
+ f.press([...askBar(f).querySelectorAll('.sc-ra-queued')][1].querySelector('button'));await settle();
+ assert.deepEqual(lines(),['Next question: A long fourth question?','Next question: First, at last?']);
+ f.aiReplies.push('Four.','One, at last.');hold.answer('Three.');await settle(80);
+ assert.deepEqual(stands(f),['First, at last?','One, at last.','Second?','Two.','Third?','Three.','A long fourth question?','Four.']);assert.deepEqual(lines(),[]);
+ // Stop ends the answer and all that waits behind it.
+ hold=later(f);await type('Fifth?');await type('Sixth?');await fix('Second?','Second, once more?');assert.equal(lines().length,2);
+ const asked=aiBodies(f).length;f.press(f.byText('Stop',askBar(f)));await settle(30);assert.deepEqual(lines(),[]);assert.equal(aiBodies(f).length,asked);
+ f.stop();
+});
+
+test('a question put right goes from the page it was asked from, wherever the reader is now; a waiting one from the page it was sent from',async()=>{
+ const f=fixture();await f.open();
+ const to=n=>{f.reader._internalReader._state.primaryViewStats.pageIndex=n-1;},pages=()=>aiBodies(f).map(b=>(/The reader is looking at page (\d+)/.exec(b.messages[0].content)||[])[1]);
+ to(2);f.aiReplies.push('A bar chart (p. 2).');f.press([...askBar(f).querySelectorAll('.sc-ra-chip')].find(b=>/current figure/.test(b.textContent)));await settle(30);
+ const quick=PC.quickPrompt('figure',I18N.t).question;
+ to(4);f.aiReplies.push('In short (p. 2).');typed(f,await putRight(f,quick),quick+' In three lines.');f.press(f.byText('Send',fixCard(f)));await settle(30);
+ assert.deepEqual(pages(),['2','2']);
+ // Typed on page 3 while an answer is written, and asked when the reader is on page 1.
+ const hold=later(f);to(4);typeText(f,'What is here?');f.press(f.byText('Send',askBar(f)));await settle(20);
+ to(3);typeText(f,'And here?');f.press(f.byText('Send',askBar(f)));await settle(12);to(1);
+ f.aiReplies.push('A table.');hold.answer('A plot.');await settle(40);
+ assert.deepEqual(pages(),['2','2','4','3']);
+ assert.deepEqual(f.sessionOf().data.chat.filter(m=>m.role==='user').map(m=>m.went.page),[2,4,3]);
+ f.stop();
+});
+
+test('words of an answer explained in the card are of that answer still when the kept explanation is opened again',async()=>{
+ const f=fixture();await f.open();await talk(f,['Why M7?','Variant M7 keeps 80 percent (Results, p. 4). A rigid thumb domain holds it together.']);
+ await selectWords(f,talkList(f).querySelector('.sc-ra-msg-assistant .sc-ra-md'),'rigid thumb domain');
+ f.aiReplies.push('A part that does not bend.');f.press(menuLine(f,'explain'));await settle(30);
+ const card=()=>f.doc.querySelector('.sc-ra-inline');
+ f.press(card().querySelector('.sc-ra-inline-head [aria-label^="Close"]'));await settle(10);
+ f.press(f.panel().querySelector('[data-tab="explain"]'));await settle(20);f.press(f.byText('Ask a follow-up',f.panel()));await settle(20);
+ f.aiReplies.push('The template.');typed(f,card().querySelector('[contenteditable="true"]'),'What does it hold?');f.press(card().querySelector('.sc-ra-send'));await settle(30);
+ const asked=aiBodies(f).slice(1).map(b=>/SELECTED PASSAGE[^\n]*/.exec(b.messages[0].content)[0]);
+ assert.equal(asked.length,2);assert.equal(asked[1],asked[0]);assert.match(asked[0],/in an earlier answer/);
+ f.stop();
+});
+
+test('Ctrl+C in the menu of a whole answer copies that answer, with nothing selected',async()=>{
+ const f=fixture();await f.open();await talk(f,['Why M7?','A rigid thumb domain holds it together.']);
+ const md=talkList(f).querySelector('.sc-ra-msg-assistant .sc-ra-md');
+ md.dispatchEvent(Object.assign(new f.win.Event('contextmenu',{bubbles:true,cancelable:true}),{button:2,clientX:300,clientY:260}));await settle(6);
+ assert.ok(menuLine(f,'copy'));
+ const key=Object.assign(new f.win.Event('keydown',{bubbles:true,cancelable:true}),{key:'ㅊ',code:'KeyC',ctrlKey:true});f.doc.body.dispatchEvent(key);await settle(12);
+ assert.equal(key.defaultPrevented,true);assert.equal(f.copied.at(-1),'A rigid thumb domain holds it together.');assert.match(menuLine(f,'copy').textContent,/Copied/);
+ f.stop();
+});
+
 test('a dictionary entry or an infographic sent to the conversation comes under a question that names it, so the question before it can be put right or deleted alone',async()=>{
  const f=fixture();await f.open();await talk(f,['Why M7?','The rigid thumb domain holds the template (Results, p. 4).']);
  await selectWords(f,talkList(f).querySelector('.sc-ra-msg-assistant .sc-ra-md'),'thumb');

@@ -294,7 +294,7 @@ Answer with ONLY a JSON array, no code fence and no other text, in exactly this 
  }
 
  /* ---- explanations kept with the paper ----------------------------------------
-    A record: {id, kind, page, text, position, top, thread:[{role, content, auto, kind, by, model, source, at}], at}. */
+    A record: {id, kind, page, text, from, position, top, thread:[{role, content, auto, kind, by, model, source, at}], at}. */
  const EXPLAIN_MAX=150,EXPLAIN_TURN=12000;
  const turnOf=m=>({role:m.role==='user'?'user':'assistant',content:String(m.content||'').slice(0,EXPLAIN_TURN),auto:m.auto?true:undefined,kind:m.kind||undefined,by:m.by||undefined,model:m.model||undefined,source:m.source||undefined,at:Number(m.at)||undefined,
   // An infographic keeps its card, so the 설명 tab opens it again as a card (read again by infographic.js parse).
@@ -310,7 +310,8 @@ Answer with ONLY a JSON array, no code fence and no other text, in exactly this 
   const fig=String(kind)==='figure'&&figure?figure:null;
   return {id:String(id||''),kind:String(kind||'explain'),page:Number(source&&source.page)||0,text:passage&&passage.text?String(passage.text).slice(0,4000):'',position,top:image?Number(image.top)||0:undefined,
    label:fig&&clean(fig.label)?clean(fig.label).slice(0,80):undefined,figureKind:fig?(['figure','table','equation'].includes(fig.kind)?fig.kind:'figure'):undefined,
-   color:passage&&passage.color||undefined,sortIndex:passage&&passage.sortIndex||undefined,thread:turns.slice(-24),at:Number(at)||0};
+   // Words of the panel (an answer, the summary) stand on no page of the paper: `from` says where they were.
+   from:passage&&passage.from||undefined,color:passage&&passage.color||undefined,sortIndex:passage&&passage.sortIndex||undefined,thread:turns.slice(-24),at:Number(at)||0};
  }
  /* The list with this record in it, newest first; one record per id, and no more than `max`. */
  function keepExplanation(list,record,{max=EXPLAIN_MAX}={}){
