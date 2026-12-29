@@ -3,9 +3,9 @@
     "zotelier@git-jiwon.github.io": {
       "updates": [
         {
-          "version": "0.61.3",
-          "update_link": "https://github.com/git-jiwon/zotero-plugins/releases/download/zotelier-v0.61.3/zotelier-0.61.3.xpi",
-          "update_hash": "sha256:6f362221c7011ec5ced88877262165e7062ebf8310aa623096725f7f5f594392",
+          "version": "0.61.4",
+          "update_link": "https://github.com/git-jiwon/zotero-plugins/releases/download/zotelier-v0.61.4/zotelier-0.61.4.xpi",
+          "update_hash": "sha256:dff51869953e65ccc5b829b5b663d42f5ea18da8f9d026a861f8af2c6918931f",
           "applications": {
             "zotero": {
               "strict_min_version": "9.0",
