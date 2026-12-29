@@ -989,6 +989,8 @@ const LETTER_RUN = ['a-z', 'A-Z'].map(x => panelRun(`[${x}](?![\\p{L}\\p{N}])`))
 const IN_BRACKETS = new RegExp(`${BRACKET_RUN}(?:\\s*${PANEL_JOIN}?\\s*${BRACKET_RUN})*`, 'gu');
 const WITH_SIGN = new RegExp(`(?<![\\p{L}\\p{N}(\uff08])(${LETTER_RUN})\\s*([,\uff0c\u3001:\uff1a)\uff09.])(?=\\s*[^\\s,.;:)\\]\u3001\uff0c])`, 'gu');
 const BARE_LETTER = new RegExp(`(?<![\\p{L}\\p{N}(\uff08])(${LETTER_RUN})\\s+(?=[^\\sa-z,.;:)\\]\u3001\uff0c&-])`, 'gu');
+// Letters before a comma begin a list ("(a), (c)"); what else stands in brackets there ("(at 20 °C), (c)") does not.
+const LISTED = new RegExp(`${BRACKET_RUN}\\s*[,\uff0c\u3001\u00b7]\\s*$`, 'u');
 const ONE_BRACKET = new RegExp(BRACKET_RUN, 'gu'), ONLY_JOIN = new RegExp(`^\\s*${PANEL_JOIN}\\s*$`);
 const LABEL_HEAD = '^\\s*(?:(?:[Ss]upplementa(?:ry|l)|SUPPLEMENTA(?:RY|L)|[Ee]xtended\\s+[Dd]ata|[Ss]ource\\s+[Dd]ata)\\s+)?[\\p{L}.]{1,14}\\s*\\.?\\s*(?:S\\s*)?(?:\\d+(?:[.\\-\u2013]\\d+)*|[IVX]+)[A-Za-z]?\\s*[|.:\uff1a\uff5c)\\]\u2013\u2014-]*\\s*';
 const CAPTION_HEAD = new RegExp(LABEL_HEAD, 'u'), ONLY_HEAD = new RegExp(LABEL_HEAD + '$', 'u');
@@ -1005,13 +1007,18 @@ function runLetters(run) {
   return letters.filter(x => (x !== x.toLowerCase()) === upper);
 }
 /* The runs of letters in brackets: {at, to}. Two brackets with no sign between them are one run when their letters go on in
-   order and the second closes nothing: "(a) (b) Two spheres" names a and b, "(b) (a)의 확대도" names b and says what it shows of a. */
+   order: "(a) (b) Two spheres" names a and b, "(b) (a)의 확대도" names b and says what it shows of a. "(b) (c)의 확대도" can say
+   either: it is about b alone when c has words of its own elsewhere in the caption, and those are not the end of a list
+   ("(a), (c) 모두 같다"). "(b) (c)는" is always about the two. */
 function* bracketRuns(text) {
+  const apart = (letters, from) => [...text.matchAll(ONE_BRACKET)].some(m => m.index !== from
+    && runLetters(m[0]).some(letter => letters.includes(letter)) && panelBefore(text, m.index) > 1 && !LISTED.test(text.slice(0, m.index)) && panelBegins(text, m.index + m[0].length, panelBefore(text, m.index)) && !PARTICLE.test(text.slice(m.index + m[0].length)));
   for (const m of text.matchAll(IN_BRACKETS)) {
     let at = m.index, to = at, last = '';
     for (const one of m[0].matchAll(ONE_BRACKET)) {
       const from = m.index + one.index, end = from + one[0].length, letters = runLetters(one[0]);
-      if (to > at && !text.slice(to, from).trim() && (PARTICLE.test(text.slice(end)) || !letters.length || letterCode(letters[0]) <= letterCode(last || '`'))) { yield {at, to}; at = from; }
+      const goesOn = letters.length > 0 && letterCode(letters[0]) > letterCode(last || '`'), rest = text.slice(end);
+      if (to > at && !text.slice(to, from).trim() && (!goesOn || (PARTICLE.test(rest) && !/^[은는]/.test(rest) && apart(letters, from)))) { yield {at, to}; at = from; }
       to = end;
       if (letters.length) last = letters[letters.length - 1];
     }

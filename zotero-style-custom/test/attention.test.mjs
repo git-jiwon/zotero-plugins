@@ -123,7 +123,7 @@ test('concern and corrected statuses', async () => {
   assert.equal((await make([['api.crossref.org', body('withdrawal')]]).tools.issues('10.1/x')).summary.status, 'retracted');
 });
 
-test('issue TTLs: 30 days clean, 7 days flagged, 24h on failure, force refreshes', async () => {
+test('issue TTLs: 30 days clean, 7 days flagged, 24h on a refusal, force refreshes', async () => {
   const day = 86400000;
   const clean = make([['api.crossref.org', json(crossrefClean)], ['europepmc', json({resultList: {result: []}})], ['api.openalex.org', json({is_retracted: false})]]);
   await clean.tools.issues('10.1/clean');
@@ -145,7 +145,7 @@ test('issue TTLs: 30 days clean, 7 days flagged, 24h on failure, force refreshes
   assert.equal((await flagged.tools.issues(WAKEFIELD, {force: true})).cached, false);
   assert.ok(flagged.log.length > m);
 
-  const down = make([['api.crossref.org', json(null, 500)], ['europepmc', json(null, 500)], ['openalex', json(null, 500)]]);
+  const down = make([['api.crossref.org', json(null, 403)], ['europepmc', json(null, 403)], ['openalex', json(null, 403)]]);
   await down.tools.issues('10.1/x');
   const k = down.log.length;
   down.advance(23 * 3600000);
@@ -154,6 +154,26 @@ test('issue TTLs: 30 days clean, 7 days flagged, 24h on failure, force refreshes
   down.advance(2 * 3600000);
   await down.tools.issues('10.1/x');
   assert.ok(down.log.length > k);
+});
+
+test('a service that was in trouble for a moment is asked again ten minutes later: a retraction is not "unknown" for a day', async () => {
+  for (const trouble of [() => json(null, 503), () => json(null, 429), () => { throw new Error('Request timed out'); }, () => { throw new Error('NetworkError'); }]) {
+    let up = false;
+    const gone = json({message: {DOI: '10.1/x', title: ['x'], 'updated-by': [{type: 'retraction', label: 'Retraction', DOI: '10.1/n', updated: parts(2026, 1, 1)}]}});
+    const {tools, advance, log} = make([['api.crossref.org', () => up ? gone : trouble()], ['europepmc', json({resultList: {result: []}})]], {openAlexHeld: () => true});
+    assert.equal((await tools.issues('10.1/x')).summary.status, 'unknown');
+    up = true; const n = log.length; advance(9 * 60000);
+    assert.equal((await tools.issues('10.1/x')).cached, true); assert.equal(log.length, n, 'a page drawn again does not ask again');
+    advance(2 * 60000);
+    assert.equal((await tools.issues('10.1/x')).summary.status, 'retracted');
+  }
+  // What was known stays, and is asked again as soon.
+  let up = true;
+  const {tools, advance} = make([['api.crossref.org', () => json(up ? crossrefClean : null, up ? 200 : 503)], ['europepmc', () => json(up ? {resultList: {result: []}} : null, up ? 200 : 503)]], {openAlexHeld: () => true});
+  await tools.issues('10.1/clean'); up = false; advance(31 * 86400000);
+  assert.deepEqual((({summary, stale}) => [summary.status, stale])(await tools.issues('10.1/clean')), ['clean', true]);
+  up = true; advance(11 * 60000);
+  assert.equal((await tools.issues('10.1/clean')).cached, false);
 });
 
 test('a forced refresh that learns nothing keeps the earlier answer', async () => {
@@ -232,6 +252,38 @@ test('landing URL: HEAD refused falls back to GET; no landing skips Hacker News'
   assert.equal(out.landing, '');
   assert.ok(!b.log.some(r => r.url.includes('hn.algolia')));
   assert.equal(out.bluesky.count, 24);
+});
+
+test('landing URL: one that could not be asked for just now is no answer about Hacker News, and is asked for again in ten minutes', async () => {
+  let away = true;
+  const {tools, log, advance} = make([['https://doi.org/', () => away ? json(null, 503) : json(null, 200, landing)], ...reactionRoutes]);
+  const out = await tools.reactions(alpha, []);
+  assert.deepEqual(out.failed, ['landing']); assert.equal(out.allFailed, false); assert.equal(out.bluesky.count, 24);
+  assert.ok(!log.some(r => r.url.includes('hn.algolia')));
+  // Asked for again by the reader while the address is still left alone: the same.
+  assert.deepEqual((await make([['https://doi.org/', json(null, 503)], ...reactionRoutes]).tools.reactions(alpha, [], {force: true})).failed, ['landing']);
+  away = false; advance(10 * 60_000);
+  const later = await tools.reactions(alpha, []);
+  assert.equal(later.cached, false); assert.deepEqual(later.failed, []); assert.equal(later.hackerNews.count, 1);
+  // A page that lets nobody but a reader in stays that way: what the others said is kept its three days.
+  const shut = make([['https://doi.org/', json(null, 403)], ...reactionRoutes]);
+  assert.deepEqual((await shut.tools.reactions(alpha, [])).failed, []);
+  shut.advance(2 * 86400000); assert.equal((await shut.tools.reactions(alpha, [])).cached, true);
+});
+
+test('landing URL: a page that stays away is asked for again after ten minutes, and from then on once a day', async () => {
+  let away = true;
+  const {tools, log, advance} = make([['https://doi.org/', () => away ? json(null, 503) : json(null, 200, landing)], ...reactionRoutes]);
+  const look = async () => { const before = log.length, out = await tools.reactions(alpha, []); assert.equal(out.bluesky.count, 24); assert.deepEqual(out.failed, away ? ['landing'] : []); return log.length > before; };
+  assert.equal(await look(), true); advance(10 * 60_000); assert.equal(await look(), true);
+  for (let day = 0; day < 3; day++) {
+    for (let hour = 0; hour < 23; hour++) { advance(3600_000); assert.equal(await look(), false, `day ${day}, hour ${hour}`); }
+    advance(3600_000); assert.equal(await look(), true);
+  }
+  away = false; advance(24 * 3600_000); assert.equal(await look(), true, 'back again');
+  // With everything away there is no answer at all, and the page is one of those named.
+  const none = await make([['https://doi.org/', json(null, 503)], ['api.bsky.app', json(null, 503)], ['wikipedia.org', json(null, 503)]]).tools.reactions(alpha, []);
+  assert.equal(none.allFailed, true); assert.deepEqual(none.failed.sort(), ['Bluesky', 'Wikipedia', 'landing']);
 });
 
 test('reactions: partial failure is reported and cached for 24h; total failure is flagged', async () => {

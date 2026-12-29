@@ -233,8 +233,11 @@
      if(!place||have.has(place.pageIndex+'|'+text)){skipped++;continue;}
      const cat=PS.categoryOf(pick.cat),key=newKey();if(!key)throw own('이 Zotero에서는 주석을 만들 수 없습니다.');
      const comment=t(cat.label)+' · '+t('자동 하이라이트');
-     await api.saveFromJSON(attachment,{key,type:'highlight',color:cat.color,comment,text,pageLabel:pageLabelOf(session,place.pageIndex),sortIndex:place.sortIndex,position:{pageIndex:place.pageIndex,rects:place.rects}});
-     keys[key]={cat:cat.id,comment,at:Date.now()};have.add(place.pageIndex+'|'+text);made++;counts[cat.id]=(counts[cat.id]||0)+1;
+     // Written down before it is drawn: when the reader is closed meanwhile, it can still be taken back on the next opening.
+     keys[key]={cat:cat.id,comment,at:Date.now()};saveSoon(session);
+     try{await api.saveFromJSON(attachment,{key,type:'highlight',color:cat.color,comment,text,pageLabel:pageLabelOf(session,place.pageIndex),sortIndex:place.sortIndex,position:{pageIndex:place.pageIndex,rects:place.rects}});}
+     catch(error){delete keys[key];saveSoon(session);throw error;}
+     have.add(place.pageIndex+'|'+text);made++;counts[cat.id]=(counts[cat.id]||0)+1;
      if(made%4===0)autoSay(session,T('하이라이트를 표시하는 중… {0}/{1}',made,picks.length));
     }
     session.data.hl.last={at:Date.now(),made,by:answeredBy()||undefined,model:frozen.model,truncated:input.truncated||undefined};
@@ -242,7 +245,6 @@
     const parts=PS.CATEGORIES.filter(c=>counts[c.id]).map(c=>t(c.label)+' '+counts[c.id]).join(' · ');
     autoSay(session,(made?T('하이라이트 {0}개를 표시했습니다.',made)+(parts?' ('+parts+')':''):t('새로 표시한 문장이 없습니다.'))+(skipped?' '+T('이미 표시돼 있거나 위치를 알 수 없는 {0}개는 건너뛰었습니다.',skipped):'')+(input.truncated?' '+t('긴 논문이라 일부 문장만 보냈습니다.'):'')+(token.cancelled?' '+t('중간에 중지했습니다.'):''));
    }catch(error){
-    if(made)saveSoon(session);
     if(isCancel(error,token))autoSay(session,made?T('중지했습니다. 그때까지 {0}개를 표시했습니다.',made):t('중지했습니다.'));
     else if(error&&error.code==='reloaded')autoSay(session,made?T('파일이 다시 열려 멈췄습니다. 그때까지 {0}개를 표시했습니다.',made):t('파일이 다시 열려 하이라이트를 멈췄습니다. 다시 눌러 주세요.'),true);
     else{log(error);autoSay(session,describe(error),true);}
@@ -897,7 +899,7 @@
   function languageChanged(session){try{if(session.study&&session.study.brief)renderBrief(session);}catch(error){log(error);}}
   function destroy(session){
    const st=session.study;if(!st)return;
-   try{if(st.note&&st.note.timer!==null){cancel(session,st.note.timer);st.note.timer=null;const data=noteData(session),text=noteText(session).slice(0,NOTE_LIMIT);if(session.loaded&&text!==String(data.text||'')){data.text=text;data.at=Date.now();}}}catch(_){}
+   try{if(st.note&&st.note.timer!==null){cancel(session,st.note.timer);st.note.timer=null;const data=noteData(session),text=noteText(session).slice(0,NOTE_LIMIT);if(session.loaded&&text!==String(data.text||'')){data.text=text;data.at=Date.now();saveSoon(session);}}}catch(_){}
    for(const part of [st.marks,st.quiz,st.brief&&st.brief.tldr,st.brief&&st.brief.keys])try{part&&part.token&&part.token.cancel();}catch(_){}
   }
   // A row of the AI tab opened with nothing in it (reader-assist.js pressRow): made now. True when it was started.

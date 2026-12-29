@@ -124,7 +124,7 @@
         set("updateLastResult", JSON.stringify({
           status: result.status, at: result.at, version,
           latest: result.entry ? result.entry.version : undefined,
-          message: result.message, busy: result.busy
+          message: result.message, busy: result.busy, unasked: result.unasked
         }));
         state.last = result;
         return result;
@@ -135,22 +135,30 @@
 
     /* Once soon after start-up, then daily while Zotero stays open. The first
        delay keeps the check off the start-up path; a check made within the
-       last few hours is not repeated at every launch. When the list could not be
-       read, or a new version was found while the plugin was busy, it is made again
-       half an hour later. */
+       last few hours is not repeated at every launch. When a new version was found
+       while the plugin was busy, or the list could not be read, it is made again
+       half an hour later; a list that still cannot be read then, after twice as long
+       each time, up to a day. */
     function start({ delayMs = 45000, intervalMs = DAY, minGapMs = 6 * 60 * 60 * 1000, retryMs = 30 * 60 * 1000 } = {}) {
       stop();
       if (typeof setTimer !== "function") { log("no timer in this scope; updates are checked on request only"); return; }
+      let missed = 0;
       const tick = () => {
         state.timer = null;
         const lastAt = Date.parse(get("updateLastCheck", "") || "") || 0;
-        // A new version found while the plugin was busy is not left until
-        // tomorrow: it is tried again soon, and at the next launch.
-        const deferred = (lastResult() || {}).status === "deferred";
-        const due = deferred || !lastAt || now() - lastAt >= minGapMs;
+        // A new version found while the plugin was busy, or a list that could not
+        // be read, is not left until tomorrow: it is tried again soon, and at the
+        // next launch.
+        const was = lastResult() || {};
+        const due = was.status === "deferred" || was.unasked || !lastAt || now() - lastAt >= minGapMs;
         (due ? run({ reason: "timer" }) : Promise.resolve({ status: "recent" }))
           .catch(error => { log("update check failed: " + (error.message || error)); return {}; })
-          .then(result => { if (state.started) state.timer = setTimer(tick, result && (result.status === "deferred" || result.unasked) ? retryMs : intervalMs); });
+          .then(result => {
+            if (!state.started) return;
+            missed = result && result.unasked ? missed + 1 : 0;
+            state.timer = setTimer(tick, missed ? Math.min(intervalMs, retryMs * 2 ** (missed - 1))
+              : result && result.status === "deferred" ? retryMs : intervalMs);
+          });
       };
       state.started = true;
       state.timer = setTimer(tick, delayMs);

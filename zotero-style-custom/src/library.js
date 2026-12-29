@@ -13,7 +13,7 @@
       const item=await Z.Items.getAsync(n); if(!valid(item)) throw new Error('Item is unavailable'); return item;
     };
     const field = (item,key) => String(safe(()=>item.getField(key)));
-    const pause = () => Z.Promise?.delay ? Z.Promise.delay(0) : Promise.resolve();
+    const pause = (ms = 0) => Z.Promise?.delay ? Z.Promise.delay(ms) : Promise.resolve();
     const library = id => { const value=Z.Libraries.get(Number(id)); if(!value||value.libraryType==='feed') throw new Error('Library is unavailable');return value; };
     async function all(id=scope) {library(id);return (await Z.Items.getAll(Number(id),false,false)).filter(valid);}
     async function selected(ids,lookup=get) {
@@ -339,8 +339,36 @@
     /* A child note with a picture in it (an infographic). `write({image,quote})` gives the note's HTML: `image`
        is the <img> Zotero writes for a picture it keeps with a note, `quote` the highlight's words as Zotero quotes them,
        with the link back to their place in the PDF; either is '' where there is none. The picture is an attachment of the
-       note, so the note is saved with its words first, and a picture that cannot be kept (a group library that takes no
-       files) takes no words with it. Returns {id, picture}: whether the picture is in the note. */
+       note, so the note is saved with its words first, and a picture that cannot be kept takes no words with it.
+       Returns {id, picture}: whether the picture is in the note. */
+    // Zotero puts a picture into a group that takes no files without a word, and that group then no longer syncs.
+    const takesFiles=item=>safe(()=>Z.Libraries.get(item.libraryID).filesEditable,true)!==false;
+    /* The note may be open already, and what is typed into it is worth more than its pictures: its editor would show the
+       text given here in place of its own. The editor saves a second after the last key. A save of its own that waits for the
+       database goes in front of ours (the pause lets it begin), and so does what is not saved yet, asked for now; what is
+       typed while ours waits is seen in the editor itself: its text is no longer the one it had. Once its own save has been
+       asked for, it no longer says that something was typed, so one that is still opening is waited for, three seconds at most. */
+    async function keepPictures(note,words,html) {
+      const editors=()=>safe(()=>Array.from(Z.Notes._editorInstances),[]).filter(editor=>safe(()=>editor.itemID)===note.id);
+      const shows=(editor,changed=false)=>safe(()=>{const data=editor._iframeWindow.wrappedJSObject.getDataSync(changed);return data?String(data.html):null;},null);
+      await pause();
+      for(let i=0;i<60&&editors().some(editor=>shows(editor)===null);i++)await pause(50);
+      const before=new Map();for(const editor of editors()){safe(()=>editor.saveSync());before.set(editor,shows(editor));}
+      // One opened since then, or not open yet, has nothing to be compared with: it says itself whether something is typed.
+      const typed=()=>editors().some(editor=>typeof before.get(editor)==='string'?shows(editor)!==before.get(editor):shows(editor,true)!==null);
+      let ours=false;
+      try{
+        await Z.DB.executeTransaction(async()=>{
+          guard([note]);
+          if(note.getNote()!==words||typed())throw new Error('The note was edited while its pictures were being kept');
+          ours=true;note.setNote(html);await note.save();
+        });
+      }catch(error){
+        // The note goes back to its words, and not while a save of the editor's is under way.
+        if(ours)try{await Z.DB.executeTransaction(async()=>{await note.reload?.(['note'],true);});}catch(cleanup){Z.logError?.(cleanup);}
+        throw error;
+      }
+    }
     async function createPictureNote(parentID,write,{blob=null,width=0,height=0,annotation=null}={}) {
       let quote='',cited='';
       try{
@@ -358,22 +386,24 @@
       let kept=null;
       try{
         const note=await get(id);guard([note]);
+        if(!takesFiles(note))return {id,picture:false};
+        const words=note.getNote();
         // Outside mutate(): it runs a transaction of its own, which would wait for ours for good.
         kept=await Z.Attachments.importEmbeddedImage({blob,parentItemID:note.id});
         const size=width>0&&height>0?` width="${Math.round(width)}" height="${Math.round(height)}"`:'';
-        await mutate([note],()=>{note.setNote(page(`<img alt="" data-attachment-key="${escape(kept.key)}"${size}/>`));return note.save();});
+        await keepPictures(note,words,page(`<img alt="" data-attachment-key="${escape(kept.key)}"${size}/>`));
         return {id,picture:true};
       }catch(error){
         Z.logError?.(error);
-        // Nothing half done is left: the note goes back to its words, and a picture it does not show is taken away.
-        if(kept)try{const note=await get(id);await note.reload?.(['note'],true);await kept.eraseTx?.();}catch(cleanup){Z.logError?.(cleanup);}
+        // Nothing half done is left: a picture the note does not show is taken away.
+        if(kept)try{await kept.eraseTx?.();}catch(cleanup){Z.logError?.(cleanup);}
         return {id,picture:false};
       }
     }
     /* Zotero's unsaved note says its pictures in its text (data:image/…), and a note with a few of them is longer than Zotero syncs.
        Each is kept the way Zotero keeps a note's pictures: an attachment of the note, which the text names. The words are saved
-       first, so a picture that cannot be kept (a group library that takes no files) takes no words with it; Zotero's own words for
-       a picture that is not there stand in its place. */
+       first, so a picture that cannot be kept takes no words with it; Zotero's own words for a picture that is not there stand in
+       its place. */
     const PICTURE=/<img\b[^>]*?\ssrc="data:(image\/[a-z0-9.+-]+);base64,([a-z0-9+/=]+)"[^>]*>/gi;
     const noPicture=()=>{const key='annotation-image-not-available',said=String(safe(()=>Z.getString(key)));return said===key?'':escape(said);};
     async function saveNote(note,parents) {
@@ -381,7 +411,8 @@
       if(!found.length||typeof Z.Attachments?.importEmbeddedImage!=='function'){await mutate(parents,()=>note.save());return String(note.id);}
       const page=kept=>{let n=0;return html.replace(PICTURE,tag=>{const picture=kept[n++];return picture?tag.replace(/\ssrc="[^"]*"/i,` data-attachment-key="${escape(picture.key)}"`).replace(/\sclass="[^"]*"/i,''):noPicture();});};
       note.setNote(page([]));await mutate(parents,()=>note.save());
-      const kept=[];
+      if(!takesFiles(note))return String(note.id);
+      const kept=[],words=note.getNote();
       try{
         guard([note]);
         for(const {type,data} of found){
@@ -390,11 +421,11 @@
           try{picture=await Z.Attachments.importEmbeddedImage({blob:new Blob([Uint8Array.from(atob(data),c=>c.charCodeAt(0))],{type}),parentItemID:note.id});}catch(error){Z.logError?.(error);}
           kept.push(picture);
         }
-        if(kept.some(Boolean))await mutate([note],()=>{note.setNote(page(kept));return note.save();});
+        if(kept.some(Boolean))await keepPictures(note,words,page(kept));
       }catch(error){
         Z.logError?.(error);
-        // Nothing half done is left: the note goes back to its words, and a picture it does not show is taken away.
-        try{await note.reload?.(['note'],true);for(const picture of kept)await picture?.eraseTx?.();}catch(cleanup){Z.logError?.(cleanup);}
+        // Nothing half done is left: a picture the note does not show is taken away.
+        for(const picture of kept)try{await picture?.eraseTx?.();}catch(cleanup){Z.logError?.(cleanup);}
       }
       return String(note.id);
     }

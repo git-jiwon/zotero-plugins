@@ -1698,7 +1698,7 @@ test('the waiting question can be dropped, and it is never sent',async()=>{
  f.stop();
 });
 
-test('Stop ends the answer and the question waiting behind it, and is never where Send is',async()=>{
+test('Stop ends the answer and holds back the question waiting behind it, and is never where Send is',async()=>{
  const f=fixture();await f.open();
  f.aiReplies.push(options=>new Promise(r=>{options.cancellerReceiver(()=>r({status:0,response:null}));}));
  const send=f.byText('Send'),stop=chatStop(f);
@@ -1713,9 +1713,17 @@ test('Stop ends the answer and the question waiting behind it, and is never wher
  assert.equal(chatStop(f).hidden,false);
  typeText(f,'Waiting one');f.press(f.byText('Send'));await settle(10);
  assert.match(f.panel().querySelector('.sc-ra-queued').textContent,/Waiting one/);
+ const head=()=>f.panel().querySelector('.sc-ra-status').textContent;
+ assert.equal(head(),'It will be sent as soon as the answer finishes.');
  f.press(chatStop(f));await settle(30);
  assert.equal(f.requests.filter(r=>r.body).length,1,'nothing was sent after Stop');
- assert.equal(f.panel().querySelector('.sc-ra-queued').hidden,true,'the waiting question went with it');
+ assert.equal(head(),'','and the panel no longer says that it will be');
+ const row=f.panel().querySelector('.sc-ra-queued');
+ assert.equal(row.hidden,false,'what was typed is still there');assert.equal(row.querySelector('.sc-ra-queued-text').textContent,'Not sent: Waiting one');
+ assert.equal(inputOf(f).textContent,'First?','and so is the question that was stopped, in the box');
+ f.aiReplies.push('An answer.');f.press(f.byText('Send now',row));await settle(30);
+ assert.equal(f.requests.filter(r=>r.body).at(-1).body.messages.at(-1).content,'Waiting one');
+ assert.equal(row.hidden,true);assert.equal(inputOf(f).textContent,'First?');
  f.stop();
 });
 
@@ -3388,6 +3396,23 @@ test('핵심 문장 표시하기 sends the body once as numbered sentences and m
  await goTab(f,'comments');assert.deepEqual(keysIn(paneOf(f,'comments')),['KEY00002'],'and it is a comment now');
  assert.deepEqual(ReaderAssist.unmarkedButtons(f.panel()),[]);
  f.stop();
+});
+
+test('the reader closed while the automatic highlights are being drawn: each one that is in the PDF can be taken back on the next opening; one Zotero refuses is not counted',async()=>{
+ const f=fixture({structured:longPaper()});await f.open();await goTab(f,'marks');const a=withAnnotations(f),save=f.Z.Annotations.saveFromJSON;
+ // Zotero writes each in a transaction of its own.
+ f.Z.Annotations.saveFromJSON=async(...x)=>{await wait(20);return save(...x);};
+ f.aiReplies.push('1 new\n4 method\n7 result');f.press(f.byText('Highlight key sentences',paneOf(f,'marks')));
+ for(let i=0;i<200&&a.saved.length<2;i++)await wait(4);
+ f.stop();await wait(80);assert.ok(a.saved.length>=2);
+ const file=()=>JSON.parse(f.fileIO.files.get(f.folder+'1-ATT.state.json')).hl.keys;assert.deepEqual(Object.keys(file()),a.saved.map(x=>x.key));
+ const g=fixture({io:f.fileIO,structured:longPaper()});await g.open();await goTab(g,'marks');const pane=paneOf(g,'marks'),clear=pane.querySelector('.sc-st-auto button[data-writes="library"]');
+ assert.equal(clear.hidden,false);assert.equal(clear.textContent.trim(),'Clear '+a.saved.length+' automatic highlights');
+ const b=withAnnotations(g,a.store),own=g.Z.Annotations.saveFromJSON;let n=0;g.Z.DataObjectUtilities={generateKey:()=>'NEW'+(++n)};
+ g.Z.Annotations.saveFromJSON=async(target,json)=>{if(json.key==='NEW2')throw Error('locked');return own(target,json);};
+ g.aiReplies.push('2 new\n5 method\n8 result');g.press(g.byText('Highlight key sentences',pane));await settle(80);
+ assert.deepEqual(b.saved.map(x=>x.key),['NEW1']);assert.deepEqual(Object.keys(g.sessionOf().data.hl.keys),[...a.saved.map(x=>x.key),'NEW1']);
+ g.stop();
 });
 
 test('only the chosen categories are asked for, the amount is the reader\'s, and both are remembered',async()=>{
@@ -8025,8 +8050,8 @@ test('the trash on the question being answered ends that answer, and what waited
  second.answer('Too late.');await settle(20);assert.deepEqual(stands(f),['First?','One.','Third?','Three.']);assert.equal(inputOf(f).textContent,'','its words are not put in the box');
  f.press(f.byText('Undo',undoLine(f)));await settle();
  assert.deepEqual(stands(f),['First?','One.','Second?','','Third?','Three.']);assert.ok(talkList(f).querySelectorAll('.sc-ra-msg-assistant')[1].querySelector('.sc-ra-error').textContent);
- // Such an answer is no turn of the conversation: the next question is sent without it.
- await talk(f,['Fourth?','Four.']);assert.deepEqual(words_(aiBodies(f).at(-1)),['u: First?','a: One.','u: Second?','u: Third?','a: Three.','u: Fourth?']);
+ // A question with no answer is no turn of the conversation: the next one is sent without it.
+ await talk(f,['Fourth?','Four.']);assert.deepEqual(words_(aiBodies(f).at(-1)),['u: First?','a: One.','u: Third?','a: Three.','u: Fourth?']);
  // A question put right that is deleted before anything came goes with what it was to replace, and comes back as it was.
  later(f);typed(f,await putRight(f,'First?'),'First, better?');f.press(f.byText('Send',fixCard(f)));await settle(20);
  await dropIt(f,'First, better?');await settle(20);assert.deepEqual(stands(f).slice(0,2),['Second?','']);assert.equal(fixCard(f),null);
@@ -8061,6 +8086,10 @@ const breaksOff=words=>options=>{
  options.requestObserver(xhr);xhr.responseText+='data: '+JSON.stringify({choices:[{delta:{content:words}}]})+'\n\n';for(const fn of listeners.progress||[])fn();
  return Promise.reject(Object.assign(new Error('network down'),{status:0}));
 };
+// The lines over the question box, a question put right and one typed, each sent.
+const line_=f=>({lines:()=>[...askBar(f).querySelectorAll('.sc-ra-queued')].filter(n=>!n.hidden).map(n=>n.querySelector('.sc-ra-queued-text').textContent),
+ fix:async(q,words)=>{typed(f,await putRight(f,q),words);f.press(f.byText('Send',fixCard(f)));await settle(12);},
+ type:async words=>{typeText(f,words);f.press(f.byText('Send',askBar(f)));await settle(12);}});
 const RESTORE='Restore the previous answer';
 const SAID=['First?','One.','Second?','Two.','Third?','Three.'];
 
@@ -8092,7 +8121,7 @@ test('until the new answer to a question put right is whole, the old question an
  f.stop();
 });
 
-test('the reader closed while a question put right is being answered: the button is there on the next opening; with nothing come yet the old answer stands there again',async()=>{
+test('the reader closed while a question put right is being answered: the button is there on the next opening; with nothing come yet the old answer stands there again, and the question put right at the end',async()=>{
  const f=fixture();await f.open();await talk(f,...THREE);
  const hold={};f.aiReplies.push(sse(['One, ','better.'],{hold}));typed(f,await putRight(f,'First?'),'First, better?');f.press(f.byText('Send',fixCard(f)));await settle(40);
  f.stop();await settle(12);
@@ -8102,7 +8131,7 @@ test('the reader closed while a question put right is being answered: the button
  // A state left by a Zotero that ended in the middle, before the first word.
  const path=f.folder+'1-ATT.state.json',state=JSON.parse(f.fileIO.files.get(path)),old=state.chat.slice(2,4);
  state.chat.splice(2,2,{role:'user',content:'Second, better?',at:5},{role:'assistant',content:'',streaming:true,at:6,replaced:old});f.fileIO.files.set(path,JSON.stringify(state));
- const h=fixture({io:f.fileIO});await h.open();await settle(10);assert.deepEqual(stands(h),SAID);h.stop();
+ const h=fixture({io:f.fileIO});await h.open();await settle(10);assert.deepEqual(stands(h),[...SAID,'Second, better?','']);h.stop();
 });
 
 test('an entry of its own that stands under an answer stays there when the question over it is put right',async()=>{
@@ -8116,9 +8145,7 @@ test('an entry of its own that stands under an answer stays there when the quest
 
 test('a question typed and one put right both wait for the answer being written, each on a line of its own, and both are asked; either can be dropped, and a waiting one is taken back with its pencil',async()=>{
  const f=fixture();await f.open();await talk(f,...THREE.slice(0,2));
- const lines=()=>[...askBar(f).querySelectorAll('.sc-ra-queued')].filter(n=>!n.hidden).map(n=>n.textContent);
- const fix=async(q,words)=>{typed(f,await putRight(f,q),words);f.press(f.byText('Send',fixCard(f)));await settle(12);};
- const type=async words=>{typeText(f,words);f.press(f.byText('Send',askBar(f)));await settle(12);};
+ const {lines,fix,type}=line_(f);
  let hold=later(f);await type('Third?');
  await type('A long fourth question?');await fix('First?','First, better?');await fix('Second?','Second, better?');
  assert.deepEqual(lines(),['Next question: A long fourth question?','Next question: First, better?','Next question: Second, better?']);
@@ -8131,10 +8158,271 @@ test('a question typed and one put right both wait for the answer being written,
  assert.deepEqual(lines(),['Next question: A long fourth question?','Next question: First, at last?']);
  f.aiReplies.push('Four.','One, at last.');hold.answer('Three.');await settle(80);
  assert.deepEqual(stands(f),['First, at last?','One, at last.','Second?','Two.','Third?','Three.','A long fourth question?','Four.']);assert.deepEqual(lines(),[]);
- // Stop ends the answer and all that waits behind it.
+ // Stop ends the answer, and what waits behind it is held back: each can be sent or dropped.
  hold=later(f);await type('Fifth?');await type('Sixth?');await fix('Second?','Second, once more?');assert.equal(lines().length,2);
- const asked=aiBodies(f).length;f.press(f.byText('Stop',askBar(f)));await settle(30);assert.deepEqual(lines(),[]);assert.equal(aiBodies(f).length,asked);
+ const asked=aiBodies(f).length;f.press(f.byText('Stop',askBar(f)));await settle(30);
+ assert.deepEqual(lines(),['Not sent: Sixth?','Not sent: Second, once more?']);assert.equal(aiBodies(f).length,asked);assert.equal(inputOf(f).textContent,'Fifth?');
+ assert.deepEqual(ReaderAssist.unmarkedButtons(askBar(f)),[]);
+ f.press(f.byText('Cancel the waiting question',askBar(f)));await settle();assert.deepEqual(lines(),['Not sent: Second, once more?']);
+ f.aiReplies.push('Two, once more.');f.press(f.byText('Send now',askBar(f)));await settle(40);
+ assert.deepEqual(stands(f).slice(2,4),['Second, once more?','Two, once more.']);assert.deepEqual(lines(),[]);
  f.stop();
+});
+
+test('when nothing comes of an answer, what waits behind it is not sent into the same failure: every question keeps its place on the lines, and they go out after the next answer that comes',async()=>{
+ const f=fixture();await f.open();const {lines,type}=line_(f),refused=()=>({status:500,response:{}});
+ const hold=later(f);await type('First?');await type('Second?');await type('Third?');
+ hold.fail();await settle(40);
+ assert.equal(aiBodies(f).length,1);assert.deepEqual(talked(f),[]);
+ assert.equal(inputOf(f).textContent,'First?');assert.deepEqual(lines(),['Not sent: Second?','Not sent: Third?']);
+ f.aiReplies.push('One.','Two.','Three.');f.press(f.byText('Send',askBar(f)));await settle(100);
+ assert.deepEqual(talked(f),SAID);assert.deepEqual(lines(),[]);
+ // A waiting one is refused while something else is typed: it stands first, in front of the one after it.
+ const next=later(f);await type('Fourth?');await type('Fifth?');await type('Sixth?');
+ f.aiReplies.push(refused);typeText(f,'Half a thought');next.answer('Four.');await settle(60);
+ assert.equal(inputOf(f).textContent,'Half a thought');assert.deepEqual(lines(),['Not sent: Fifth?','Not sent: Sixth?']);
+ // One is sent by hand, and the other follows it.
+ f.aiReplies.push('Six.','Five.');f.press(f.byText('Send now',[...askBar(f).querySelectorAll('.sc-ra-queued')][1]));await settle(80);
+ assert.deepEqual(talked(f).slice(-6),['Fourth?','Four.','Sixth?','Six.','Fifth?','Five.']);assert.deepEqual(lines(),[]);assert.equal(inputOf(f).textContent,'Half a thought');
+ // With nothing waiting, a question that failed while something else is typed has a line of its own too.
+ const last=later(f);typeText(f,'Seventh?');f.press(f.byText('Send',askBar(f)));await settle(12);typeText(f,'Another thought');last.fail();await settle(40);
+ assert.equal(inputOf(f).textContent,'Another thought');assert.deepEqual(lines(),['Not sent: Seventh?']);
+ f.stop();
+});
+
+test('questions put right that wait behind an answer are not lost when one of them fails: it opens again in its place, and the others stay on their lines',async()=>{
+ const f=fixture();await f.open();await talk(f,...THREE.slice(0,2));const {lines,fix,type}=line_(f);
+ const hold=later(f);await type('Third?');await fix('First?','First, better?');await fix('Second?','Second, better?');
+ f.aiReplies.push(()=>({status:500,response:{}}));hold.answer('Three.');await settle(60);
+ assert.deepEqual(stands(f),['[First, better?]','One.','Second?','Two.','Third?','Three.']);assert.deepEqual(lines(),['Not sent: Second, better?']);
+ f.aiReplies.push('One, better.','Two, better.');f.press(f.byText('Send',fixCard(f)));await settle(80);
+ assert.deepEqual(stands(f),['First, better?','One, better.','Second, better?','Two, better.','Third?','Three.']);assert.deepEqual(lines(),[]);
+ // Another question's box is open and the question box holds words: the one that failed waits on a line, and takes its place from there.
+ const slow=later(f);await fix('First, better?','First, at last?');typeText(f,'Half a thought');await putRight(f,'Third?');slow.fail();await settle(40);
+ assert.deepEqual(lines(),['Not sent: First, at last?']);assert.equal(inputOf(f).textContent,'Half a thought');
+ assert.ok([...askBar(f).querySelectorAll('.sc-ra-queued:not([hidden]) button')].every(b=>b.getAttribute('tabindex')==='-1'),'reached with the arrow keys, as the buttons beside it');
+ f.aiReplies.push('One, at last.');f.press(f.byText('Send now',askBar(f)));await settle(40);
+ assert.deepEqual(stands(f).slice(0,2),['First, at last?','One, at last.']);
+ f.stop();
+});
+
+test('a waiting question taken up with its pencil and left as it was waits again where it stood, and is asked at once when the answer it waited for has ended; the conversation cleared meanwhile asks nothing',async()=>{
+ const f=fixture();await f.open();await talk(f,...THREE.slice(0,2));const {lines,fix,type}=line_(f);
+ const esc=()=>fixCard(f).querySelector('.sc-ra-edit-box').dispatchEvent(Object.assign(new f.win.Event('keydown',{bubbles:true,cancelable:true}),{key:'Escape'}));
+ const both=['Next question: First, better?','Next question: Fourth?'];
+ let hold=later(f);await type('Third?');await fix('First?','First, better?');await type('Fourth?');assert.deepEqual(lines(),both);
+ await putRight(f,'First?');assert.deepEqual(lines(),both.slice(1));esc();await settle();assert.deepEqual(lines(),both);
+ // The pencil of another question lets go of it the same way.
+ await putRight(f,'First?');await putRight(f,'Second?');assert.deepEqual(lines(),both);f.press(f.byText('Cancel',fixCard(f)));await settle();
+ await putRight(f,'First?');f.aiReplies.push('Four.');hold.answer('Three.');await settle(60);
+ assert.deepEqual(stands(f),['[First, better?]','One.','Second?','Two.','Third?','Three.','Fourth?','Four.']);
+ f.aiReplies.push('One, better.');esc();await settle(40);
+ assert.deepEqual(stands(f),['First, better?','One, better.','Second?','Two.','Third?','Three.','Fourth?','Four.']);assert.deepEqual(lines(),[]);
+ hold=later(f);await type('Fifth?');await fix('Second?','Second, better?');await putRight(f,'Second?');hold.answer('Five.');await settle(40);
+ const asked=aiBodies(f).length;f.press(f.byText('Clear conversation'));await settle(30);
+ assert.equal(aiBodies(f).length,asked);assert.deepEqual(talked(f),[]);assert.deepEqual(lines(),[]);assert.equal(fixCard(f),null);
+ // Cleared while an answer is waited for, nothing is said of it either.
+ later(f);await type('Sixth?');f.press(f.byText('Clear conversation'));await settle(30);assert.deepEqual(talked(f),[]);assert.equal(f.sessionOf().ui.chatNote.textContent,'');
+ // Its place in the line: the one in front of it has gone out meanwhile, the one behind it waits.
+ await talk(f,THREE[0]);hold=later(f);await type('Run?');await type('A?');await fix('First?','First, better?');await type('C?');
+ await putRight(f,'First?');later(f);hold.answer('R.');await settle(40);assert.deepEqual(lines(),['Next question: C?']);
+ esc();await settle();assert.deepEqual(lines(),['Next question: First, better?','Next question: C?']);
+ f.stop();
+});
+
+test('the previous answer brought back while its question is open in the box: what is typed there stays, in the box of the question that came back',async()=>{
+ const f=fixture();await f.open();await talk(f,...THREE);
+ f.aiReplies.push(breaksOff('Two, '));typed(f,await putRight(f,'Second?'),'Second, better?');f.press(f.byText('Send',fixCard(f)));await settle(60);
+ typed(f,await putRight(f,'Second, better?'),'Second, at last?');
+ f.press(f.byText(RESTORE,talkList(f)));await settle(12);
+ assert.deepEqual(stands(f),['First?','One.','[Second, at last?]','Two.','Third?','Three.']);
+ f.aiReplies.push('Two, at last.');f.press(f.byText('Send',fixCard(f)));await settle(40);
+ assert.deepEqual(stands(f),['First?','One.','Second, at last?','Two, at last.','Third?','Three.']);
+ // What is in the box was waiting on its line: left as it is, it waits again, for the question that came back.
+ const {lines,type,fix}=line_(f);f.aiReplies.push(breaksOff('Three, '));await fix('Third?','Third, better?');await settle(40);
+ const hold=later(f);await type('Fourth?');await fix('Third, better?','Third, at last?');await putRight(f,'Third, better?');assert.deepEqual(lines(),[]);
+ f.press(f.byText(RESTORE,talkList(f)));await settle(12);assert.deepEqual(stands(f).slice(4),['[Third, at last?]','Three.','Fourth?','…']);
+ keyIn(f,fixCard(f).querySelector('.sc-ra-edit-box'),{key:'Escape'});await settle(12);
+ assert.deepEqual(stands(f).slice(4),['Third?','Three.','Fourth?','…']);assert.deepEqual(lines(),['Next question: Third, at last?']);
+ f.aiReplies.push('Three, at last.');hold.answer('Four.');await settle(60);
+ assert.deepEqual(stands(f).slice(4),['Third, at last?','Three, at last.','Fourth?','Four.']);assert.deepEqual(lines(),[]);
+ f.stop();
+});
+
+test('the reader closed with questions waiting: they stand in the conversation on the next opening, each saying that no answer came, and can be asked from there',async()=>{
+ const f=fixture();await f.open();await talk(f,...THREE.slice(0,1));const {type,fix}=line_(f);
+ later(f);await type('Second?');await type('Third?');await fix('First?','First, better?');
+ f.stop();await settle(12);
+ const g=fixture({io:f.fileIO});await g.open();await settle(10);
+ assert.deepEqual(stands(g),['First?','One.','Second?','','Third?','','First, better?','']);
+ assert.deepEqual([...talkList(g).querySelectorAll('.sc-ra-error')].map(n=>n.textContent),Array(3).fill('No answer came. Ask again.'));
+ g.aiReplies.push('Three.');await putRight(g,'Third?');g.press(g.byText('Send',fixCard(g)));await settle(40);
+ assert.deepEqual(stands(g),['First?','One.','Second?','','Third?','Three.','First, better?','']);
+ assert.deepEqual(words_(aiBodies(g)[0]),['u: First?','a: One.','u: Third?'],'what was not answered is not sent along');
+ g.stop();
+});
+
+test('the reader closed on questions put right: the one being asked anew, the one that waits and the one taken up in its box each stand at the end, and what they were to replace stays; one held back after a failure is kept too',async()=>{
+ const f=fixture();await f.open();await talk(f,...THREE.slice(0,2));const {lines,type,fix}=line_(f);
+ later(f);await fix('First?','First, better?');await type('Third?');await fix('Second?','Second, better?');await type('Fourth?');
+ await putRight(f,'Second?');assert.deepEqual(lines(),['Next question: Third?','Next question: Fourth?']);
+ f.stop();await settle(12);
+ const g=fixture({io:f.fileIO});await g.open();await settle(10);
+ const left=['First?','One.','Second?','Two.','First, better?','','Third?','','Second, better?','','Fourth?',''];
+ assert.deepEqual(stands(g),left);
+ const hold=later(g);await line_(g).type('Fifth?');await line_(g).type('Sixth?');hold.fail();await settle(40);assert.deepEqual(line_(g).lines(),['Not sent: Sixth?']);
+ g.stop();await settle(12);
+ const h=fixture({io:f.fileIO});await h.open();await settle(10);assert.deepEqual(stands(h),[...left,'Sixth?','']);
+ // Each is asked from where it stands.
+ h.aiReplies.push('Two, better.');await putRight(h,'Second, better?');h.press(h.byText('Send',fixCard(h)));await settle(40);
+ assert.deepEqual(stands(h).slice(8,10),['Second, better?','Two, better.']);assert.deepEqual(words_(aiBodies(h)[0]),['u: First?','a: One.','u: Second?','a: Two.','u: Second, better?']);
+ h.stop();
+});
+
+test('what was said before goes along as far as it was answered: an answer that broke off as far as it came, also in the card beside a selection',async()=>{
+ const f=fixture();await f.open();await talk(f,THREE[0]);const {type}=line_(f);
+ f.aiReplies.push(breaksOff('Two, '));await type('Second?');await settle(40);await talk(f,THREE[2]);
+ assert.deepEqual(words_(aiBodies(f).at(-1)).map(s=>s.trim()),['u: First?','a: One.','u: Second?','a: Two,','u: Third?']);
+ f.aiReplies.push('It is the headline result.');doKind(f,popupFor(f),'explain');await settle(40);
+ const ask=async(words,reply)=>{f.aiReplies.push(reply);typeInCard(f,words);f.press(cardOf(f).querySelector('.sc-ra-send'));await settle(50);};
+ await ask('Why 95 C?',breaksOff('PCR '));await ask('And 60 C?','Annealing.');
+ assert.deepEqual(words_(aiBodies(f).at(-1)).slice(1).map(s=>s.trim()),['a: It is the headline result.','u: Why 95 C?','a: PCR','u: And 60 C?']);
+ f.stop();
+});
+
+test('a question pressed again while it waits is asked once, while an answer is written and after a failure; the same words about another page are another question',async()=>{
+ const f=fixture();await f.open();const {lines,type}=line_(f),methods=PC.quickPrompt('methods',I18N.t).question,asked=()=>aiBodies(f).map(b=>String(b.messages.at(-1).content));
+ const chip=()=>[...askBar(f).querySelectorAll('.sc-ra-chip')].find(b=>/Methods/.test(b.textContent)),to=n=>{f.reader._internalReader._state.primaryViewStats.pageIndex=n-1;};
+ let hold=later(f);await type('One?');for(let i=0;i<3;i++){f.press(chip());await settle(5);}
+ assert.equal(lines().length,1);f.aiReplies.push('Methods.');hold.answer('A.');await settle(60);assert.deepEqual(asked(),['One?',methods]);
+ // Nobody answers, and it is pressed again and again over a question that is being typed.
+ typeText(f,'My own question?');for(let i=0;i<3;i++){f.aiReplies.push(()=>({status:500,response:{}}));f.press(chip());await settle(30);}
+ assert.equal(lines().length,1);assert.equal(inputOf(f).textContent,'My own question?');
+ f.aiReplies.push('Mine.','Methods again.');f.press(f.byText('Send',askBar(f)));await settle(80);
+ assert.deepEqual(asked().slice(-2),['My own question?',methods]);assert.deepEqual(lines(),[]);
+ to(2);hold=later(f);await type('Two?');await type('What is here?');await type('What is here?');to(4);await type('What is here?');
+ assert.deepEqual(lines(),Array(2).fill('Next question: What is here?'));
+ f.stop();
+});
+
+test('a question whose answer was stopped goes only when the reader sends it: the next answer sends what waits, and not that one; pressed again, it is asked, on one line all the while',async()=>{
+ const f=fixture();await f.open();const {lines,type,fix}=line_(f),methods=PC.quickPrompt('methods',I18N.t).question,asked=()=>aiBodies(f).map(b=>String(b.messages.at(-1).content));
+ const chip=()=>[...askBar(f).querySelectorAll('.sc-ra-chip')].find(b=>/Methods/.test(b.textContent)),stop=async()=>{f.press(chatStop(f));await settle(30);};
+ const stops=()=>f.aiReplies.push(options=>new Promise(r=>{options.cancellerReceiver(()=>r({status:0,response:null}));}));
+ // A quick one, pressed once more while it is answered.
+ stops();f.press(chip());await settle(12);f.press(chip());await settle(5);await type('Waiting?');await stop();
+ assert.deepEqual(lines(),['Not sent: '+methods,'Not sent: Waiting?']);
+ const hold=later(f);await type('One?');assert.deepEqual(lines(),['Not sent: '+methods,'Next question: Waiting?']);
+ f.aiReplies.push('W.');hold.answer('O.');await settle(60);
+ assert.deepEqual(asked(),[methods,'One?','Waiting?']);assert.deepEqual(lines(),['Not sent: '+methods]);
+ const next=later(f);await type('Two?');f.press(chip());await settle(5);assert.deepEqual(lines(),['Next question: '+methods]);
+ f.aiReplies.push('M.');next.answer('T.');await settle(60);assert.deepEqual(asked().slice(-2),['Two?',methods]);assert.deepEqual(lines(),[]);
+ // One typed, stopped with the next one half typed.
+ stops();await type('Three?');typeText(f,'Half a thought');await stop();assert.deepEqual(lines(),['Not sent: Three?']);
+ f.aiReplies.push('H.');f.press(f.byText('Send',askBar(f)));await settle(60);assert.equal(asked().at(-1),'Half a thought');assert.deepEqual(lines(),['Not sent: Three?']);
+ f.aiReplies.push('Three.');f.press(f.byText('Send now',askBar(f)));await settle(60);assert.equal(asked().at(-1),'Three?');assert.deepEqual(lines(),[]);
+ // One put right, stopped with the box of another open and the next one half typed.
+ stops();await fix('One?','One, better?');typeText(f,'Another thought');await putRight(f,'Two?');await stop();assert.deepEqual(lines(),['Not sent: One, better?']);
+ f.aiReplies.push('A.');f.press(f.byText('Send',askBar(f)));await settle(60);assert.equal(asked().at(-1),'Another thought');assert.deepEqual(lines(),['Not sent: One, better?']);
+ assert.deepEqual(stands(f).slice(0,2),['One?','O.']);f.aiReplies.push('O, better.');f.press(f.byText('Send now',askBar(f)));await settle(60);assert.deepEqual(stands(f).slice(0,2),['One, better?','O, better.']);
+ f.stop();
+});
+
+test('a passage asked about and not answered comes back with its passage; a quick question waits on its line with what it sends along',async()=>{
+ const f=fixture();await f.open();const {lines,type}=line_(f),refused=()=>({status:500,response:{}}),passageOf=b=>(/SELECTED PASSAGE[^\n]*\n"([^"]*)"/.exec(b.messages[0].content)||[])[1]||null;
+ const askPassage=()=>{const all=popupFor(f).flatMap(n=>[n,...n.querySelectorAll('*')]);f.press(all.find(n=>n.getAttribute&&n.getAttribute('data-tool')==='chat'));};
+ f.aiReplies.push(refused);askPassage();await settle(40);
+ const words=PC.quickPrompt('passage',I18N.t).question;assert.equal(inputOf(f).textContent,words);assert.equal(f.sessionOf().quote.text,M7.text);
+ f.aiReplies.push('It is the headline result.');f.press(f.byText('Send',askBar(f)));await settle(40);
+ assert.deepEqual(aiBodies(f).map(passageOf),[M7.text,M7.text]);assert.equal(f.sessionOf().quote,null);
+ // The one about the figure on this page: its words alone would be another question.
+ f.reader._internalReader._state.primaryViewStats.pageIndex=1;const page=b=>(/The reader is looking at page (\d+)/.exec(b.messages[0].content)||[])[1];
+ f.aiReplies.push(refused);f.press([...askBar(f).querySelectorAll('.sc-ra-chip')].find(b=>/current figure/.test(b.textContent)));await settle(40);
+ assert.equal(inputOf(f).textContent,'');assert.deepEqual(lines(),['Not sent: '+PC.quickPrompt('figure',I18N.t).question]);
+ f.reader._internalReader._state.primaryViewStats.pageIndex=3;f.aiReplies.push('A bar chart (p. 2).');f.press(f.byText('Send now',askBar(f)));await settle(40);
+ assert.deepEqual(aiBodies(f).slice(-2).map(page),['2','2']);assert.deepEqual(lines(),[]);
+ f.stop();
+});
+
+test('pages taken out of the file while a question waits: it is asked from the page the reader is on then, not from one that is another page now',async()=>{
+ const f=fixture();await f.open();const {type}=line_(f),st=f.core._state.primaryViewStats,page=()=>(/The reader is looking at page (\d+)/.exec(aiBodies(f).at(-1).messages[0].content)||[])[1];
+ st.pageIndex=7;const hold=later(f);await type('First?');f.press([...askBar(f).querySelectorAll('.sc-ra-chip')].find(b=>/current figure/.test(b.textContent)));await settle(5);await type('What is here?');
+ reloadFile(f);st.pageIndex=6;await f.sync();await settle(30);
+ const second=later(f);hold.answer('One.');await settle(40);assert.equal(page(),'7');f.aiReplies.push('A plot.');second.answer('A chart.');await settle(40);assert.equal(page(),'7');
+ f.stop();
+});
+
+test('pages taken out of the file while an exchange is out of the conversation: brought back, its question is asked from the page the reader is on then',async()=>{
+ const f=fixture();await f.open();const st=f.core._state.primaryViewStats,page=()=>(/The reader is looking at page (\d+)/.exec(aiBodies(f).at(-1).messages[0].content)||[])[1];
+ st.pageIndex=7;await talk(f,...THREE.slice(0,2));assert.equal(page(),'8');
+ // Deleted for a moment, and put back.
+ f.press(underQuestion(f,'First?').children[1]);await settle();reloadFile(f);st.pageIndex=6;await f.sync();await settle(30);
+ f.press(f.byText('Undo',undoLine(f)));await settle();assert.deepEqual(talked(f),['First?','One.','Second?','Two.']);
+ f.aiReplies.push('One, better.');typed(f,await putRight(f,'First?'),'First, better?');f.press(f.byText('Send',fixCard(f)));await settle(40);assert.equal(page(),'7');
+ // One with no answer (cut short by the trash, and put back), asked anew, and nothing comes now either: it gives its place back.
+ later(f);typeText(f,'Alone?');f.press(f.byText('Send',askBar(f)));await settle(20);await dropIt(f,'Alone?');await settle(20);f.press(f.byText('Undo',undoLine(f)));await settle();assert.equal(page(),'7');
+ const hold=later(f);typed(f,await putRight(f,'Alone?'),'Alone, better?');f.press(f.byText('Send',fixCard(f)));await settle(20);
+ reloadFile(f);st.pageIndex=4;await f.sync();await settle(30);hold.fail();await settle(40);
+ assert.ok(talked(f).includes('Alone?'));f.aiReplies.push('Now.');f.press(f.byText('Send',fixCard(f)));await settle(40);assert.equal(page(),'5');assert.ok(talked(f).includes('Now.'));
+ f.stop();
+});
+
+test('Select and delete with a waiting question taken up in its box asks nothing: it is back on its line, held back',async()=>{
+ const f=fixture();await f.open();await talk(f,...THREE.slice(0,2));const {lines,fix,type}=line_(f);
+ const hold=later(f);await type('Third?');await fix('First?','First, better?');await putRight(f,'First?');hold.answer('Three.');await settle(40);
+ const asked=aiBodies(f).length;f.press(f.byText('Select and delete',paneOf(f,'ask')));await settle(30);
+ assert.equal(aiBodies(f).length,asked);assert.equal(talkList(f).querySelectorAll('.sc-ra-selgroup').length,3);
+ f.press(f.byText('Cancel',askBar(f).querySelector('.sc-ra-selbar')));await settle(20);assert.equal(aiBodies(f).length,asked);assert.deepEqual(lines(),['Not sent: First, better?']);
+ f.stop();
+});
+
+test('the same paper in a second tab: closed without a change it writes nothing over what was done in the first; so does a tab closed before the saved work was read',async()=>{
+ const f=fixture();await f.open();const other=secondReader(f);other.itemID=11;f.service.sync(f.win,[f.reader,other],'t1');await settle(40);
+ await talk(f,...THREE);await wait(900);
+ const file=()=>JSON.parse(f.fileIO.files.get(f.folder+'1-ATT.state.json')).chat.map(m=>m.content);assert.deepEqual(file(),SAID);
+ f.service.sync(f.win,[f.reader],'t1');await settle(20);assert.deepEqual(file(),SAID);f.stop();await settle(12);assert.deepEqual(file(),SAID);
+ for(const after of [1,12,40]){
+  const io=memoryIO();for(const [k,v] of f.fileIO.files)io.files.set(k,v);
+  for(const k of ['exists','stat','readUTF8']){const real=io[k];io[k]=async(...a)=>{await wait(8);return real.apply(io,a);};}
+  const g=fixture({io});g.service.sync(g.win,[g.reader],'t1');await wait(after);g.service.sync(g.win,[],null);await wait(60);
+  assert.deepEqual(JSON.parse(io.files.get(f.folder+'1-ATT.state.json')).chat.map(m=>m.content),SAID,'closed after '+after+' ms');g.stop();
+ }
+});
+
+test('a Korean composition that commits after its question was refused leaves the question as it was given back',async()=>{
+ const f=fixture();await f.open();const input=inputOf(f),said='이 논문의 핵심은 무엇인가';
+ const fire=(node,type,props)=>{const e=new f.win.Event(type,{bubbles:true,cancelable:true});Object.assign(e,props||{});node.dispatchEvent(e);return e;};
+ fire(input,'compositionstart');input.textContent=said;f.aiReplies.push(()=>({status:500,response:{}}));fire(input,'keydown',{key:'Enter'});await settle(40);
+ assert.equal(input.textContent,said);input.textContent=said+'무엇인가';fire(input,'compositionend',{data:'무엇인가'});await settle(12);assert.equal(input.textContent,said);
+ f.aiReplies.push('It is the headline result.');doKind(f,popupFor(f),'explain');await settle(40);
+ const box=cardOf(f).querySelector('.sc-ra-input');
+ fire(box,'compositionstart');box.textContent=said;f.aiReplies.push(()=>({status:500,response:{}}));fire(box,'keydown',{key:'Enter'});await settle(40);
+ assert.equal(box.textContent,said);box.textContent=said+'무엇인가';fire(box,'compositionend',{data:'무엇인가'});await settle(12);assert.equal(box.textContent,said);
+ f.stop();
+});
+
+test('the same paper in a second tab: one whose own changes were saved long ago writes nothing over what was done in the other since; one that could not be saved is written at closing',async()=>{
+ const f=fixture();await f.open();const other=secondReader(f);other.itemID=11;f.service.sync(f.win,[f.reader,other],'t1');await settle(40);
+ const file=()=>JSON.parse(f.fileIO.files.get(f.folder+'1-ATT.state.json')).chat.map(m=>m.content),chip=()=>{f.press(paperOnly(f));f.press(paperOnly(f));};
+ // The second tab's own change, saved; then the first goes on.
+ const second=f.service.sessions().find(s=>s!==f.sessionOf());second.data.chat.push({role:'user',content:'Asked in the other?',at:1},{role:'assistant',content:'Yes.',at:2});second.ui.input.textContent='';
+ const win=second.doc.defaultView,line=second.ui.root.querySelector('.sc-ra-askbar .sc-ra-only');for(let i=0;i<2;i++)line.dispatchEvent(new win.Event('click',{bubbles:true}));
+ await wait(900);assert.deepEqual(file(),['Asked in the other?','Yes.']);
+ await talk(f,...THREE);await wait(900);assert.deepEqual(file(),SAID);
+ f.service.sync(f.win,[f.reader],'t1');await settle(20);assert.deepEqual(file(),SAID);
+ // A save that fails is no save: what was changed goes with the closing.
+ const write=f.fileIO.writeUTF8;f.fileIO.writeUTF8=async()=>{throw Error('disk is full');};await talk(f,['Fourth?','Four.']);await wait(900);assert.deepEqual(file(),SAID);
+ f.fileIO.writeUTF8=write;f.stop();await settle(12);assert.deepEqual(file(),[...SAID,'Fourth?','Four.']);
+});
+
+test('a tab closed while its work is being written writes it once more: that write may still fail',async()=>{
+ for(const [older,fails] of [[false,true],[true,true],[true,false]]){
+  const f=fixture();await f.open();if(older){await talk(f,...THREE);await wait(900);}
+  const write=f.fileIO.writeUTF8;let writes=0,under;f.fileIO.writeUTF8=async(...a)=>{if(!/state\.json$/.test(a[0]))return write.apply(f.fileIO,a);const first=!writes++;if(first){await new Promise(done=>{under=done;});if(fails)throw Error('the file is held by another program');}return write.apply(f.fileIO,a);};
+  await talk(f,['Fourth?','Four.']);await wait(900);assert.equal(writes,1);
+  f.stop();await settle(6);under();await settle(12);
+  assert.deepEqual(JSON.parse(f.fileIO.files.get(f.folder+'1-ATT.state.json')).chat.map(m=>m.content),[...(older?SAID:[]),'Fourth?','Four.'],JSON.stringify({older,fails}));
+ }
 });
 
 test('a question put right goes from the page it was asked from, wherever the reader is now; a waiting one from the page it was sent from',async()=>{

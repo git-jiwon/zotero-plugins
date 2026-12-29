@@ -42,13 +42,69 @@ test('a note with a picture has its words first and the picture set in after, im
  const prototype=Object.getPrototypeOf(note),set=prototype.setNote;prototype.setNote=function(html){if(/<img/.test(html))throw Error('locked');set.call(this,html);};
  const half=await f.service.createPictureNote(1,write,{blob});prototype.setNote=set;
  assert.equal(half.picture,false);assert.equal(f.items.get(Number(half.id)).html,'<div data-schema-version="9"><h1>Infographic</h1><p>Words</p></div>');assert.deepEqual(erased,[72]);
- // A library that keeps no files, and a Zotero without the call: the words alone.
- f.Z.Attachments.importEmbeddedImage=async()=>{throw Error('files are not kept here');};
+ // What the reader typed into the note while its picture was being kept stays, and the picture goes.
+ const keep=f.Z.Attachments.importEmbeddedImage;f.Z.Attachments.importEmbeddedImage=async given=>{const picture=await keep(given);f.items.get(given.parentItemID).setNote('<p>typed meanwhile</p>');return picture;};
+ const typed=await f.service.createPictureNote(1,write,{blob});assert.equal(typed.picture,false);assert.equal(f.items.get(Number(typed.id)).html,'<p>typed meanwhile</p>');assert.deepEqual(erased,[72,73]);
+ // A group that takes no files (Zotero would put the picture there all the same, and the group would sync no more), a disk
+ // without room, and a Zotero without the call: the words alone.
+ const libraries=f.Z.Libraries.get;f.Z.Libraries.get=id=>({...libraries(id),filesEditable:false});const had=imported.length;f.Z.Attachments.importEmbeddedImage=keep;
+ const group=await f.service.createPictureNote(1,write,{blob});assert.equal(group.picture,false);assert.match(f.items.get(Number(group.id)).html,/Words/);assert.equal(imported.length,had,'not even asked');
+ f.Z.Libraries.get=id=>({...libraries(id),filesEditable:true});f.Z.Attachments.importEmbeddedImage=async()=>{throw Error('no room');};
  const words=await f.service.createPictureNote(1,write,{blob});assert.equal(words.picture,false);assert.match(f.items.get(Number(words.id)).html,/Words/);
  delete f.Z.Attachments;f.Z.EditorInstanceUtilities.serializeAnnotations=()=>{throw Error('changed');};
  const plain=await f.service.createPictureNote(1,write,{blob,annotation:f.annotation});assert.equal(plain.picture,false);assert.equal(f.items.get(Number(plain.id)).html,'<div data-schema-version="9"><h1>Infographic</h1><p>Words</p></div>');
  // A library that may not be written to is refused before anything is made.
  f.add('journalArticle',30,{libraryID:2});const count=f.items.size;await assert.rejects(f.service.createPictureNote(30,write,{blob}));assert.equal(f.items.size,count);
+});
+/* A note open in Zotero's note editor. Zotero lets one transaction in at a time, in the order they were asked for. The editor
+   saves what was typed a second after the last key, or at once when it is asked to, and it shows the text anyone else saves
+   in place of its own. */
+function inEditor(f){
+ let last=Promise.resolve(),note=null,doc='',changed=false,own=false;
+ f.Z.DB.executeTransaction=fn=>{const run=last.then(()=>fn());last=run.then(()=>{},()=>{});return run;};
+ const editor={get itemID(){return note&&note.id;},saveSync(){if(changed)save();},_iframeWindow:{wrappedJSObject:{getDataSync:only=>only&&!changed?null:{html:doc}}}};
+ // Until its page has loaded, an editor has no text to give.
+ const frame=editor._iframeWindow;Object.defineProperty(editor,'_iframeWindow',{get:()=>controls.opening?{}:frame});
+ const save=()=>{const html=doc;changed=false;return f.Z.DB.executeTransaction(async()=>{note.setNote(html);own=true;try{await note.save();}finally{own=false;}});};
+ const proto=Object.getPrototypeOf(f.parent),kept=proto.save;
+ proto.save=async function(){const id=await kept.call(this);if(this.isNote()){this.stored=this.html;if(this===note&&!own){doc=this.html;changed=false;}}return id;};
+ proto.reload=async function(){if(this.stored!==undefined)this.html=this.stored;};
+ const controls={opening:false,open(item){note=item;doc=item.html;f.Z.Notes={_editorInstances:[editor]};},type(words){doc=doc.replace('</div>','<p>'+words+'</p></div>');changed=true;},save,aSecondLater:()=>editor.saveSync(),get doc(){return doc;}};
+ return controls;
+}
+test('a note typed into while its pictures are being kept keeps every word, and the editor goes on showing them; left alone, or when the save fails, it has its pictures or its words',async()=>{
+ const wait=()=>new Promise(r=>setTimeout(r,2)),TYPED='My own thought.';
+ // When it is typed: [while the picture is being made, once it is made and ours waits behind another transaction].
+ const cases={
+  'typed and not saved yet':[async e=>{e.type(TYPED);}],
+  'typed, and the save of the editor waits in the line':[async e=>{e.type(TYPED);e.save();}],
+  'typed while ours waits for the database':[null,async e=>{e.type(TYPED);}],
+  'opened and typed while ours waits':[null,async(e,note)=>{e.open(note);e.type(TYPED);}],
+  'still opening, and typed into once it shows the note':[async e=>{e.opening=true;},async e=>{e.opening=false;e.type(TYPED);}],
+  'still opening, and left alone':[async e=>{e.opening=true;},async e=>{e.opening=false;}],
+  // It opens a moment later; the words are typed, and the editor asks for its own save of them, when ours already waits.
+  'opened meanwhile, typed into, and its save waits behind ours':[async e=>{e.opening=true;setTimeout(()=>{e.opening=false;},60);},async e=>{while(e.opening)await wait();for(let i=0;i<20;i++)await wait();e.type(TYPED);e.save();}],
+  'left alone':[],'the save fails':[]
+ };
+ for(const [name,[during=null,after=null]=[]] of Object.entries(cases))for(const how of ['one picture','a note of annotations']){
+  const f=fixture(),e=inEditor(f),errors=[];f.Z.logError=error=>errors.push(String(error.message));let next=70;const erased=[],say=name+', '+how;
+  f.Z.Promise={delay:ms=>new Promise(r=>setTimeout(r,ms/25))};
+  f.Z.Attachments={importEmbeddedImage:async({parentItemID})=>{
+   const note=f.items.get(parentItemID);if(name!=='opened and typed while ours waits')e.open(note);
+   const picture=await f.Z.DB.executeTransaction(async()=>{const made=f.add('attachment',++next,{parentID:parentItemID,key:'PIC'+next});made.eraseTx=async()=>{erased.push(made.id);};if(during)await during(e,note);await wait();return made;});
+   if(after)f.Z.DB.executeTransaction(async()=>{await wait();await after(e,note);await wait();});
+   if(name==='the save fails')note.save=async function(){delete this.save;throw Error('disk is full');};
+   return picture;}};
+  let id;
+  if(how==='one picture')({id}=await f.service.createPictureNote(1,({image})=>'<div><p>Words</p>'+image+'</div>',{blob:new Blob(['x'],{type:'image/png'})}));
+  else{f.Z.EditorInstance={createNoteFromAnnotations:async()=>{const note=new f.Z.Item('note');note.html='<div data-schema-version="9"><p>Words</p><img src="data:image/png;base64,aGk=" width="20"/></div>';return note;}};id=await f.service.noteFromAnnotations([3]);}
+  await wait();e.aSecondLater();await wait();await wait();
+  const html=f.items.get(Number(id)).stored,typed=!!(during||after)&&!/left alone/.test(name),picture=!typed&&name!=='the save fails';
+  assert.equal(html.includes(TYPED),typed,say);assert.equal(/data-attachment-key="PIC71"/.test(html),picture,say);assert.match(html,/Words/,say);
+  assert.equal(e.doc,html,say+': the editor shows what is kept');
+  assert.equal(f.items.get(Number(id)).html,html,say+': nothing half done stands in the note');assert.deepEqual(erased,picture?[]:[71],say);
+  assert.equal(errors.length,picture?0:1,say+' '+errors);
+ }
 });
 test('snapshot scope and DTOs exclude child/trash, resolve related IDs',async()=>{
  const f=fixture();const second=f.add('journalArticle',5);f.parent.relatedItems=['K5'];f.add('journalArticle',6,{libraryID:2});f.add('journalArticle',7,{deleted:true});
@@ -438,7 +494,7 @@ test('a note made from picture annotations keeps its pictures as Zotero does, wi
 });
 test('a picture that cannot be kept is said to be missing in Zotero\'s words, and a note whose second save fails keeps its words and no stray picture',async()=>{
  const f=fixture(),{imported}=pictureWorld(f),keep=f.Z.Attachments.importEmbeddedImage;
- f.Z.Attachments.importEmbeddedImage=async given=>{if(!imported.length){imported.push('refused');throw Error('files are not kept here');}return keep(given);};
+ f.Z.Attachments.importEmbeddedImage=async given=>{if(!imported.length){imported.push('refused');throw Error('no room');}return keep(given);};
  const some=f.items.get(Number(await f.service.noteFromAnnotations([5,6]))).html;
  assert.match(some,/<p>\[Image not available\]<br\/>\(cited\) a device<\/p><p><img data-attachment-key="PIC91"/);
  const g=fixture();pictureWorld(g);const erased=[],kept=g.Z.Attachments.importEmbeddedImage;
@@ -446,6 +502,16 @@ test('a picture that cannot be kept is said to be missing in Zotero\'s words, an
  const proto=Object.getPrototypeOf(g.parent),set=proto.setNote;proto.setNote=function(html){if(/data-attachment-key/.test(html))throw Error('locked');return set.call(this,html);};
  const plain=g.items.get(Number(await g.service.noteFromAnnotations([5,6])));
  assert.match(plain.html,/a device[\s\S]*its curve/);assert.doesNotMatch(plain.html,/data:image|<img/);assert.deepEqual(erased,[91,92]);
+});
+test('no picture is put into a group that takes no files, which would then sync no more; and what is typed into the note while its pictures are being kept stays',async()=>{
+ const f=fixture(),{imported}=pictureWorld(f),libraries=f.Z.Libraries.get;f.Z.Libraries.get=id=>({...libraries(id),filesEditable:false});
+ const note=f.items.get(Number(await f.service.noteFromAnnotations([5,6])));
+ assert.deepEqual(imported,[]);assert.deepEqual(note.getAttachments(),[]);
+ assert.equal(note.html,'<div data-schema-version="9"><h1>Annotations</h1>\n<p>[Image not available]<br/>(cited) a device</p><p>[Image not available]<br/>(cited) its curve</p></div>');
+ const g=fixture();pictureWorld(g);const erased=[],keep=g.Z.Attachments.importEmbeddedImage;
+ g.Z.Attachments.importEmbeddedImage=async given=>{const picture=await keep(given);picture.eraseTx=async()=>{erased.push(picture.id);g.items.delete(picture.id);};if(picture.id===92){const open=g.items.get(given.parentItemID);open.setNote(open.getNote().replace('a device','a device, which I know'));}return picture;};
+ const kept=g.items.get(Number(await g.service.noteFromAnnotations([5,6])));
+ assert.match(kept.html,/a device, which I know[\s\S]*its curve/);assert.doesNotMatch(kept.html,/<img/);assert.deepEqual(erased,[91,92]);
 });
 test('in a group library a note is made from annotations of someone else, which are only read; the paper it goes under has to be editable',async()=>{
  const f=fixture();f.annotation.isEditable=()=>false;f.attachment.isEditable=()=>false;

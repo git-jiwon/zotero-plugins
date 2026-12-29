@@ -777,8 +777,9 @@ test('shutdown still unregisters every feature after reader cleanup and cache wr
 test('one removed item does not discard other metadata IDs in a coalesced batch',async()=>{
  const {plugin,item,Z}=fixture();let timer;const ref=citationItem(item,2);let lookedUp;
  Z.Items={getAsync:async id=>{if(id===1)throw Error('removed');return ref;}};Z.getMainWindow=()=>({setTimeout:fn=>{timer=fn;return 1;},clearTimeout(){}});
- plugin.active=true;plugin.refreshCitations=async items=>{lookedUp=items;};plugin.persistCitation=async()=>false;
+ let how;plugin.active=true;plugin.refreshCitations=async (items,options)=>{lookedUp=items;how=options;};plugin.persistCitation=async()=>false;
  plugin.scheduleMetadataCitations([1,2]);await timer();await plugin.metadataQueue;assert.deepEqual(lookedUp,[ref]);
+ assert.equal(how.unasked,true,'nobody pressed for it, so it waits for no service and holds up no press');
 });
 test('citation retry waits use app timers that survive main-window closure and abort promptly',async()=>{
  const {plugin,item,Z}=fixture();plugin.active=true;const ref=citationItem(item,1);let release,started;
@@ -2679,6 +2680,34 @@ test('quitting Zotero leaves the columns registered, so their saved widths and o
   assert.equal(again.columns.size, 0, 'a disable or uninstall still cleans up');
 });
 
+test('what a run still brings in after the plugin has stopped is not written: the file is the next start\'s by then', async () => {
+  const {plugin} = fixture(), written = [];
+  plugin.storage = {read: async () => ({schema: 1, items: {}}), write: async value => { await new Promise(setImmediate); written.push(structuredClone(value)); }};
+  await plugin.start({id: 'custom', version: '0.4', rootURI: 'file:///custom/'});
+  plugin.cache.items['1:A'] = {remark: 'the last memo'}; plugin.dirty = true;
+  await plugin.stop();
+  assert.equal(written.at(-1).items['1:A'].remark, 'the last memo');
+  const had = written.length;
+  plugin.cache.items['1:A'] = {remark: 'a late answer'}; plugin.dirty = true;
+  await plugin.flush();
+  assert.equal(written.length, had);
+});
+
+test('a new version waits for a run over the library, and for an answer that is being written', async t => {
+  const {plugin, Z} = fixture(), was = globalThis.PluginUpdater; let made;
+  t.after(() => { globalThis.PluginUpdater = was; });
+  globalThis.PluginUpdater = {create: options => (made = options)};
+  Z.File = {getResourceAsync: async () => JSON.stringify({applications: {zotero: {update_url: 'https://example.org/updates.json'}}})};
+  Object.assign(plugin, {id: 'custom', rootURI: 'file:///custom/'});
+  await plugin.createUpdater();
+  const open = {chatBusy: false, inline: {busy: false}}; plugin.readerAssist = {sessions: () => [{}, open]};
+  assert.equal(made.busy(), false, 'papers that are only open');
+  open.chatBusy = true; assert.equal(made.busy(), true); open.chatBusy = false;
+  open.inline.busy = true; assert.equal(made.busy(), true); open.inline.busy = false;
+  for (const run of ['citationJob', 'backfilling', 'authorSweepJob']) { plugin[run] = {}; assert.equal(made.busy(), true, run); plugin[run] = null; }
+  assert.equal(made.busy(), false);
+});
+
 test('a row is worked out once per repaint, and once again after every write, saved or not', async () => {
   // Driven against the memo itself rather than through a fixture, because
   // metrics() marks the cache dirty the first time it meets an item and that
@@ -3573,8 +3602,8 @@ test('a busy Wikidata is not recorded as "no photo", so the next press tries aga
   const result = await f.plugin.findWatchedPortraits();
   assert.equal(result.busy, true);
   assert.equal(f.plugin.portraitOf('A1'), null);
-  assert.equal(f.plugin.portraitCache().A1, undefined, 'no miss written for someone Wikidata could not be asked about');
-  assert.equal(f.plugin.portraitCache().A3, undefined);
+  assert.equal(f.plugin.portraitCache().A1.checkedAt, undefined, 'no miss written for someone Wikidata could not be asked about');
+  assert.equal(f.plugin.portraitCache().A3.checkedAt, undefined);
 });
 
 test('a homepage "photo" that answers with a web page is not counted as a face', async () => {
@@ -3879,6 +3908,7 @@ test('memo text and note HTML round-trip, with markup escaped', () => {
   assert.ok(!html.includes('< b'));
   assert.equal(Runtime.memoFromNoteHTML(html), 'a < b & c\n\nsecond "line"');
   assert.equal(Runtime.memoFromNoteHTML('<p>one</p><p>two<br/>three</p>'), 'one\ntwo\nthree');
+  assert.equal(Runtime.memoFromNoteHTML('<p>Newton:</p>\n<pre class="math">$$F=ma$$</pre>\n<p>and so on</p>'), 'Newton:\n$$F=ma$$\nand so on', 'a formula has its own line');
 });
 
 test('a memo note that was edited in Zotero reads back line for line: the line breaks its editor lays the HTML out with are no lines of the memo', async () => {
@@ -4291,6 +4321,11 @@ test('a stored file that is not on this computer yet is a file and no broken lin
   const broken = async on => { Z.Sync = {Storage: {Local: {getEnabledForLibrary: id => id === 1 && on}}}; const out = await plugin.attachmentFindings(1); assert.deepEqual(out.missing, []); return out.broken.map(row => row.id); };
   assert.deepEqual(await broken(true), ['2']);
   assert.deepEqual(await broken(false), ['1', '2']);
+  // One that is still online cannot be read here, so it is not among the files a press of the button would judge.
+  Z.Sync = {Storage: {Local: {getEnabledForLibrary: () => true}}};
+  assert.equal((await plugin.attachmentFindings(1)).unread, 1);
+  plugin.fileVerdicts = () => ({12: {kind: 'article', why: ''}});
+  assert.equal((await plugin.attachmentFindings(1)).unread, 0);
 });
 
 test('F6/F7: attachmentFindings separates broken file links, and keeps non-papers and copies out of the PDF-finding list', async () => {
@@ -6504,6 +6539,72 @@ test('the affiliation report reads in English part by part: the line as a whole 
     assert.match(said[1], /\nAffiliations are found by DOI\./);
   }
   finally { plugin.i18n = held; I18N.load(table); I18N.use(chosen); }
+});
+
+test('the summary of a library fill reads in English part by part, and says how many papers did not answer', () => {
+  const {plugin} = fixture();
+  const I18N = require('../src/i18n.js'), Strings = require('../src/strings.js');
+  const table = I18N._table(), chosen = I18N.locale(), held = plugin.i18n;
+  I18N.load(Strings.en); I18N.use('en-US'); plugin.i18n = I18N;
+  try {
+    const refused = {budgetGone: true, remaining: 7, refusal: {host: 'api.openalex.org', status: 503}};
+    const report = {
+      files: {article: 3, supplementary: 2, duplicate: 1, foreign: 1},
+      works: {found: 12, references: 300, institutions: 4, missing: 3, noDOI: 2, errors: 5},
+      signals: {ok: 5, 'not-found': 2, error: 1, newRetracted: 1, newPublished: 2, partialOnly: 2},
+      journals: {found: 4, missing: 1, ...refused}, authors: {withNews: 0, works: 0, authors: 3}, budgetGone: true
+    };
+    // `say` puts each line into the reader's language once more.
+    const shown = plugin.backfillSummary(report).split('\n').map(line => plugin.t(line));
+    assert.deepEqual(shown.filter(line => /[가-힣]/.test(line)), []);
+    assert.match(shown.find(line => /300/.test(line)), /12 .* 300 .* 4 .*3 .*2 · lookup failed 5$/);
+  }
+  finally { plugin.i18n = held; I18N.load(table); I18N.use(chosen); }
+});
+
+test('what a menu verb reports has no Korean left in it for a reader of English, whatever it found', async () => {
+  const {parseHTML} = await import('linkedom');
+  const {document, window} = parseHTML('<html><body><menupopup id="menu_ToolsPopup"></menupopup><menupopup id="zotero-itemmenu"></menupopup></body></html>');
+  document.createXULElement = tag => document.createElement(tag);
+  const {plugin, item} = fixture(), I18N = require('../src/i18n.js'), Strings = require('../src/strings.js');
+  const table = I18N._table(), chosen = I18N.locale(), held = plugin.i18n, said = [], failed = [];
+  I18N.load(Strings.en); I18N.use('en-US'); plugin.i18n = I18N;
+  const state = {nodes: [], listeners: [], menuNodes: [], workbench: {notify: (text, {full}) => { said.push(full); }, setStatus: text => { said.push(plugin.t(text)); }}};
+  const refusal = {budgetGone: true, remaining: 7, refusal: {url: 'https://api.openalex.org/works', status: 503}}, step = options => options?.onProgress?.(2, 9);
+  plugin.windows.set(window, state);
+  Object.assign(plugin, {
+    selected: () => [item(1)], selectedAttachments: () => [item(1)], libraryItems: async () => [item(1)], paneLibrary: () => 1, isRegular: () => true, sayWhy: (win, error) => { failed.push(error); },
+    previewSupplementary: async (_, options) => { step(options); return {available: [1, 2, 3], already: 2, noIdentifier: 3, notFound: 4, notArchived: 5, noSupplement: 6, closed: 7, errors: 8, ...refusal}; },
+    downloadSupplementary: async () => ({added: 2, already: 3, none: 4, 'not-found': 5, error: 6, failures: ['A title: x'], ...refusal}),
+    setSupplementary: async () => 3, setHighlight: async () => 3,
+    refreshJournalCitedness: async () => ({journals: 9, found: 3, missing: 2, failed: 4, ...refusal}),
+    importLegacyReading: async () => ({imported: 3, notes: 5, skipped: 4, unresolved: 2, seconds: 5400}),
+    starTagItems: async () => [1], migrateStarTags: async () => ({moved: 5, skipped: 3}),
+    visibleRatingTagItems: async () => [1], hideRatingTags: async () => ({fixed: 5, skipped: 3}), moveStrayRatingTags: async () => ({moved: 2, alreadyRated: 3, orphans: 4}),
+    sweepPaperWorks: async (_, options) => { step(options); return {found: 12, institutions: 5, missing: 3, noDOI: 2, errors: 1, ...refusal}; },
+    refreshCitations: async () => ({ok: 3, 'not-found': 4, unsupported: 5, error: 6, cancelled: true}), syncLibraryCitations: async () => ({saved: 3, unavailable: 4, cancelled: true}),
+    scanAttachmentKinds: async (_, options) => { step(options); return {items: 3, files: 4, article: 5, supplementary: 6, duplicate: 7, foreign: 8, unknown: 9, indexed: 10, unread: 11}; },
+    refreshPaperSignals: async () => ({ok: 3, 'not-found': 4, unsupported: 5, error: 6, partialOnly: 2, ...refusal}),
+    refreshJournalMetrics: async () => ({updated: 3, failed: 4, unknown: 5}),
+    backfill: async ({onProgress}) => { for (const stage of ['files', 'works', 'signals', 'journals', 'authors', 'patents']) onProgress({stage, done: 1, total: 9});
+      return {stage: 'done', files: {article: 3, supplementary: 2, duplicate: 1, foreign: 1}, works: {found: 12, references: 300, institutions: 4, missing: 3, noDOI: 2, errors: 5, ...refusal},
+        signals: {ok: 5, 'not-found': 2, error: 1, newRetracted: 1, newPublished: 2, partialOnly: 2, ...refusal}, journals: {found: 4, missing: 1, failed: 2, ...refusal},
+        authors: {withNews: 0, works: 0, authors: 9, checked: 5, failed: 4}, budgetGone: true}; }
+  });
+  try {
+    plugin.buildMenus(window, state);
+    const verbs = ['먼저 세어만 보기', '선택한 파일을 보충자료로 표시', '보충자료 표시 해제', '보충자료 PDF 받기', '보충자료 모두 받기', '색 지우기', '라이브러리 저널 지표 채우기', '읽기 기록 가져오기', '제목 앞 별 태그 정리', '평점 태그를 Extra로 옮기기',
+      '빈 칸 채우기', '소속·교신 기관 조회', '선택한 문헌 인용 수 새로고침', '첨부파일 종류 판별', '철회·공개접근 확인', '라이브러리 전체 인용 수 조회', '저널 IF 공식 값 새로고침'];
+    for (const verb of verbs) {
+      const entry = [...document.querySelectorAll('menuitem')].find(node => node.getAttribute('label') === plugin.t(verb)); assert.ok(entry, verb);
+      const before = said.length; entry.dispatchEvent(new window.Event('command'));
+      for (let i = 0; i < 40 && (said.length === before || i < 8); i++) await new Promise(resolve => setImmediate(resolve));
+      assert.ok(said.length > before, verb + ' said something');
+    }
+    assert.deepEqual(failed, []); assert.deepEqual(said.filter(text => /[가-힣]/.test(text)), []);
+    assert.ok(said.some(text => /^3 papers? can be|3 papers/.test(text)) && said.some(text => /stopped$/.test(text)), said.join(' | '));
+  }
+  finally { plugin.i18n = held; I18N.load(table); I18N.use(chosen); plugin.windows.clear(); }
 });
 
 test('the right-click menu offers the library fill and the affiliation lookup at its top level, each with a tooltip', () => {

@@ -18,7 +18,9 @@
   'use strict';
 
   const DAY = 86400000;
-  const TTL = {issuesClean: 30 * DAY, issuesFlagged: 7 * DAY, reactions: 3 * DAY, failure: DAY, landing: 30 * DAY};
+  // `trouble`: a failure that passes by itself (no connection, no answer in time, a server in trouble, too many requests); `failure`: any other refusal.
+  const TTL = {issuesClean: 30 * DAY, issuesFlagged: 7 * DAY, reactions: 3 * DAY, failure: DAY, trouble: 10 * 60000, landing: 30 * DAY};
+  const passes = error => { const status = Number(error?.status) || 0; return !status || status === 429 || status >= 500; };
   const TIMEOUT = 8000;
   // Minimum gap between two requests to one host. Crossref's public pool allows 5 per second.
   const GAP = {'api.crossref.org': 250};
@@ -120,7 +122,6 @@
       row[name] = {value, at: new Date(now()).toISOString(), expires: now() + ttl};
       db.set(doi, row);
     };
-    const failedTTL = value => (value.summary?.status === 'unknown' || value.failed?.length || value.summary?.failed?.length) ? TTL.failure : null;
 
     async function cached(doi, name, force, signal, compute, ttlOf) {
       const key = name + '|' + doi;
@@ -132,7 +133,7 @@
         throwIfAborted(signal);
         const total = name === 'issues' ? value.summary.status === 'unknown' : value.allFailed;
         // A refresh that learned nothing does not replace what was known before.
-        if (total && slot?.value) { keep(doi, name, slot.value, TTL.failure); return {...slot.value, cached: true, stale: true}; }
+        if (total && slot?.value) { keep(doi, name, slot.value, ttlOf(value)); return {...slot.value, cached: true, stale: true}; }
         keep(doi, name, value, ttlOf(value));
         return {...value, cached: false};
       })();
@@ -196,12 +197,13 @@
       const doi = bareDOI(doiInput);
       if (!doi) return {events: [], summary: {status: 'unknown', checked: new Date(now()).toISOString(), failed: [], comments: 0, reason: 'no-doi'}, cached: false};
       throwIfAborted(signal);
+      let passing = false;
       return cached(doi, 'issues', force, signal, async () => {
         const failed = [];
         let events = [], recognised = false, comments = 0;
         const guarded = async (name, job) => {
           try { return await job(); }
-          catch (error) { if (error?.name === 'AbortError') throw error; failed.push(name); return undefined; }
+          catch (error) { if (error?.name === 'AbortError') throw error; failed.push(name); passing ||= passes(error); return undefined; }
         };
         const crossref = await guarded(SOURCES.crossref, async () => {
           const payload = await getJSON('https://api.crossref.org/works/' + encodeURIComponent(doi), {signal});
@@ -236,28 +238,33 @@
         const worst = events.reduce((m, e) => Math.max(m, SEVERITY[e.kind] || 0), 0);
         const status = worst >= 3 ? 'retracted' : worst === 2 ? 'concern' : worst === 1 ? 'corrected' : notice ? 'notice' : recognised ? 'clean' : 'unknown';
         return {events, summary: {status, checked: new Date(now()).toISOString(), failed, comments, ...(flag !== null ? {openAlexRetracted: flag} : {})}};
-      }, value => value.summary.failed.length || value.summary.status === 'unknown' ? TTL.failure
+      }, value => value.summary.failed.length || value.summary.status === 'unknown' ? passing ? TTL.trouble : TTL.failure
         : value.events.some(e => e.kind !== 'comment') ? TTL.issuesFlagged : TTL.issuesClean);
     }
 
     // ---------- reactions ----------
-    async function landingURL(doi, urls, {force, signal} = {}) {
+    // `told` learns whether there is none only because the page did not answer (`away`), and whether that was so for the first time (`soon`):
+    // then it is asked again in ten minutes. One that stays away may be gone for good, and is asked once a day.
+    async function landingURL(doi, urls, {force, signal, told = {}} = {}) {
       for (const url of Array.isArray(urls) ? urls : [urls]) {
         const clean = text(url).replace(/#.*$/, '');
         if (/^https?:\/\//i.test(clean) && !isDOIHost(clean)) return clean;
       }
-      const slot = record(doi).landing;
-      if (!force && fresh(slot)) return slot.value.url || '';
-      let final = '';
+      const slot = record(doi).landing, tell = value => { told.away = !!value.passing; told.soon = told.away && !value.stays; };
+      if (!force && fresh(slot)) { tell(slot.value); return slot.value.url || ''; }
+      let final = '', passing = false;
       const target = 'https://doi.org/' + doi.split('/').map(encodeURIComponent).join('/');
       for (const method of ['HEAD', 'GET']) {
         try {
           const response = await request(target, {method, signal});
           const url = text(response.url).replace(/#.*$/, '');
           if (response.status < 400 && /^https?:\/\//.test(url) && !isDOIHost(url)) { final = url; break; }
-        } catch (error) { if (error?.name === 'AbortError') throw error; }
+          passing ||= response.status >= 400 && passes(response);
+        } catch (error) { if (error?.name === 'AbortError') throw error; passing = true; }
       }
-      keep(doi, 'landing', {url: final}, final ? TTL.landing : TTL.failure);
+      const value = {url: final, ...(!final && passing ? {passing: true, ...(slot?.value?.passing ? {stays: true} : {})} : {})};
+      tell(value);
+      keep(doi, 'landing', value, final ? TTL.landing : told.soon ? TTL.trouble : TTL.failure);
       return final;
     }
 
@@ -319,27 +326,31 @@
       if (!doi) return {...empty(), pubpeer: {url: ''}, checked: new Date(now()).toISOString(), failed: [], reason: 'no-doi', cached: false};
       throwIfAborted(signal);
       const key = text(altmetricKey ? altmetricKey() : '');
+      let passing = false;
       return cached(doi, 'reactions', force, signal, async () => {
         const failed = [], result = empty();
         const guarded = async (name, job) => {
-          try { return await job(); } catch (error) { if (error?.name === 'AbortError') throw error; failed.push(name); return null; }
+          try { return await job(); } catch (error) { if (error?.name === 'AbortError') throw error; failed.push(name); passing ||= passes(error); return null; }
         };
-        const landing = await guarded('landing', () => landingURL(doi, urls, {force, signal}));
+        const told = {}, landing = await guarded('landing', () => landingURL(doi, urls, {force, signal, told}));
         const queries = [...new Set([landing, 'https://doi.org/' + doi].filter(Boolean))];
         const bsky = await guarded('Bluesky', () => bluesky(queries, signal, top));
         if (bsky) result.bluesky = bsky;
-        // Hacker News matches the address, and a DOI string finds nothing there: without a landing page it is not asked.
+        // Hacker News matches the address, and a DOI string finds nothing there: without a landing page it is not asked. When
+        // the page did not answer, that is no answer about Hacker News either, and it is the page that is named.
+        const unasked = !landing && !!told.away;
+        if (unasked && told.soon) passing = true;
         if (landing) { const hn = await guarded('Hacker News', () => hackerNews(landing, signal, top)); if (hn) result.hackerNews = hn; }
         const wiki = await guarded('Wikipedia', () => wikipedia(doi, signal));
         if (wiki) result.wikipedia = wiki;
         if (key) { const alt = await guarded('Altmetric', () => altmetric(doi, key, signal)); if (alt) result.altmetric = alt; }
         result.pubpeer = {url: pubpeerURL(doi)};
         result.landing = landing || '';
-        // "landing" failing is not a source of its own: it only costs Hacker News, and Bluesky still has the DOI form.
+        // The page is not a source of its own: without it only Hacker News goes unasked, and Bluesky still has the DOI form.
         const asked = ['Bluesky', 'Wikipedia', ...(landing ? ['Hacker News'] : []), ...(key ? ['Altmetric'] : [])];
         const allFailed = asked.every(name => failed.includes(name));
-        return {...result, checked: new Date(now()).toISOString(), failed: failed.filter(n => n !== 'landing'), allFailed};
-      }, value => value.failed.length ? TTL.failure : TTL.reactions);
+        return {...result, checked: new Date(now()).toISOString(), failed: [...failed, ...(unasked ? ['landing'] : [])], allFailed};
+      }, value => value.failed.length ? passing ? TTL.trouble : TTL.failure : TTL.reactions);
     }
 
     // What is already kept for a paper, of any age and with no request: the list badge.

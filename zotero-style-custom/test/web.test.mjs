@@ -19,9 +19,12 @@ function world(...answers) {
     const next = answers.length > 1 ? answers.shift() : answers[0];
     return typeof next === 'function' ? next(options) : next instanceof Error ? Promise.reject(next) : Promise.resolve(next);
   }}};
-  w.web = Web.create({http: () => Z.HTTP, now: () => w.at, sleep: async ms => { w.waited.push(ms); w.at += ms; }});
+  w.key = 'one'; w.told = [];
+  w.web = Web.create({http: () => Z.HTTP, now: () => w.at, sleep: async ms => { w.waited.push(ms); w.at += ms; }, key: () => w.key, waiting: (...what) => w.told.push(what)});
   return w;
 }
+// An address that leads somewhere else, as Zotero hands it over: `responseURL` is the page that answered.
+const led = (url, status) => ({...answer(status), responseURL: url});
 
 test('Zotero is never left to ask again by itself, and a refusal comes back with its status', async () => {
   const w = world(answer(401, {error: 'bad key'}));
@@ -58,11 +61,36 @@ test('once the day\'s budget is spent nothing is sent until the hour OpenAlex na
   const error = await w.web.read(WORKS).catch(e => e);
   assert.deepEqual(error.hold, {until: w.at + 3 * 3600e3, day: true});
   assert.equal(w.waited.length, 0, 'three hours are not waited out');
-  await assert.rejects(w.web.read('https://api.openalex.org/authors/A1'), e => e.held === true && e.status === 429 && e.hold.day === true);
+  await assert.rejects(w.web.read('https://api.openalex.org/authors/A1?api_key=SECRET'), e => e.held === true && e.status === 429 && e.hold.day === true);
   assert.equal(w.sent.length, 1, 'the second request never left');
   assert.equal(w.web.held(CROSSREF), null, 'other services are not held');
   w.at += 3 * 3600e3;
   assert.deepEqual(await w.web.read(WORKS), {ok: 1}, 'and at that hour it is asked again');
+});
+
+const by = key => 'https://api.openalex.org/works?filter=x&api_key=' + encodeURIComponent(key);
+test('a spent budget is the key\'s that was sent: another key is asked with at once', async () => {
+  const w = world(dayGone(3 * 3600), answer(200, {ok: 1}));
+  await assert.rejects(w.web.read(by('one')));
+  assert.ok(w.web.held(by('one'))); assert.ok(w.web.held(), 'the key in the settings');
+  w.key = 'two';
+  assert.equal(w.web.held(), null); assert.equal(w.web.held(by('two')), null);
+  assert.deepEqual(await w.web.read(by('two')), {ok: 1});
+  w.key = 'one'; assert.ok(w.web.held(), 'put back, the old one is still spent');
+  // The key was changed while the old one's answer was on its way: the refusal is the old one's.
+  let give; const v = world(() => new Promise(resolve => { give = resolve; }), answer(200, {ok: 2}));
+  const asked = v.web.read(by('one')); await new Promise(setImmediate);
+  v.key = 'two'; give(dayGone(600));
+  await assert.rejects(asked, error => error.hold.day === true);
+  assert.deepEqual(await v.web.read(by('two')), {ok: 2});
+  // A run goes on with the key it began with. That one's refusal is not the new one's, however the key is carried.
+  const r = world(dayGone(600), answer(200, {ok: 3})); r.key = 'a+b';
+  await assert.rejects(r.web.read(by('one')));
+  assert.equal(r.web.held(), null); assert.deepEqual(await r.web.read(by('a+b')), {ok: 3});
+  const h = world(dayGone(600), answer(200, {ok: 4})), bare = 'https://api.openalex.org/works?filter=x'; h.key = 'a+b';
+  await assert.rejects(h.web.read(bare, {headers: {Authorization: 'Bearer a+b'}}));
+  assert.ok(h.web.held()); assert.ok(h.web.held(by('a+b'))); assert.equal(h.web.held(bare), null, 'without a key it is another budget');
+  assert.doesNotMatch(JSON.stringify(await world(dayGone(60)).web.read(WORKS).catch(e => ({...e}))), /one|two/, 'no key goes along with an error');
 });
 
 test('the budget is read from the words when no reason is given, and its hour from the reset header', async () => {
@@ -117,14 +145,64 @@ test('a 404 is an answer where the caller says what it stands for', async () => 
   await assert.rejects(w.web.read(CROSSREF), error => error.status === 404);
 });
 
-test('a service that keeps failing is left alone for a minute', async () => {
+test('a service that keeps failing is left alone for a while', async () => {
   const w = world(answer(503));
   for (let i = 0; i < Web.FEW; i++) await assert.rejects(w.web.read(CROSSREF, {again: 0}), error => error.status === 503 && !error.held);
   await assert.rejects(w.web.read(CROSSREF, {again: 0}), error => error.status === 503 && error.held === true);
   assert.equal(w.sent.length, Web.FEW, 'the sixth paper was not asked about');
   await assert.rejects(w.web.read('https://www.ebi.ac.uk/x', {again: 0}), error => !error.held, 'another service is');
   w.at += Web.REST;
-  await assert.rejects(w.web.read(CROSSREF, {again: 0}), error => !error.held, 'and after a minute it is asked again');
+  await assert.rejects(w.web.read(CROSSREF, {again: 0}), error => !error.held, 'and after that it is asked again');
+  await assert.rejects(w.web.read(CROSSREF, {again: 0}), error => error.held === true, 'once');
+  // Hours later one failure is one failure.
+  w.at += 3600e3;
+  for (let i = 0; i < Web.FEW; i++) await assert.rejects(w.web.read(CROSSREF, {again: 0}), error => !error.held);
+  await assert.rejects(w.web.read(CROSSREF, {again: 0}), error => error.held === true);
+});
+
+test('requests that were out together and failed together are one failure: they do not close the service', async () => {
+  const w = world(perSecond()), many = () => Promise.allSettled(Array.from({length: 6}, () => w.web.read(WORKS)));
+  assert.ok((await many()).every(r => r.reason.status === 429 && !r.reason.held));
+  assert.ok((await many()).every(r => !r.reason.held), 'the next page may ask');
+  for (let i = 0; i < 3; i++) await many();
+  assert.ok((await many()).every(r => r.reason.held), 'five times one after another do');
+});
+
+test('a run over many papers waits for a service that failed for a moment, says so, and goes on where it was', async () => {
+  const w = world(...Array.from({length: Web.FEW}, () => answer(503)), answer(200, {ok: 1}));
+  for (let i = 0; i < Web.FEW; i++) await assert.rejects(w.web.read(CROSSREF + '?mailto=me', {again: 0, patient: true}));
+  assert.deepEqual(w.waited, []);
+  assert.deepEqual(await w.web.read(CROSSREF + '?mailto=me', {again: 0, patient: true}), {ok: 1});
+  assert.deepEqual(w.waited, [Web.REST]); assert.deepEqual(w.told, [[CROSSREF, Web.REST]], 'without the query');
+});
+
+test('a run stops at a service that does not come back, and the reason is there to be said', async () => {
+  for (const [what, say] of [[answer(502), /^Crossref 서버에 일시적인 문제가 있습니다\(502\)/], [new Error('Request timed out after 20000 ms'), /^Crossref 응답이 너무 늦어/]]) {
+    const w = world(what); let papers = 0, error;
+    for (; papers < 800; papers++) if ((error = await w.web.read(CROSSREF, {again: 0, patient: true}).catch(e => e)).held) break;
+    assert.equal(w.waited.reduce((a, b) => a + b, 0), Web.PATIENCE);
+    assert.ok(w.sent.length < 12, w.sent.length + ' requests'); assert.equal(papers, w.sent.length);
+    assert.equal(w.web.refusal(), error); assert.match(failures.describe(error), say);
+  }
+});
+
+test('a stop ends the wait of a run as well', async () => {
+  const w = world(answer(503)), stop = new AbortController();
+  const web = Web.create({http: () => ({request: async () => { w.sent.push(1); return answer(503); }}), sleep: () => new Promise(() => {})});
+  for (let i = 0; i < Web.FEW; i++) await assert.rejects(web.read(CROSSREF, {again: 0}));
+  const waits = web.read(CROSSREF, {again: 0, patient: true, signal: stop.signal});
+  await new Promise(setImmediate); stop.abort();
+  await assert.rejects(waits, {name: 'AbortError'}); assert.equal(w.sent.length, Web.FEW);
+});
+
+test('a publisher that fails behind doi.org is not doi.org failing', async () => {
+  const at = n => 'https://doi.org/10.1/' + n, w = world(led('https://journal.example/a', 503));
+  for (let i = 0; i < 8; i++) assert.equal((await w.web.ask(at(i), {again: 0})).status, 503);
+  const late = world(new Error('Request timed out after 8000 ms'));
+  for (let i = 0; i < 8; i++) await assert.rejects(late.web.ask(at(i), {again: 0}), error => !error.held);
+  const own = world(led('https://doi.org/10.1/x', 503));
+  for (let i = 0; i < Web.FEW; i++) await own.web.ask(at(i), {again: 0});
+  await assert.rejects(own.web.ask(at(9), {again: 0}), error => error.held === true, 'its own failures count');
 });
 
 test('a request Zotero throws with a status is read like one it hands over', async () => {
@@ -136,4 +214,13 @@ test('a request Zotero throws with a status is read like one it hands over', asy
 test('one plugin has one memory of refusals, whoever asks', () => {
   const runtime = {Z: {HTTP: {}}}, other = {Z: {HTTP: {}}};
   assert.equal(Web.of(runtime), Web.of(runtime)); assert.notEqual(Web.of(runtime), Web.of(other));
+});
+
+test('a clock that is set back during an outage does not make a run wait until it has caught up', async () => {
+  const w = world(answer(503)), ask = () => w.web.read(CROSSREF, {again: 0, patient: true}).catch(e => e);
+  for (let i = 0; i < Web.FEW; i++) await ask();
+  w.at -= 3600e3;
+  let asked = 1; while (!(await ask()).held && asked < 50) asked++;
+  assert.ok(asked < 20, asked + ' asked'); assert.ok(Math.max(...w.waited) <= Web.REST);
+  assert.ok(w.waited.reduce((a, b) => a + b, 0) <= Web.PATIENCE + Web.REST);
 });

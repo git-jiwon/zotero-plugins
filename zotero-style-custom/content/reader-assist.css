@@ -541,9 +541,10 @@
 /* Follow-up questions under the newest answer: chips that wrap a long question onto a second line. */
 .sc-ra-followups{margin-top:8px}
 .sc-ra-followups .sc-ra-chip{background:var(--sc-card);height:auto;min-height:28px;max-width:100%;padding:5px 11px;line-height:1.35;text-align:start;white-space:normal;overflow-wrap:anywhere}
-/* A question waiting for the running answer to end, with the button that drops it. */
+/* A question waiting for the running answer to end, with the button that drops it. Two lines of it, so that in a narrow
+   panel, and beside "send now", the question itself can still be read. */
 .sc-ra-queued{display:flex;align-items:center;gap:6px;min-width:0;padding:2px 2px 2px 11px;border-radius:14px;background:var(--sc-soft);font-size:12px;color:var(--sc-muted)}
-.sc-ra-queued-text{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.sc-ra-queued-text{flex:1;min-width:0;margin-block:5px;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:17px;overflow-wrap:anywhere}
 .sc-ra-composer{display:flex;align-items:flex-end;gap:6px}
 /* One line has to fill the box exactly, or the caret blinks above the middle of it. The panel's font is
    13px/1.5, so a line is 19.5px; the box asked for 44px and kept 26px of content around that line, leaving
@@ -570,7 +571,7 @@
 .sc-ra-busy,.sc-ra-gone{display:flex;align-items:center;gap:8px;min-width:0;padding:2px 2px 2px 11px;border-radius:14px;background:var(--sc-soft);font-size:12px;color:var(--sc-muted)}
 .sc-ra-busy-text,.sc-ra-gone-text{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 /* An exchange just deleted, with the press that puts it back. */
-.sc-ra-gone .sc-ra-link{flex:none;background:var(--sc-card);color:var(--sc-ink);font-weight:600}
+.sc-ra-gone .sc-ra-link,.sc-ra-queued .sc-ra-link{flex:none;background:var(--sc-card);color:var(--sc-ink);font-weight:600}
 .sc-ra-busy-dot{flex:none;width:7px;height:7px;border-radius:999px;background:var(--sc-muted);animation:sc-ra-breathe 1.2s ease-in-out infinite}
 @keyframes sc-ra-breathe{0%,100%{opacity:.35}50%{opacity:1}}
 @media (prefers-reduced-motion:reduce){.sc-ra-busy-dot{animation:none}}

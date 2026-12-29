@@ -450,6 +450,24 @@ test('a panel that shows a part of another names it right behind its own letter:
   assert.deepEqual(cut('Fig. 3. (a) Overall view, (b) (a) at higher magnification, (c) results.'), [['a', '(a) Overall view,'], ['b', '(b) (a) at higher magnification,'], ['c', '(c) results.']]);
   assert.deepEqual(named('그림 3. (a) 전체 모습, (b) (a)의 확대도, (c) 측정 결과.'), [['a', '(a)']]);
   assert.deepEqual(cut('Fig. 4. Two spheres. (a)(b) Glass. (c) (d) Quartz.'), [['ab', '(a)(b) Glass.'], ['cd', '(c) (d) Quartz.']], 'a run without a comma stays one');
+  // Named once more further on, in the words of another panel, a letter has still no words of its own.
+  assert.deepEqual(cut('그림 2. (a) (b)의 전류 밀도. (c) 전압 분포 (b).'), [['ab', '(a) (b)의 전류 밀도.'], ['c', '(c) 전압 분포 (b).']]);
+  assert.deepEqual(cut('그림 2. (a) (b)를 비교한 결과. (c) 전류. 삽도는 (b) 확대.'), [['ab', '(a) (b)를 비교한 결과.'], ['c', '(c) 전류. 삽도는 (b) 확대.']]);
+  // Nor at the end of a list of panels that something is said of.
+  assert.deepEqual(cut('그림 2. (a) (b)의 전류 밀도. (c) 전압. 축척은 (a), (b) 모두 같다.'), [['ab', '(a) (b)의 전류 밀도.'], ['c', '(c) 전압. 축척은 (a), (b) 모두 같다.']]);
+  // Only letters make a list: what else stands in brackets before a comma is part of the words.
+  for (const aside of ['상온', '×100', 'n = 3', '5 mm']) assert.deepEqual(cut(`그림 2. (a) 표면 전하, (b) (c)의 구조 (${aside}), (c) 전류 곡선.`), [['a', '(a) 표면 전하,'], ['b', `(b) (c)의 구조 (${aside}),`], ['c', '(c) 전류 곡선.']]);
+});
+
+test('a sentence about two panels at once, "(a) (b)는 각각 …", is said of both and not cut between them', () => {
+  const {panelCaption} = FIG;
+  for (const [text, letters, want] of [
+    ['그림 5. (a) (b)는 각각 유리와 석영의 표면이다. (c) 단면.', 'ab', '(a) (b)는 각각 유리와 석영의 표면이다.'],
+    ['그림 5. (a) (b) (c)는 온도별 결과. (d) 모식도.', 'abc', '(a) (b) (c)는 온도별 결과.'],
+    ['그림 5. (a) (b)에서 전하가 는다. (c) 단면.', 'ab', '(a) (b)에서 전하가 는다.'],
+    ['그림 5. 구. (a) (b)는 전체 모습. (b)의 화살표는 전기장이다. (c) 단면.', 'a', '(a) (b)는 전체 모습. (b)의 화살표는 전기장이다.']
+  ]) for (const letter of letters) assert.equal(panelCaption(text, [letter]).trim(), want, letter + ' in ' + text);
+  assert.equal(panelCaption('그림 5. 구. (a) 전체 모습. (b) (c)의 확대도. (c) 측정 결과.', ['c']).trim(), '(c) 측정 결과.');
 });
 
 test('a letter before the name of a species is the panel\'s, the initial of the genus is not', () => {

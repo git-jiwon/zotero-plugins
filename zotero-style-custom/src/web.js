@@ -19,11 +19,17 @@
   // Seconds: the longest pause that is waited out, and how long OpenAlex is left alone when it names no time.
   const SHORT = 10, UNNAMED = 3600;
   // A service that failed this often in a row is left alone for this long: a list of a thousand papers does not knock a thousand times.
-  const FEW = 5, REST = 60000;
+  const FEW = 5, REST = 30000;
+  // A run over many papers waits for such a service (`patient`), so that a moment of trouble does not cost it the papers behind; after this long it stops there.
+  const PATIENCE = 90000;
+  // An address that only sends on: what fails behind it is a publisher's page.
+  const RELAY = /^(dx\.)?doi\.org$/i;
 
   const abortError = () => Object.assign(new Error('Request aborted'), {name: 'AbortError'});
   const bare = url => String(url).split(/[?#]/)[0];
   const hostOf = url => (/^[a-z]+:\/\/([^/?#]+)/i.exec(String(url)) || [])[1] || '';
+  // The OpenAlex key a request carries, in its address or its header: the budget is that key's, whatever the settings say by now.
+  const keyOf = (url, headers) => (/[?&]api_key=([^&#]*)/.exec(String(url)) || [])[1] ?? encodeURIComponent(String(headers?.Authorization ?? '').replace(/^Bearer\s+/i, ''));
   const header = (response, name) => { try { return response?.getResponseHeader?.(name) ?? null; } catch (_) { return null; } };
 
   // Retry-After is a number of seconds or a date.
@@ -54,14 +60,20 @@
     return Object.assign(new Error(`HTTP ${method} ${bare(url)} failed with status code ${status}`), {status, url: bare(url), ...more});
   }
 
-  function create({http, sleep, now = () => Date.now()}) {
-    let hold = null;             // OpenAlex: {until, day}
-    let last = null;             // the latest 429, for a run that stopped at it to say why
-    const trouble = new Map();   // host -> {n, status, until}
+  /* `key`: the OpenAlex key in the settings as it is now. `waiting`: told when a run waits for a service, with its address and for how
+     many milliseconds. */
+  function create({http, sleep, now = () => Date.now(), key = () => '', waiting = () => {}}) {
+    const holds = new Map();         // OpenAlex, for each key it was said to: {until, day}
+    let last = null;                 // the latest 429 or service left alone, for a run that stopped at it to say why
+    const trouble = new Map();       // host -> {n, status, at, since, until}
+    let turn = 0;                    // numbers what is sent and what fails, to tell "one after another" from "at the same time"
 
-    function held(url) {
-      if (hold && now() >= hold.until) hold = null;
-      return hold && (url === undefined || OPENALEX.test(String(url))) ? hold : null;
+    // Whether OpenAlex is not to be asked now: with this address and these headers, or without them with the key in the settings.
+    function held(url, headers) {
+      if (url !== undefined && !OPENALEX.test(String(url))) return null;
+      const mine = url === undefined ? encodeURIComponent(String(key() ?? '')) : keyOf(url, headers), hold = holds.get(mine);
+      if (hold && now() >= hold.until) { holds.delete(mine); return null; }
+      return hold || null;
     }
     function rest(ms, signal) {
       return new Promise((resolve, reject) => {
@@ -90,35 +102,53 @@
         });
       });
     }
+    // What is known of a service in trouble. Of a time still to come it is nothing: the computer's clock has been set back since.
+    const known = host => { const bad = trouble.get(host); return bad && bad.since <= now() ? bad : null; };
+    // What was already out when the last one failed met the same moment of trouble: five asked together that fail together are one failure.
+    function failed(host, status, sent) {
+      let was = known(host);
+      if (was && now() - was.until > PATIENCE) was = null;   // nobody has asked for a while: another trouble than this one
+      if (was && sent < was.at) return;
+      const n = (was?.n || 0) + 1, since = n > FEW ? was.since : now();
+      trouble.set(host, {n, status, at: ++turn, since, until: now() + REST});
+    }
     /* The answer, whatever its status, for the caller to read. Thrown: a stop, no connection, no answer in time, and a
        service that is not asked now (`held`; for OpenAlex `hold` says until when). `again`: how often a short refusal is
        asked once more. */
-    async function ask(url, {method = 'GET', again = 1, ...options} = {}) {
+    async function ask(url, {method = 'GET', again = 1, patient = false, ...options} = {}) {
       const host = hostOf(url);
-      const no = (status, more) => { const error = refused(method, url, status, more); if (status === 429) last = error; return error; };
-      const failed = status => { trouble.set(host, {n: (trouble.get(host)?.n || 0) + 1, status, until: now() + REST}); };
+      const no = (status, more) => { const error = refused(method, url, status, more); if (status === 429 || more?.held) last = error; return error; };
       for (let left = again; ; left--) {
-        const closed = held(url), bad = trouble.get(host);
+        const closed = held(url, options.headers), bad = known(host);
         if (closed) throw no(429, {held: true, hold: closed});
-        if (bad && bad.n >= FEW && now() < bad.until)
-          throw bad.status ? no(bad.status, {held: true}) : Object.assign(new Error('Request timed out'), {held: true, url: bare(url)});
+        if (bad && bad.n >= FEW && now() < bad.until) {
+          if (!patient || now() - bad.since >= PATIENCE)
+            throw bad.status ? no(bad.status, {held: true}) : last = Object.assign(new Error('Request timed out'), {held: true, url: bare(url)});
+          const ms = bad.until - now();
+          try { waiting(bare(url), ms); } catch (_) {}
+          await rest(ms, options.signal);
+        }
+        const sent = ++turn;
         let response;
         try { response = await send(method, url, options); }
         catch (error) {
-          if (/timed out/i.test(String(error?.message))) { failed(0); try { error.url ||= bare(url); } catch (_) {} }
+          if (/timed out/i.test(String(error?.message))) { if (!RELAY.test(host)) failed(host, 0, sent); try { error.url ||= bare(url); } catch (_) {} }
           throw error;
         }
         const status = response ? Number(response.status ?? 200) : 0;
         if (!status) throw Object.assign(new Error('NetworkError: ' + host), {status: 0, url: bare(url)});
-        if (status !== 429 && status < 500) { trouble.delete(host); return response; }
+        // The one that answered: Zotero follows an address to where it leads.
+        const from = hostOf(response.responseURL) || host;
+        if (status !== 429 && status < 500) { trouble.delete(host); trouble.delete(from); return response; }
         const told = readRefusal(url, response, now());
         if (status === 429 && OPENALEX.test(String(url)) && (told.day || told.wait > SHORT)) {
-          hold = {until: now() + Math.max(1, told.wait ?? UNNAMED) * 1000, day: told.day};
+          const hold = {until: now() + Math.max(1, told.wait ?? UNNAMED) * 1000, day: told.day};
+          holds.set(keyOf(url, options.headers), hold);
           throw no(status, {hold});
         }
         const pause = Math.max(1, told.wait ?? 1);
         if (left > 0 && pause <= SHORT) { await rest(pause * 1000, options.signal); continue; }
-        failed(status); no(status);
+        failed(from, status, sent); no(status);
         return response;
       }
     }
@@ -137,9 +167,11 @@
   function of(runtime, Z = runtime.Z) {
     let web = made.get(runtime);
     if (!web) made.set(runtime, web = create({http: () => (runtime.Z || Z).HTTP,
-      sleep: ms => typeof runtime.pause === 'function' ? runtime.pause(ms) : Promise.resolve()}));
+      sleep: ms => typeof runtime.pause === 'function' ? runtime.pause(ms) : Promise.resolve(),
+      key: () => typeof runtime.openAlexKey === 'function' ? runtime.openAlexKey() : '',
+      waiting: (url, ms) => runtime.tellWait?.(url, ms)}));
     return web;
   }
 
-  return {create, of, readRefusal, refused, SHORT, UNNAMED, FEW, REST};
+  return {create, of, readRefusal, refused, SHORT, UNNAMED, FEW, REST, PATIENCE};
 });

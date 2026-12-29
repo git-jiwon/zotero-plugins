@@ -160,6 +160,40 @@ test("a failed automatic check is made again half an hour later, not the next da
   assert.equal(timers.at(-1).ms, 1800_000);
 });
 
+test("a list that cannot be read for a whole day is asked for less and less often, and soon again once it can", async () => {
+  const HOUR = 3600_000, store = new Map(), timers = [], asked = []; let clock = 1_700_000_000_000, answer = () => { throw Object.assign(new Error("refused"), { status: 404 }); };
+  const updater = Updater.create({
+    id: ID, version: "0.51.11", appVersion: "9.0.6", updateURL: "https://example.org/feed.json",
+    request: async () => { asked.push(clock); return answer(); }, install: async () => {}, now: () => clock,
+    prefs: { get: k => store.get(k), set: (k, v) => store.set(k, v) },
+    setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimeout: () => {}
+  });
+  const next = async () => { const { fn, ms } = timers.at(-1); clock += ms; fn(); for (let i = 0; i < 8; i++) await new Promise(resolve => setImmediate(resolve)); };
+  updater.start(); for (let i = 0; i < 9; i++) await next();
+  assert.deepEqual(timers.slice(1).map(t => t.ms / HOUR), [0.5, 1, 2, 4, 8, 16, 24, 24, 24]);
+  assert.equal(store.get("updateLastCheck"), undefined);
+  answer = () => feed("0.51.11"); await next();
+  assert.equal(updater.lastResult().status, "current"); assert.equal(timers.at(-1).ms, 24 * HOUR);
+  answer = () => { throw Object.assign(new Error("refused"), { status: 404 }); }; await next();
+  assert.equal(timers.at(-1).ms, HOUR / 2, "the count starts anew");
+});
+
+test("a new version found while the plugin was busy is not lost to one refusal: it is asked for again soon", async () => {
+  let busy = true, refuse = false, clock = 1_700_000_000_000;
+  const store = new Map(), timers = [], installs = [];
+  const updater = Updater.create({
+    id: ID, version: "0.51.11", appVersion: "9.0.6", updateURL: "https://example.org/feed.json",
+    request: async () => { if (refuse) throw Object.assign(new Error("refused"), { status: 404 }); return feed("0.51.12"); },
+    install: async entry => { installs.push(entry); }, prefs: { get: k => store.get(k), set: (k, v) => store.set(k, v) }, busy: () => busy,
+    now: () => clock, setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimeout: () => {}
+  });
+  const next = async () => { const { fn, ms } = timers.at(-1); clock += ms; fn(); for (let i = 0; i < 8; i++) await new Promise(resolve => setImmediate(resolve)); };
+  updater.start(); await next(); assert.equal(updater.lastResult().status, "deferred");
+  busy = false; refuse = true; await next(); assert.equal(updater.lastResult().status, "error");
+  refuse = false; await next();
+  assert.equal(installs.length, 1); assert.ok(clock - 1_700_000_000_000 < 2 * 3600_000, "within two hours, not the next day");
+});
+
 test("a new version that would not install is not fetched again every half hour", async () => {
   const store = new Map(), timers = [];
   const updater = Updater.create({

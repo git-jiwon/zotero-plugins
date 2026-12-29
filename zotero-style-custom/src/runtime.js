@@ -5,6 +5,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   static NOT_A_PAPER = /^(dataset|other|paratext|peer-review|grant|libguides|supplementary-materials)$/i;
   // Rows Zotero's list draws ahead of a scroll (its own number is 2); see widenOverscan().
   static LIST_OVERSCAN = 16;
+  // From this many papers on a lookup is a run, and waits for a service that fails for a moment (`patient`, web.js). For fewer the reader is told at once.
+  static RUN = 10;
   // The settings buttons that install, check, sign in to and remove the AI bridge (runBridgeAction).
   static BRIDGE_ACTIONS = ['bridgeSetup', 'bridgeCheck', 'bridgeRemove', 'bridgeLoginClaude', 'bridgeLoginCodex'];
   // 설정 → 번역·AI → AI 서버: the two servers with a fixed address. The bridge is an empty address.
@@ -430,7 +432,9 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       install: entry => this.installAddon(entry),
       compare: (a, b) => globalThis.Services?.vc ? globalThis.Services.vc.compare(a, b) : Updater.compareVersions(a, b),
       prefs: { get: name => this.pref(name, undefined), set: (name, value) => this.Z.Prefs.set('extensions.style-custom.' + name, value, true) },
-      busy: () => !!this.citationJob || this.settingWriteDepth > 0,
+      // A new version waits for a run over the library, and for an answer that is being written.
+      busy: () => !!(this.citationJob || this.backfilling || this.authorSweepJob) || this.settingWriteDepth > 0
+        || (this.readerAssist?.sessions?.() || []).some(session => session.chatBusy || session.inline?.busy),
       log: message => this.Z.debug('Zotelier: ' + message)
     });
   }
@@ -1385,7 +1389,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         const attachment = this.Z.Items.get(Number(kind.id));
         let exists = true;
         try { if (typeof attachment?.fileExists === 'function') exists = !!(await attachment.fileExists()); } catch (_) { exists = true; }
-        if (exists || this.awaitsDownload(attachment)) { kinds.push(kind); continue; }
+        if (exists || this.awaitsDownload(attachment)) { kinds.push({...kind, here: exists}); continue; }
         let path = '';
         try { path = String(attachment.getFilePath?.() || attachment.attachmentPath || ''); } catch (_) { path = String(attachment?.attachmentPath || ''); }
         found.broken.push({id: String(item.id), title: field(item, 'title'), year: field(item, 'date').slice(0, 4),
@@ -1400,7 +1404,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         if (!all.length) noFile.push({item, paper});
         continue;
       }
-      found.unread += kinds.filter(kind => !kind.read).length;
+      // One that is not on this computer has no text here to be judged by.
+      found.unread += kinds.filter(kind => !kind.read && kind.here).length;
       // An item whose every file is a supplement is a supplement that was filed
       // as its own bibliography entry -- twenty-two of them here, and only five
       // say so in the title.
@@ -2681,7 +2686,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   }
   // Europe PMC hands back every supplementary file of an article as one zip.
   // Nothing is written until the archive is open and its entries are triaged.
-  async fetchSupplementary(item, {pdfOnly = false, signal, refetch = false, maxBytes = 200 * 1024 * 1024} = {}) {
+  async fetchSupplementary(item, {pdfOnly = false, signal, refetch = false, patient, maxBytes = 200 * 1024 * 1024} = {}) {
     const record = this.bibliographyRecord(item);
     // A paper whose supplement is already on the shelf needs no request. The
     // old check compared publisher filenames, which a file mover renames away,
@@ -2697,7 +2702,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     const url = this.supplementaryTools.searchURL(record, {email: this.contactEmail()});
     if (!url) return {status: 'unsupported', reason: '식별자가 없어 조회할 수 없습니다', added: 0};
     const web = CustomStyleRuntime.web(this);
-    const article = this.supplementaryTools.pickArticle(await web.read(url, {signal}), record);
+    const article = this.supplementaryTools.pickArticle(await web.read(url, {signal, patient}), record);
     if (!article) return {status: 'not-found', reason: 'Europe PMC에서 찾지 못했습니다', added: 0};
     if (article.needsConfirmation) return this.supplementaryCandidate(article);
     const filesURL = article.hasSupplementary ? this.supplementaryTools.supplementaryURL(article) : null;
@@ -2706,7 +2711,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         reason: article.source === 'PMC' ? '보충자료가 없는 논문입니다'
           : 'PMC에 보관된 본문이 아니라 받을 수 없습니다'};
     }
-    const buffer = await web.read(filesURL, {signal, responseType: 'arraybuffer', timeout: 180000});
+    const buffer = await web.read(filesURL, {signal, patient, responseType: 'arraybuffer', timeout: 180000});
     if (!buffer?.byteLength) return {status: 'error', reason: '빈 응답', added: 0};
     const bytes = new Uint8Array(buffer);
     // A closed-access article answers 200 with an XML error, not an archive.
@@ -2843,7 +2848,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       const url = this.supplementaryTools.searchURL(record, {email: this.contactEmail()});
       if (!url) { report.noIdentifier++; continue; }
       try {
-        const search = await CustomStyleRuntime.web(this).read(url, {signal});
+        const search = await CustomStyleRuntime.web(this).read(url, {signal, patient: list.length >= CustomStyleRuntime.RUN});
         report.checked++;
         const article = this.supplementaryTools.pickArticle(search, record);
         if (!article) { report.notFound++; continue; }
@@ -2854,7 +2859,11 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         // rest answer 200 with an XML error, which is a wasted download.
         if (!article.openAccess) { report.closed++; continue; }
         report.available.push({id: String(item.id), title: record.title, pmcid: article.id});
-      } catch (error) { this.Z.logError(error); report.errors++; }
+      } catch (error) {
+        this.Z.logError(error);
+        if (this.outOfBudget(error)) { report.budgetGone = true; report.refusal = error; report.remaining = list.length - index; break; }
+        report.errors++;
+      }
     }
     return report;
   }
@@ -2863,16 +2872,18 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     const totals = {ok: 0, added: 0, none: 0, 'not-found': 0, unsupported: 0, error: 0, already: 0};
     const failures = [];
     for (const [index, item] of items.entries()) {
+      if (this.stopping) break;
       onProgress?.(index, items.length, item);
       try {
-        const result = await this.fetchSupplementary(item, {pdfOnly, refetch});
+        const result = await this.fetchSupplementary(item, {pdfOnly, refetch, patient: items.length >= CustomStyleRuntime.RUN});
         totals[result.status] = (totals[result.status] || 0) + 1;
         totals.added += result.added || 0;
         if (result.status === 'error') failures.push(this.bibliographyRecord(item).title + ': ' + result.reason);
       } catch (error) {
         this.Z.logError(error);
+        if (items.length > 1 && this.outOfBudget(error)) { totals.budgetGone = true; totals.refusal = error; totals.remaining = items.length - index; break; }
         totals.error++;
-        failures.push(this.bibliographyRecord(item).title + ': ' + error.message);
+        failures.push(this.bibliographyRecord(item).title + ': ' + this.t(CustomStyleRuntime.failures.describe(error)));
       }
     }
     return {...totals, failures};
@@ -3512,14 +3523,14 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   // caching by journal is the difference between a sweep that fits the daily
   // budget and one that cannot. An expired row is returned as it is; only
   // `refresh` (the reader's press, or opening that journal) asks again.
-  async fetchJournalMetric(record, {signal, refresh = false} = {}) {
+  async fetchJournalMetric(record, {signal, refresh = false, patient} = {}) {
     const key = this.journalTools2.cacheKey(record);
     if (!record.name && !record.issn) return null;
     const store = this.journalCache();
     if (store[key] && !refresh) return store[key];
     const url = this.journalTools2.lookupURL(record, this.discoverOptions());
     if (!url) return null;
-    const payload = await this.discoverJSON(url, {signal});
+    const payload = await this.discoverJSON(url, {signal, patient});
     const source = this.journalTools2.pickSource(payload, record);
     const now = new Date().toISOString(), version = this.constructor.JOURNAL_VERSION;
     if (!source || source.citedness == null) {
@@ -3589,13 +3600,13 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     }
     const codes = [...byISSN.keys()];
     for (let start = 0; start < codes.length; start += 50) {
-      if (signal?.aborted) break;
+      if (signal?.aborted || this.stopping) break;
       const batch = codes.slice(start, start + 50);
       onProgress?.(start, codes.length);
       const url = this.journalTools2.profilesURL(batch, this.discoverOptions());
       if (!url) break;
       try {
-        const payload = await this.discoverJSON(url, {signal});
+        const payload = await this.discoverJSON(url, {signal, patient: true});
         result.requests++;
         for (const source of this.journalTools2.readSources(payload)) {
           const keys = new Set();
@@ -3610,7 +3621,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         for (const code of batch) for (const key of byISSN.get(code) || []) if (!store[key].profileAt || store[key].profileAt < HIERARCHY_SINCE) store[key].profileAt = now;
         this.dirty = true;
       } catch (error) {
-        if (this.outOfBudget(error)) { result.budgetGone = true; break; }
+        if (this.outOfBudget(error)) { result.budgetGone = true; result.refusal = error; break; }
         this.Z.logError(error);
       }
       if (start + 50 < codes.length) await this.pause(150);
@@ -3627,13 +3638,14 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     return hit && hit.citedness != null ? hit : null;
   }
 
-  // A service that refuses mid-sweep (OpenAlex meters by the day) is normal, not
-  // a fault: stop, keep what was learned, and say how many are left, because the
+  // A service that refuses mid-sweep (OpenAlex meters by the day), or that is
+  // left alone because it kept failing (`held`, web.js), is normal, not a fault:
+  // stop, keep what was learned, and say how many are left, because the
   // cache is permanent and the next sweep resumes exactly where this one stopped.
   // refusedNote() says which service it was and when to come back.
   outOfBudget(error) {
     const status = Number(error?.status ?? error?.xmlhttp?.status ?? 0);
-    if (status === 429) return true;
+    if (status === 429 || error?.held) return true;
     return /insufficient budget|rate limit/i.test(String(error?.message || ''));
   }
 
@@ -3650,14 +3662,15 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     const queue = [...wanted.values()];
     const result = {journals: queue.length, found: 0, missing: 0, failed: 0, remaining: 0, budgetGone: false};
     for (const [index, record] of queue.entries()) {
-      if (signal?.aborted) { result.remaining = queue.length - index; break; }
+      if (signal?.aborted || this.stopping) { result.remaining = queue.length - index; break; }
       onProgress?.(index, queue.length, record);
       try {
-        const hit = await this.fetchJournalMetric(record, {signal});
+        const hit = await this.fetchJournalMetric(record, {signal, patient: true});
         if (hit && hit.citedness != null) result.found++; else result.missing++;
       } catch (error) {
+        if (error?.name === 'AbortError') { result.remaining = queue.length - index; break; }
         if (this.outOfBudget(error)) {
-          result.budgetGone = true;
+          result.budgetGone = true; result.refusal = error;
           result.remaining = queue.length - index;
           break;
         }
@@ -4239,13 +4252,13 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     const ids = [...wanted.keys()], options = this.discoverOptions();
     const involved = new Set([...wanted.values()].flat().map(entry => entry.row));
     for (let i = 0; i < ids.length; i += this.discoverTools.AUTHOR_BATCH) {
-      if (signal?.aborted) break;
+      if (signal?.aborted || this.stopping) break;
       const url = this.discoverTools.watchedNewsURL(ids.slice(i, i + this.discoverTools.AUTHOR_BATCH), options);
       if (!url) continue;
       let payload;
-      try { payload = await this.discoverJSON(url, {signal}); result.requests++; }
+      try { payload = await this.discoverJSON(url, {signal, patient: true}); result.requests++; }
       catch (error) {
-        if (this.outOfBudget(error)) { result.budgetGone = true; break; }
+        if (this.outOfBudget(error)) { result.budgetGone = true; result.refusal = error; break; }
         this.Z.logError(error); continue;
       }
       for (const found of this.discoverTools.readWorks(payload)) {
@@ -4269,7 +4282,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         result.requests += await this.lookUpOrcids([...involved], {signal});
         result.orcidRequests += await this.fetchOrcidPlaces([...involved], {signal});
       } catch (error) {
-        if (this.outOfBudget(error)) result.budgetGone = true; else this.Z.logError(error);
+        if (this.outOfBudget(error)) { result.budgetGone = true; result.refusal = error; } else this.Z.logError(error);
       }
     }
     const library = typeof this.libraryPapers === 'function' ? this.libraryPapers() : [];
@@ -4586,13 +4599,16 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     for (const row of rows) for (const work of row.news || []) {
       if (work.doi && !work.signals) jobs.push(work);
     }
-    let checked = 0, flagged = 0;
+    let checked = 0, flagged = 0, stopped = false;
     // Five at a time: Crossref answers a polite request in about a second, and
     // one at a time turned a long watchlist into a sweep nobody waited for.
+    // The news itself is waiting behind this. When none of five gets an answer the rest is left for the next check.
     for (let start = 0; start < jobs.length; start += 5) {
-      if (signal?.aborted || !this.active || this.stopping) break;
+      if (stopped || signal?.aborted || !this.active || this.stopping) break;
       onProgress?.(start, jobs.length);
-      await Promise.all(jobs.slice(start, start + 5).map(async work => {
+      const asked = jobs.slice(start, start + 5);
+      let failed = 0;
+      await Promise.all(asked.map(async work => {
         try {
           const {signals} = await this.fetchPaperSignals(null, {signal, crossrefOnly: true, record: {DOI: work.doi, title: work.title}});
           if (!signals) return;
@@ -4600,7 +4616,12 @@ var CustomStyleRuntime = class CustomStyleRuntime {
           checked++;
           if (signals.rank >= 1) flagged++;
           this.dirty = true;
-        } catch (error) { this.Z.logError(error); }
+        } catch (error) {
+          this.Z.logError(error);
+          const status = Number(error?.status) || 0;
+          // Refused for what this paper is, the service is there and the rest is asked for.
+          if (this.outOfBudget(error) || !(status >= 400 && status < 500) && ++failed === asked.length) stopped = true;
+        }
       }));
     }
     if (checked) { this.cache.watchedAuthors = this.watchedAuthors(); await this.flush(); }
@@ -4619,7 +4640,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   }
   async sweepWatchedAuthorsOnce({months = 18, onProgress, signal} = {}) {
     const rows = this.watchedAuthors();
-    const result = {authors: rows.length, withNews: 0, works: 0, added: 0, requests: 0, budgetGone: false, remaining: 0};
+    const result = {authors: rows.length, checked: 0, withNews: 0, works: 0, added: 0, requests: 0, budgetGone: false, remaining: 0};
     if (!rows.length) return result;
     // A sweep is a request for what is new: the author pages asked earlier are forgotten.
     for (const key of [...(this.discoverCache?.keys?.() || [])]) if (String(key).startsWith('author:')) this.discoverCache.delete(key);
@@ -4661,15 +4682,15 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     const profiles = new Map();
     result.profiles = 0;
     for (const batch of batches) {
-      if (signal?.aborted) break;
+      if (signal?.aborted || this.stopping) break;
       const url = this.discoverTools.watchedProfilesURL(batch, options);
       if (!url) continue;
       try {
-        const payload = await this.discoverJSON(url, {signal});
+        const payload = await this.discoverJSON(url, {signal, patient: true});
         result.requests++;
         for (const profile of this.discoverTools.readProfiles(payload)) { profiles.set(profile.id, profile); result.profiles++; }
       } catch (error) {
-        if (this.outOfBudget(error)) { result.budgetGone = true; result.remaining = batches.length; break; }
+        if (this.outOfBudget(error)) { result.budgetGone = true; result.refusal = error; result.remaining = batches.length; break; }
         this.Z.logError(error);
       }
       await this.pause(150);
@@ -4682,7 +4703,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         const settled = await this.classifyStoredNews({signal});
         result.requests += settled.requests;
         result.classified = settled;
-        if (settled.budgetGone) { result.budgetGone = true; result.remaining = batches.length; return result; }
+        if (settled.budgetGone) { result.budgetGone = true; result.refusal = settled.refusal; result.remaining = batches.length; return result; }
       } catch (error) { this.Z.logError(error); }
     }
     /* A batch that failed (a 503, a timeout) used to fall through as "checked,
@@ -4690,7 +4711,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
        last-checked date moved on. They are now left exactly as they were, and
        a batch cut off at the page limit keeps its authors' old date, so the
        next sweep starts where this one could not reach. */
-    const failed = new Set(), unfinished = new Set(), resumed = new Map();
+    const failed = new Set(), unfinished = new Set(), long = new Set(), read = new Set(), resumed = new Map();
     const startedAt = new Date().toISOString();
     /* A batch cut off last time carries on from where it stopped: the same
        fifty authors, the same window, the saved cursor. Starting again from
@@ -4700,7 +4721,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       return saved && saved.batch === key && saved.cursor && batch.every(id => byID.get(id)?.resume?.batch === key) ? saved : null;
     };
     for (const [index, batch] of batches.entries()) {
-      if (signal?.aborted) { result.remaining = batches.length - index; break; }
+      if (signal?.aborted || this.stopping) { result.remaining = batches.length - index; break; }
       onProgress?.(index, batches.length);
       const carried = resumeOf(batch);
       let cursor = carried ? carried.cursor : '*';
@@ -4713,7 +4734,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         for (let page = 0; page < 8 && cursor; page++) {
           const url = this.discoverTools.watchedWorksURL(batch, {...options, since, cursor});
           if (!url) break;
-          const payload = await this.discoverJSON(url, {signal});
+          const payload = await this.discoverJSON(url, {signal, patient: true});
           result.requests++;
           const works = this.discoverTools.readWorks(payload);
           for (const [id, list] of this.discoverTools.attribute(works, batch)) {
@@ -4724,11 +4745,16 @@ var CustomStyleRuntime = class CustomStyleRuntime {
           cursor = works.length ? payload?.meta?.next_cursor || '' : '';
           if (cursor) { remember(cursor); await this.pause(150); }
         }
-        if (cursor) for (const id of batch) unfinished.add(id);
+        for (const id of batch) read.add(id);
+        if (cursor) for (const id of batch) { unfinished.add(id); long.add(id); }
         else for (const id of batch) { const row = byID.get(id); if (row) delete row.resume; }
       } catch (error) {
-        // The batch whose later pages the budget stopped is part-read: kept as such, not called complete.
-        if (this.outOfBudget(error)) { result.budgetGone = true; result.remaining = batches.length - index; for (const id of batch) unfinished.add(id); if (cursor !== '*') remember(cursor); break; }
+        // The batch whose later pages the budget or the reader stopped is part-read: kept as such, not called complete.
+        const stopped = error?.name === 'AbortError';
+        if (stopped || this.outOfBudget(error)) {
+          if (!stopped) { result.budgetGone = true; result.refusal = error; }
+          result.remaining = batches.length - index; for (const id of batch) unfinished.add(id); if (cursor !== '*') remember(cursor); break;
+        }
         this.Z.logError(error);
         for (const id of batch) failed.add(id);
         /* The pages this batch read are thrown away with it, so the place it
@@ -4737,7 +4763,9 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         for (const id of batch) { const row = byID.get(id); if (!row) continue; if (carried) row.resume = {...carried}; else delete row.resume; }
       }
     }
-    result.failed = failed.size;result.unfinished = unfinished.size;
+    // People, not records: one of them can have several.
+    const among = ids => rows.filter(row => ids.has(this.discoverTools.shortID(row.id)) || ids.has(row.id)).length;
+    result.failed = among(failed); result.unfinished = among(long);
     const owned = this.libraryDOIs();
     /* The namesake check's trusted evidence, gathered once for the run: the
        library's papers, and ORCID's employment and education for the people
@@ -4755,10 +4783,12 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     }
     const checkedAt = new Date().toISOString();
     for (const row of rows) {
-      // A batch that never ran must not be recorded as "checked, nothing new" --
-      // that would hide real news behind a clean-looking row.
-      if (!found.has(row.id) && (result.budgetGone || result.remaining)) continue;
+      // A batch that never ran, or was cut off, must not be recorded as "checked, nothing new" --
+      // that would hide real news behind a clean-looking row. What a cut-off one did find is kept.
+      const whole = read.has(this.discoverTools.shortID(row.id)) || read.has(row.id);
+      if (!whole && !found.has(row.id)) continue;
       if (failed.has(this.discoverTools.shortID(row.id)) || failed.has(row.id)) continue;
+      if (whole) result.checked++;
       const seen = new Set(row.seen || []);
       /* A paper published before this author was followed is not news.
 
@@ -5142,9 +5172,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         await this.pause(wait * 1000);
         continue;
       }
-      const error = new Error(response?.status === 429 ? 'Wikidata is limiting requests right now' : `Wikidata answered ${response?.status}`);
-      error.busy = response?.status === 429;
-      throw error;
+      throw new Error(response?.status === 429 ? 'Wikidata is limiting requests right now' : `Wikidata answered ${response?.status}`);
     }
     return null;
   }
@@ -5163,32 +5191,35 @@ var CustomStyleRuntime = class CustomStyleRuntime {
           (two requests per 50 people), and the person's official website;
        3. failing a photograph, that website and the ones listed on ORCID, read
           for a portrait named as this person (author-portrait.js decides).
-     A miss is remembered for two months; a busy Wikidata is not a miss. */
-  async findPortraits(people, {signal, onProgress, refresh = false} = {}) {
+     A miss is remembered for two months; a Wikidata that could not be asked (`busy`) is not a miss. `hold`: in a search
+     nobody pressed for, how many days a person is left alone whose last one could not be finished. */
+  async findPortraits(people, {signal, onProgress, refresh = false, hold = 0} = {}) {
     const tools = this.portraitTools, store = this.portraitCache(), discover = this.discoverTools;
     const result = {asked: 0, found: 0, wikimedia: 0, scholar: 0, homepage: 0, none: 0, busy: false, requests: 0};
     const want = (Array.isArray(people) ? people : [])
       .map(person => ({...person, id: discover.shortID(person?.id)}))
       .filter(person => person.id.startsWith('A'))
-      .filter(person => {
-        const known = store[person.id];
-        return refresh || !known || tools.stale(known.checkedAt) || (!known.url && (known.v || 1) < this.PORTRAIT_VERSION);
-      });
+      .filter(person => refresh || CustomStyleRuntime.portraitDue(store[person.id], tools, this.PORTRAIT_VERSION, hold));
     result.asked = want.length;
     if (!want.length) return result;
 
+    // Without the profiles nobody's ORCID is known, and without it a face cannot be looked for: that is not "no photo".
+    let noProfiles = false;
+    const patient = want.length >= CustomStyleRuntime.RUN;
     const lacking = want.filter(person => !tools.bareOrcid(person.orcid)).map(person => person.id);
     for (let i = 0; i < lacking.length; i += discover.AUTHOR_BATCH) {
+      if (this.stopping) return result;
       const url = discover.watchedProfilesURL(lacking.slice(i, i + discover.AUTHOR_BATCH), this.discoverOptions());
       if (!url) continue;
       try {
         result.requests++;
-        for (const profile of discover.readProfiles(await this.discoverJSON(url, {signal}))) {
+        for (const profile of discover.readProfiles(await this.discoverJSON(url, {signal, patient}))) {
           const person = want.find(row => row.id === profile.id);
           if (person && profile.orcid) person.orcid = profile.orcid;
         }
       } catch (error) {
         if (error?.name === 'AbortError') throw error;
+        noProfiles = true;
         if (this.outOfBudget(error)) break;
         this.Z.logError(error);
       }
@@ -5212,12 +5243,13 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       }
     } catch (error) {
       if (error?.name === 'AbortError') throw error;
-      result.busy = !!error?.busy;
+      result.busy = true;
       this.Z.logError(error);
     }
 
     for (const [index, person] of want.entries()) {
       signal?.throwIfAborted?.();
+      if (this.stopping) break;
       onProgress?.('pages', index, want.length);
       const orcid = tools.bareOrcid(person.orcid);
       const known = byOrcid.get(orcid);
@@ -5234,12 +5266,13 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         result.scholar++;
       } else {
         const pages = known?.site ? [known.site] : [];
+        let unread = noProfiles && !orcid;
         const listURL = tools.orcidURL(orcid);
         if (listURL) {
           try {
             result.requests++;
-            pages.push(...tools.readResearcherURLs(await this.discoverJSON(listURL, {signal, headers: {Accept: 'application/json'}})));
-          } catch (error) { if (error?.name === 'AbortError') throw error; this.Z.logError(error); }
+            pages.push(...tools.readResearcherURLs(await this.discoverJSON(listURL, {signal, patient, headers: {Accept: 'application/json'}})));
+          } catch (error) { if (error?.name === 'AbortError') throw error; this.Z.logError(error); unread = Number(error?.status) !== 404; }
         }
         // A Google Scholar profile page is not read: the photo there is taken, if at all, by its ID from Wikidata above.
         for (const page of [...new Set(pages)].filter(url => !/^https?:\/\/scholar\.google\./i.test(url)).slice(0, 2)) {
@@ -5252,8 +5285,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
           if (found && !(await this.isImage(found.url, {signal}))) continue;
           if (found) { record.url = found.url; record.source = found.source; record.page = page; result.homepage++; break; }
         }
-        // Wikidata could not be asked: this is not an answer, so nothing is kept.
-        if (!record.url && result.busy) continue;
+        // Wikidata, the profiles or the person's own list could not be asked: this is not an answer, and only the try is noted.
+        if (!record.url && (result.busy || unread)) { store[person.id] = {...store[person.id], busyAt: Date.now()}; this.dirty = true; continue; }
         await this.pause(150);
       }
       store[person.id] = record;
@@ -5493,26 +5526,33 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   async fetchPortrait(person, {signal, refresh = false} = {}) {
     const id = this.discoverTools.shortID(person?.id);
     if (!id.startsWith('A')) return null;
-    await this.findPortraits([{...person, id}], {signal, refresh});
+    await this.findPortraits([{...person, id}], {signal, refresh, hold: 1});
     return this.portraitOf(id);
   }
 
   // Every followed author at once, from the watchlist's button.
   // One search at a time: the button and the quiet pass after a news sweep
-  // share it rather than asking Wikidata twice.
-  async findWatchedPortraits(options = {}) {
+  // share it rather than asking Wikidata twice. The quiet pass leaves out the
+  // people on hold, so a press waits for it and then looks for everybody.
+  async findWatchedPortraits({quiet = false, ...options} = {}) {
+    while (!quiet && this.portraitJob?.quiet) await this.portraitJob.catch(() => {});
     if (this.portraitJob) return this.portraitJob;
-    this.portraitJob = this.findPortraits(this.watchedAuthors(), options);
-    try { return await this.portraitJob; } finally { this.portraitJob = null; }
+    const job = this.portraitJob = this.findPortraits(this.watchedAuthors(), {...options, hold: quiet ? CustomStyleRuntime.PORTRAIT_REST : 0});
+    job.quiet = quiet;
+    try { return await job; } finally { this.portraitJob = null; }
   }
 
-  // How many followed authors have never been looked for, or are due again.
+  // How many followed authors the quiet pass would look for: never looked for, or due again.
   portraitsDue() {
-    const store = this.portraitCache(), tools = this.portraitTools;
-    return this.watchedAuthors().filter(person => {
-      const known = store[this.discoverTools.shortID(person?.id)];
-      return !known || tools.stale(known.checkedAt) || (!known.url && (known.v || 1) < this.PORTRAIT_VERSION);
-    }).length;
+    const store = this.portraitCache();
+    return this.watchedAuthors().filter(person => CustomStyleRuntime.portraitDue(store[this.discoverTools.shortID(person?.id)],
+      this.portraitTools, this.PORTRAIT_VERSION, CustomStyleRuntime.PORTRAIT_REST)).length;
+  }
+  // Days between two quiet passes over people whose search could not be finished.
+  static PORTRAIT_REST = 7;
+  static portraitDue(known, tools, version, hold = 0) {
+    if (hold && Math.abs(Date.now() - known?.busyAt) < hold * 864e5) return false;
+    return !known || tools.stale(known.checkedAt) || (!known.url && (known.v || 1) < version);
   }
 
   // No extra requests: the works the author tab already fetched carry every
@@ -5604,7 +5644,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       const url = this.patentTools.searchURL(row.name);
       if (!url) continue;
       try {
-        const payload = await this.discoverJSON(url, {signal, headers: this.patentTools.headers(key)});
+        const payload = await this.discoverJSON(url, {signal, patient: true, headers: this.patentTools.headers(key)});
         result.requests++;
         const found = this.patentTools.readPatents(payload).filter(patent => this.patentTools.matchesInventor(patent, row.name));
         const seen = new Set(row.patentsSeen || []);
@@ -5620,7 +5660,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       } catch (error) {
         const status = Number(error?.status || error?.xmlhttp?.status || 0);
         if (status === 401 || status === 403) { result.unauthorized = true; break; }
-        if (this.outOfBudget(error) || status === 429) { result.budgetGone = true; break; }
+        if (this.outOfBudget(error) || status === 429) { result.budgetGone = true; result.refusal = error; break; }
         this.Z.logError(error);
       }
       if (index + 1 < due.length) await this.pause(1000);
@@ -5646,15 +5686,29 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   }
 
   /* Every lookup goes out through web.js: a refusal comes back at once, a stop ends the request, and once OpenAlex has
-     said that the day's budget is spent no feature asks it again before the hour it named. */
-  async discoverJSON(url, {signal, headers} = {}) {
-    return CustomStyleRuntime.web(this).read(url, {signal, headers, timeout: 30000});
+     said that the day's budget is spent no feature asks it again before the hour it named. `patient`: this is one of a
+     run's many, which waits for a service that failed for a moment. */
+  async discoverJSON(url, {signal, headers, patient} = {}) {
+    return CustomStyleRuntime.web(this).read(url, {signal, headers, patient, timeout: 30000});
   }
   static web(runtime) { return (typeof CustomStyleWeb !== 'undefined' ? CustomStyleWeb : require('./web.js')).of(runtime); }
-  // Why a run stopped at a refusal: which service it was and, when it said so, until when. In the reader's language.
-  refusedNote() {
-    const failures = typeof CustomStyleFailures !== 'undefined' ? CustomStyleFailures : require('./failures.js');
-    return failures.describe(CustomStyleRuntime.web(this).refusal() || {status: 429, url: this.discoverTools.API});
+  // Why a run stopped at a refusal: which service it was and, when it said so, until when. In the reader's language. A run
+  // keeps the refusal it stopped at in its report (`refusal`); without a report it is the latest one of any.
+  refusedNote(report) {
+    return CustomStyleRuntime.failures.describe(report?.refusal || CustomStyleRuntime.web(this).refusal() || {status: 429, url: this.discoverTools.API});
+  }
+  static get failures() { return typeof CustomStyleFailures !== 'undefined' ? CustomStyleFailures : require('./failures.js'); }
+  // What went wrong, said in the panel in the reader's words.
+  sayWhy(win, error) { this.Z.logError(error); return this.say(win, CustomStyleRuntime.failures.describe(error)); }
+  // The papers a run did not get to because it stopped at a service, and why it did. '' for one that went through.
+  leftNote(report) { return report?.budgetGone ? `남은 문헌: ${report.remaining || 0}편` + '\n' + this.refusedNote(report) : ''; }
+  // A run waits for a service that cannot be asked now: said where its progress stands, for as long as it waits.
+  tellWait(url, ms) {
+    const text = `${CustomStyleRuntime.failures.service(url) || this.t('조회처')} 조회가 잠시 되지 않아 ${Math.ceil(ms / 1000)}초 뒤에 이어서 합니다.`;
+    for (const [win, state] of this.windows || []) {
+      if (win?.closed) continue;
+      try { state?.workbench?.setStatus?.(text, {ms}); } catch (error) { this.Z.logError(error); }
+    }
   }
 
   /* Titles for bare OpenAlex IDs -- the papers a citation map knows only as
@@ -5851,7 +5905,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       if (!doi) { report.noDOI++; store[key] = {doi: '', missing: true, checkedAt: new Date().toISOString()}; continue; }
       wanted.push({key, doi, item});
     }
-    const extraRows = [];
+    const extraRows = [], patient = wanted.length >= CustomStyleRuntime.RUN;
     for (let start = 0; start < wanted.length; start += 50) {
       if (signal?.aborted || !this.active || this.stopping) break;
       const batch = wanted.slice(start, start + 50);
@@ -5859,7 +5913,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       const url = this.discoverTools.worksByDOIsURL(batch.map(row => row.doi), options);
       if (!url) continue;
       try {
-        const works = this.discoverTools.readWorks(await this.discoverJSON(url, {signal}));
+        const works = this.discoverTools.readWorks(await this.discoverJSON(url, {signal, patient}));
         report.asked += batch.length;
         const byDOI = new Map(works.map(work => [this.discoverTools.bareDOI(work.doi), work]));
         for (const row of batch) {
@@ -5893,9 +5947,16 @@ var CustomStyleRuntime = class CustomStyleRuntime {
           };
         }
         this.dirty = true;
-      } catch (error) { this.Z.logError(error); report.errors++; }
+      } catch (error) {
+        // Stopped by the reader: these did not fail, they were not asked about.
+        if (error?.name === 'AbortError') break;
+        this.Z.logError(error);
+        // Left without an answer are the papers behind and the ones that failed on the way here.
+        if (this.outOfBudget(error)) { report.budgetGone = true; report.refusal = error; report.remaining = wanted.length - start + report.errors; break; }
+        report.errors += batch.length;
+      }
     }
-    report.institutions = await this.sweepInstitutions({signal});
+    report.institutions = await this.sweepInstitutions({signal, patient});
     // The cache just learned these counts; an Extra line that disagrees is brought along (when the reader has that on).
     if (extraRows.length && typeof this.syncCitationExtras === 'function') {
       try { report.extras = (await this.syncCitationExtras(extraRows.filter(r => Number.isSafeInteger(r.count)))).written || 0; } catch (error) { this.Z.logError(error); }
@@ -5922,17 +5983,18 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     const report = {asked: 0, found: 0, citers: 0, already: 0, noWork: 0, errors: 0};
     const options = this.discoverOptions();
     const list = [...new Set(items)].filter(item => this.isRegular(item));
+    const kept = key => !refetch && store[key] && !(stale && this.citedByRowStatus(store[key]) === 'stale');
     for (const [index, item] of list.entries()) {
       if (signal?.aborted || !this.active || this.stopping) break;
       onProgress?.(index, list.length);
       const key = this.identity(item);
-      if (!refetch && store[key] && !(stale && this.citedByRowStatus(store[key]) === 'stale')) { report.already++; continue; }
+      if (kept(key)) { report.already++; continue; }
       const work = works[key];
       if (!work?.openalex) { report.noWork++; continue; }
       const url = this.discoverTools.citingURL(work.openalex, {...options, limit});
       if (!url) { report.noWork++; continue; }
       try {
-        const citing = this.discoverTools.readWorks(await this.discoverJSON(url, {signal}));
+        const citing = this.discoverTools.readWorks(await this.discoverJSON(url, {signal, patient: list.length >= CustomStyleRuntime.RUN}));
         report.asked++;
         if (citing.length) report.found++;
         report.citers += citing.length;
@@ -5945,7 +6007,16 @@ var CustomStyleRuntime = class CustomStyleRuntime {
           checkedAt: new Date().toISOString()
         };
         this.dirty = true;
-      } catch (error) { this.Z.logError(error); report.errors++; }
+      } catch (error) {
+        if (error?.name === 'AbortError') break;
+        this.Z.logError(error);
+        if (this.outOfBudget(error)) {
+          report.budgetGone = true; report.refusal = error;
+          report.remaining = list.slice(index).map(left => this.identity(left)).filter(left => !kept(left) && works[left]?.openalex).length + report.errors;
+          break;
+        }
+        report.errors++;
+      }
     }
     if (report.asked) { await this.flush(); await this.refreshWindows(); }
     return report;
@@ -5963,7 +6034,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   }
 
   // Every institution the stored works mention, looked up once.
-  async sweepInstitutions({signal} = {}) {
+  async sweepInstitutions({signal, patient} = {}) {
     const known = this.institutionTable();
     const works = Object.values(this.paperWorks());
     /* "Not found" is an answer only from a batch OpenAlex answered, and it
@@ -5992,7 +6063,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       try {
         const checkedAt = new Date().toISOString();
         const returned = new Set();
-        for (const row of this.discoverTools.readInstitutions(await this.discoverJSON(url, {signal}))) {
+        for (const row of this.discoverTools.readInstitutions(await this.discoverJSON(url, {signal, patient}))) {
           known[row.ror] = {...row, checkedAt};
           returned.add(row.ror);
           added++;
@@ -6108,7 +6179,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         const url = tools.freshCitersURL(batch, {...options, since, cursor});
         if (!url) break;
         try {
-          const payload = await this.discoverJSON(url, {signal});
+          const payload = await this.discoverJSON(url, {signal, patient: seeds.length >= CustomStyleRuntime.RUN});
           report.requests++;
           const found = tools.readWorks(payload);
           report.found += found.length;
@@ -6131,7 +6202,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
           if (cursor && page + 1 >= Math.max(1, pages)) report.truncated = true;
         } catch (error) {
           this.Z.logError(error);
-          if (this.outOfBudget(error)) report.budgetGone = true;
+          if (this.outOfBudget(error)) { report.budgetGone = true; report.refusal = error; }
           report.partial = true;
           break;
         }
@@ -6200,7 +6271,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     const settle = async (label, promise) => {
       try { return await promise; } catch (error) {
         if (signal?.aborted) throw error;
-        if (this.outOfBudget(error)) { budgetGone = true; refusal = error; }
+        // Left alone for a while is not a spent budget, and the plan says which it was.
+        if (this.outOfBudget(error)) { budgetGone ||= Number(error?.status) === 429; refusal = error; }
         this.Z.logError(error);
         partial.push(label);
         return null;
@@ -6695,7 +6767,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     const text = String(html ?? '')
       // Zotero's editor puts a line break beside every block it writes: how its HTML is laid out, and no line of the memo.
       .replace(/\n?(<\/?(?:p|div|h[1-6]|pre|ol|ul|li|hr|blockquote|table|thead|tbody|tfoot|tr|th|td)\b[^>]*>)\n?/gi, '$1')
-      .replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|h[1-6]|li)>/gi, '\n').replace(/<[^>]+>/g, '')
+      .replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|h[1-6]|li|pre)>/gi, '\n').replace(/<[^>]+>/g, '')
       .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
     return text.replace(/\n+$/, '');
   }
@@ -7027,16 +7099,16 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   // answers 404 for a preprint DOI it has merged into the published work.
   // Both are answers about the paper, not transport failures, so they must not
   // abort the other half of the lookup.
-  async signalsJSON(url, {signal} = {}) {
+  async signalsJSON(url, {signal, patient} = {}) {
     /* Only a 404 says the service does not know the paper. A 429, a 503, a 401
        or a dropped connection is no answer at all: read as "nothing", it turned
        a recorded retraction into a clean paper, and a sweep while OpenAlex
        refused into a clean bill of health for the whole library. It is thrown,
        and the caller leaves the earlier answer standing. */
-    return CustomStyleRuntime.web(this).read(url, {signal, missing: null});
+    return CustomStyleRuntime.web(this).read(url, {signal, patient, missing: null});
   }
 
-  async fetchPaperSignals(item, {signal, crossrefOnly = false, record: given = null} = {}) {
+  async fetchPaperSignals(item, {signal, patient, crossrefOnly = false, record: given = null} = {}) {
     // An item from the library, or -- passed explicitly -- a bare record with
     // a DOI: a watched author's new paper is the second kind, and nothing
     // else about it is known. Explicit, because guessing from the object's
@@ -7053,8 +7125,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     // and the entry is marked partial for a later run to finish.
     let openAlexOut = null;
     const [crossrefPayload, openAlexPayload] = await Promise.all([
-      crossrefURL ? this.signalsJSON(crossrefURL, {signal}) : null,
-      openAlexURL ? this.signalsJSON(openAlexURL, {signal})
+      crossrefURL ? this.signalsJSON(crossrefURL, {signal, patient}) : null,
+      openAlexURL ? this.signalsJSON(openAlexURL, {signal, patient})
         .catch(error => { if (!this.outOfBudget(error)) throw error; openAlexOut = error; return null; })
         : null
     ]);
@@ -7069,7 +7141,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       const titleURL = this.signalTools.openAlexTitleURL(record, options);
       // The title lookup is extra: its failure does not throw away what Crossref already said.
       let hits = null;
-      try { hits = titleURL ? await this.signalsJSON(titleURL, {signal}) : null; }
+      try { hits = titleURL ? await this.signalsJSON(titleURL, {signal, patient}) : null; }
       catch (error) { if (error?.name === 'AbortError') throw error; if (this.outOfBudget(error)) openAlexOut = error; else this.Z.logError(error); }
       for (const raw of Array.isArray(hits?.results) ? hits.results : []) {
         const work = this.signalTools.readOpenAlex(raw);
@@ -7084,7 +7156,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     }
     const summary = this.signalTools.summarise({crossref, openAlex, published, record});
     if (openAlexOut && summary) summary.partial = true;
-    return {signals: summary, reason: "ok", openAlexOut: !!openAlexOut};
+    return {signals: summary, reason: "ok", openAlexOut};
   }
 
   /* What happened around a paper: issues (notices, comments) and reactions
@@ -7112,7 +7184,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       userAgent: `ZotelierPlugin/${this.version || 'dev'} (Zotero plugin; paper attention)`,
       altmetricKey: () => this.pref('altmetricKey', ''),
       openAlexKey: () => this.openAlexKey(),
-      openAlexHeld: () => !!web.held(this.discoverTools.API)
+      openAlexHeld: () => !!web.held()
     });
   }
 
@@ -7164,8 +7236,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         // The paper's identity when asked; a host without the lookup (a test stand-in) is not checked.
         const identify = typeof this.workFingerprint === 'function' ? () => this.workFingerprint(item) : () => null;
         const asked = identify();
-        const {signals, reason, openAlexOut} = await this.fetchPaperSignals(item, {signal});
-        if (openAlexOut) summary.partialOnly = (summary.partialOnly || 0) + 1;
+        const {signals, reason, openAlexOut} = await this.fetchPaperSignals(item, {signal, patient: queue.length >= CustomStyleRuntime.RUN});
+        if (openAlexOut) { summary.partialOnly = (summary.partialOnly || 0) + 1; summary.refusal ||= openAlexOut; }
         // The DOI was changed while the answer was on its way: it is about the old one.
         if (identify() !== asked) { summary.error++; continue; }
         if (!signals) { summary[reason]++; continue; }
@@ -7194,8 +7266,9 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         if (signals.published && !before?.published) summary.newPublished++;
         this.dirty = true; summary.ok++;
       } catch (error) {
+        if (error?.name === 'AbortError') { summary.remaining = queue.length - index; break; }
         if (this.outOfBudget(error)) {
-          summary.budgetGone = true;
+          summary.budgetGone = true; summary.refusal = error;
           summary.remaining = queue.length - index;
           break;
         }
@@ -7224,9 +7297,10 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     const lines = [this.t(`소속 조회: ${report.found}편 확인 · 기관 ${report.institutions}곳`)
       + (report.missing ? this.t(` · OpenAlex에 없음 ${report.missing}`) : '')
       + (report.noDOI ? this.t(` · DOI 없음 ${report.noDOI}`) : '')
-      + (report.errors ? this.t(` · 조회 실패 ${report.errors}`) : '')];
+      + (report.errors && !report.budgetGone ? this.t(` · 조회 실패 ${report.errors}`) : '')];
+    if (report.budgetGone) lines.push(this.leftNote(report));
     if (report.noDOI && !report.found) lines.push('소속은 DOI로 찾습니다. 문헌의 DOI 칸을 채운 뒤 다시 조회하세요.');
-    this.say(win, lines.join('\n'), {error: !!report.errors && !report.found});
+    this.say(win, lines.join('\n'), {error: !report.found && !!(report.errors || report.budgetGone)});
     return report;
   }
 
@@ -7243,7 +7317,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
 
   showBackfillProgress(win, stage, done, total) {
     const label = {files: '첨부파일 종류', works: '인용 목록·소속', signals: '철회·공개접근 신호', journals: '저널 지표', authors: '관심 저자 새 논문', patents: '관심 저자 특허'}[stage] || stage;
-    const text = `${label} 채우는 중 ${done + 1}/${total}`;
+    const text = `${this.t(label)} 채우는 중 ${done + 1}/${total}`;
     for (const [target, state] of this.windows) {
       if (target.closed) continue;
       try { state?.workbench?.setStatus?.(text); } catch (error) { this.Z.logError(error); }
@@ -7251,37 +7325,50 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   }
 
   backfillSummary(report) {
-    const lines = [];
+    // Each part is put into the reader's language on its own: the line as a whole is in no table.
+    const lines = [], line = (...parts) => lines.push(parts.filter(Boolean).map(part => this.t(part)).join(''));
     if (report.files) {
-      lines.push(`첨부파일: 본문 ${report.files.article} · 보충자료 ${report.files.supplementary}`
-        + (report.files.duplicate ? ` · 중복 ${report.files.duplicate}` : '')
-        + (report.files.foreign ? ` · 다른 논문 ${report.files.foreign}` : ''));
+      line(`첨부파일: 본문 ${report.files.article} · 보충자료 ${report.files.supplementary}`,
+        report.files.duplicate && ` · 중복 ${report.files.duplicate}`,
+        report.files.foreign && ` · 다른 논문 ${report.files.foreign}`);
     }
     if (report.works) {
-      lines.push(`인용 목록: ${report.works.found}편 · 참고문헌 ${report.works.references}건`
-        + ` · 기관 ${report.works.institutions}곳`
-        + (report.works.missing ? ` · OpenAlex에 없음 ${report.works.missing}` : '')
-        + (report.works.noDOI ? ` · DOI 없음 ${report.works.noDOI}` : ''));
+      line(`인용 목록: ${report.works.found}편 · 참고문헌 ${report.works.references}건`,
+        ` · 기관 ${report.works.institutions}곳`,
+        report.works.missing && ` · OpenAlex에 없음 ${report.works.missing}`,
+        report.works.noDOI && ` · DOI 없음 ${report.works.noDOI}`,
+        report.works.errors && !report.works.budgetGone && ` · 조회 실패 ${report.works.errors}`);
+      if (report.works.budgetGone) lines.push(`남은 문헌: ${report.works.remaining || 0}편`);
     }
     if (report.signals) {
-      lines.push(`철회·공개접근 신호: ${report.signals.ok}편 확인`
-        + (report.signals['not-found'] ? ` · ${report.signals['not-found']}편은 기록 없음` : '')
-        + (report.signals.error ? ` · ${report.signals.error}편 조회 실패` : ''));
+      line(`철회·공개접근 신호: ${report.signals.ok}편 확인`,
+        report.signals['not-found'] && ` · ${report.signals['not-found']}편은 기록 없음`,
+        report.signals.error && ` · ${report.signals.error}편 조회 실패`);
       if (report.signals.newRetracted || report.signals.newPublished) {
         lines.push(`  새로 철회 ${report.signals.newRetracted || 0} · 새로 게재 ${report.signals.newPublished || 0}`);
       }
       if (report.signals.partialOnly) {
-        lines.push(`  그중 ${report.signals.partialOnly}편은 철회 여부만 확인했습니다(공개접근 정보는 한도 복구 후 자동으로 채웁니다).`);
+        lines.push(`  그중 ${report.signals.partialOnly}편은 철회 여부만 확인했습니다(공개접근 정보는 OpenAlex 조회가 다시 되면 자동으로 채웁니다).`);
       }
-    } else lines.push('철회·공개접근 신호: 더 확인할 문헌이 없습니다.');
-    if (report.journals) lines.push(`저널 지표: ${report.journals.found}종 확인 · ${report.journals.missing}종은 OpenAlex에도 없음`);
+      if (report.signals.budgetGone) lines.push(`남은 문헌: ${report.signals.remaining || 0}편`);
+    // Of a run stopped before it came to them, nothing is known.
+    } else if (!['files', 'works'].includes(report.stage)) lines.push('철회·공개접근 신호: 더 확인할 문헌이 없습니다.');
+    if (report.journals) {
+      line(`저널 지표: ${report.journals.found}종 확인 · ${report.journals.missing}종은 OpenAlex에도 없음`,
+        report.journals.failed && ` · 조회 실패 ${report.journals.failed}`);
+      if (report.journals.budgetGone) lines.push(`남은 저널: ${report.journals.remaining || 0}종`);
+    }
     if (report.authors) {
-      lines.push(report.authors.withNews
-        ? `관심 저자: ${report.authors.withNews}명이 새 논문 ${report.authors.works}편`
-        : `관심 저자: ${report.authors.authors}명 확인, 새 논문 없음`);
+      // Of people nobody was asked about there is nothing to say.
+      const {withNews, works, failed, checked = report.authors.authors} = report.authors;
+      if (withNews) lines.push(`관심 저자: ${withNews}명이 새 논문 ${works}편`);
+      else if (checked) lines.push(`관심 저자: ${checked}명 확인, 새 논문 없음`);
+      if (failed) lines.push(`관심 저자 ${failed}명은 서버 오류로 확인하지 못했습니다. 이전 소식은 그대로 두었습니다.`);
     }
     if (report.budgetGone) {
-      lines.push('', this.refusedNote(), '다시 실행하면 남은 것부터 이어서 채웁니다.');
+      // Each service that stopped a part is named once.
+      const parts = [report.works, report.signals, report.journals, report.journals?.profiles, report.authors, report.patents].filter(part => part?.budgetGone);
+      lines.push('', ...new Set(parts.map(part => this.refusedNote(part))), '다시 실행하면 남은 것부터 이어서 채웁니다.');
     }
     return lines.join('\n');
   }
@@ -7362,6 +7449,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   async backfill({libraryID, signal, onProgress, pace = 250} = {}) {
     const report = {files: null, works: null, signals: null, journals: null, authors: null, patents: null, budgetGone: false, stage: null};
     const note = (stage, done, total) => onProgress?.({stage, done, total});
+    // A part stops by itself at a service that refuses. The next one goes on: it may ask another service, and the one that refused is not asked again (web.js).
+    const ended = part => { if (part?.budgetGone) report.budgetGone = true; };
 
     // Reading files costs no request, so it goes first and finishes even when
     // the day's API budget is already gone.
@@ -7381,6 +7470,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     report.stage = 'works';
     report.works = await this.sweepPaperWorks(await this.libraryItems(libraryID),
       {signal, onProgress: (done, total) => note('works', done, total)});
+    ended(report.works);
     if (signal?.aborted || !this.active || this.stopping) return report;
 
     report.stage = 'signals';
@@ -7388,7 +7478,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     if (papers.length) {
       report.signals = await this.refreshPaperSignals(papers,
         {signal, pace, onProgress: (done, total) => note('signals', done, total)});
-      if (report.signals.budgetGone) { report.budgetGone = true; return report; }
+      ended(report.signals);
     }
     if (signal?.aborted || !this.active || this.stopping) return report;
 
@@ -7396,21 +7486,21 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     const all = await this.libraryItems(libraryID);
     report.journals = await this.refreshJournalCitedness(all.filter(item => this.isRegular(item)),
       {signal, onProgress: (done, total) => note('journals', done, total)});
-    if (report.journals.budgetGone) { report.budgetGone = true; return report; }
+    ended(report.journals);
     report.journals.profiles = await this.refreshJournalProfiles({signal, onProgress: (done, total) => note('journals', done, total)});
-    if (report.journals.profiles.budgetGone) { report.budgetGone = true; return report; }
+    ended(report.journals.profiles);
     if (signal?.aborted || !this.active || this.stopping) return report;
 
     report.stage = 'authors';
     report.authors = await this.sweepWatchedAuthors(
       {signal, onProgress: (done, total) => note('authors', done, total)});
-    report.budgetGone = !!report.authors.budgetGone;
-    if (report.budgetGone) { report.stage = 'authors'; return report; }
+    ended(report.authors);
     if (signal?.aborted || !this.active || this.stopping) return report;
 
     // Only with a USPTO key; the sweep says so itself otherwise.
     report.stage = 'patents';
     report.patents = await this.sweepWatchedPatents({signal, onProgress: (done, total) => note('patents', done, total)});
+    ended(report.patents);
     report.stage = 'done';
     return report;
   }
@@ -7681,7 +7771,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         const items=[];
         for(const id of batch){try{const item=await this.Z.Items.getAsync(id);if(this.canEdit(item))items.push(item);}catch(error){this.Z.logError(error);}}
         if(!items.length)return;
-        await this.refreshCitations(items,{syncExtra:false});
+        await this.refreshCitations(items,{syncExtra:false,unasked:true});
         for(const item of items) {
           if(!this.active||this.stopping||!this.featureEnabled("citedCountColumn")||!this.pref("metadataCitations",true))break;
           try { await this.persistCitation(item,this.entry(item).citationLookup); }
@@ -7804,9 +7894,9 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     const ttl=attempt.status==="error"?this.getSetting("citationRetryMinutes")*60*1000:attempt.status==="not-found"?24*60*60*1000:this.getSetting("citationRefreshDays")*24*60*60*1000;
     return !Number.isFinite(age)||age<0||age>=ttl;
   }
-  // citations.js waits and asks again by itself.
-  citationHTTP(signal) {
-    return {getJSON:(url,headers)=>CustomStyleRuntime.web(this).read(url,{signal,headers,timeout:15000,again:0})};
+  // citations.js waits and asks again by itself. `patient`: a run the reader started; what goes on unasked neither waits for a service nor says so.
+  citationHTTP(signal,patient=false) {
+    return {getJSON:(url,headers)=>CustomStyleRuntime.web(this).read(url,{signal,headers,timeout:15000,again:0,patient})};
   }
   async refreshCitations(items, options={}) {
     if(!this.active||this.stopping)return {ok:0,"not-found":0,error:0,unsupported:0,skipped:items.length};
@@ -7844,7 +7934,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       const timer=timerWindow.setTimeout(()=>{signal.removeEventListener("abort",abort);resolve();},ms);
       signal.addEventListener("abort",abort,{once:true});if(signal.aborted)abort();
     });
-    job.promise=this.citationTools.lookupMany(records,this.citationHTTP(job.controller.signal),ctx)
+    job.promise=this.citationTools.lookupMany(records,this.citationHTTP(job.controller.signal,!job.background&&!options.unasked&&records.length>=CustomStyleRuntime.RUN),ctx)
       .then(async()=>{
         // A refresh the reader asked for also brings an existing Extra line up to date. The background writers persist for themselves.
         if(options.syncExtra!==false&&!options.background&&okRows.length)await this.syncCitationExtras(okRows);
@@ -7976,6 +8066,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     this.flushTimer = null;this.flushHost = null;
   }
   flush() {
+    // Stopped, with everything saved: by now the file may be another start's, and what a late answer adds here is not written over it.
+    if (this.stopped) return Promise.resolve();
     this.cancelScheduledFlush();
     // A write is a change, whether or not a window is refreshed after it.
     this.bumpState();
@@ -8008,11 +8100,12 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   }
   /* The lists of citing papers are the one large thing in the store that can be asked for again, some thousand characters a paper.
      When a save has outgrown what Zotero can write without a pause, the ones asked longest ago go, and some more than needed, so
-     that the next list does not start this again. Gives the characters freed. */
+     that the next list does not start this again. The latest stays, and all that was asked for in the last ten minutes: the
+     reader is looking at it. Gives the characters freed. */
   makeRoom(excess) {
-    const store = this.citedByStore(), at = key => String(store[key]?.checkedAt || '');
+    const store = this.citedByStore(), at = key => String(store[key]?.checkedAt || ''), lately = new Date(Date.now() - 10 * 60000).toISOString();
     let freed = 0;
-    for (const key of Object.keys(store).sort((a, b) => at(a) < at(b) ? -1 : at(a) > at(b) ? 1 : 0)) {
+    for (const key of Object.keys(store).sort((a, b) => at(a) < at(b) ? -1 : at(a) > at(b) ? 1 : 0).slice(0, -1).filter(key => at(key) < lately)) {
       if (freed >= excess + this.saveRoom / 8) break;
       freed += JSON.stringify(store[key]).length;
       delete store[key];
@@ -8025,9 +8118,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     const found = this.storage?.recovered;
     if (!found || this.recoveryTold) return;
     this.recoveryTold = true;
-    const failures = typeof CustomStyleFailures !== 'undefined' ? CustomStyleFailures : require('./failures.js');
     const put = (text, ...values) => values.reduce((said, value, n) => said.replace('{' + n + '}', () => value), this.t(text));
-    const {day, time} = found.at ? failures.clock(found.at) : {}, aside = String(found.aside || '').split(/[\\/]/).pop();
+    const {day, time} = found.at ? CustomStyleRuntime.failures.clock(found.at) : {}, aside = String(found.aside || '').split(/[\\/]/).pop();
     const text = !found.at ? put('저장 파일이 손상되었고 백업이 없어 빈 기록으로 시작했습니다. 손상된 파일은 Zotero 데이터 폴더에 남겨 두었습니다: {0}', aside)
       : aside ? put('저장 파일이 손상되어 {0} {1} 백업으로 되살렸습니다. 그 뒤의 기록은 빠져 있습니다. 손상된 파일은 Zotero 데이터 폴더에 남겨 두었습니다: {2}', day, time, aside)
       : put('저장 파일이 없어 {0} {1} 백업으로 되살렸습니다. 그 뒤의 기록은 빠져 있습니다.', day, time);
@@ -8951,7 +9043,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       if(tools&&!doc.getElementById("style-custom-tools-item")){
         const entry=make("menu","Zotelier",tools);entry.id="style-custom-tools-item";state.nodes.push(entry);(state.menuNodes ||= []).push(entry);
         const sub=make("menupopup",null,entry);
-        const door=(label,fn)=>{const node=make("menuitem",label,sub);node.addEventListener("command",()=>Promise.resolve().then(fn).catch(e=>{this.Z.logError(e);this.say(win,e.message);}));return node;};
+        const door=(label,fn)=>{const node=make("menuitem",label,sub);node.addEventListener("command",()=>Promise.resolve().then(fn).catch(e=>this.sayWhy(win,e)));return node;};
         door("연구 작업 패널",()=>state.workbench?.toggle(true));
         door("설정…",()=>{const id=this.prefPane&&(this.prefPane.id||this.prefPane);if(typeof this.Z.Utilities?.Internal?.openPreferences==="function")this.Z.Utilities.Internal.openPreferences(id);else throw new Error("설정 창을 열 수 없습니다. Zotero 설정에서 Zotelier를 여세요.");});
       }
@@ -8964,7 +9056,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       const glyph=name=>{const shapes=this.MENU_ICONS[name];if(!shapes)return '';const body=shapes.map(([tag,attrs])=>`<${tag} ${Object.entries(attrs).map(([k,v])=>`${k}="${v}"`).join(' ')}/>`).join('');return 'data:image/svg+xml;utf8,'+encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" fill="none" color="${ink}" stroke="${ink}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`);};
       /* A menu entry is a verb, not a sentence. What each one covers moves to
          the tooltip, so the menu stays the width of its longest verb. */
-      const action=(label,callback,parent=body,icon='',hint='')=>{ const node=make("menuitem",label,parent);if(hint)node.setAttribute("tooltiptext",this.t(hint));if(icon&&this.MENU_ICONS[icon]){node.classList.add("menuitem-iconic");node.setAttribute("image",glyph(icon));drawn.push([node,icon]);}node.addEventListener("command",()=>Promise.resolve().then(callback).catch(e=>{this.Z.logError(e);this.say(win,e.message);}));return node; };
+      const action=(label,callback,parent=body,icon='',hint='')=>{ const node=make("menuitem",label,parent);if(hint)node.setAttribute("tooltiptext",this.t(hint));if(icon&&this.MENU_ICONS[icon]){node.classList.add("menuitem-iconic");node.setAttribute("image",glyph(icon));drawn.push([node,icon]);}node.addEventListener("command",()=>Promise.resolve().then(callback).catch(e=>this.sayWhy(win,e)));return node; };
       const iconic=(node,icon)=>{if(node&&this.MENU_ICONS[icon]){node.classList.add(node.localName==="menu"?"menu-iconic":"menuitem-iconic");node.setAttribute("image",glyph(icon));drawn.push([node,icon]);}return node;};
       /* A sign is a picture and keeps the ink it was drawn with: with Zotero gone dark (or light) since, they are drawn
          anew as the menu opens. */
@@ -9015,11 +9107,11 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         const report=await this.previewSupplementary(items,
           {onProgress:(done,total)=>this.showBackfillProgress(win,'files',done,total)});
         this.say(win,
-          `받을 수 있는 논문 ${report.available.length}편\n\n`
-          +`이미 있음 ${report.already} · 식별자 없음 ${report.noIdentifier}\n`
-          +`PMC에 없음 ${report.notFound+report.notArchived} · 보충자료 없음 ${report.noSupplement}\n`
-          +`오픈액세스가 아니라 받을 수 없음 ${report.closed}`
-          +(report.errors?`\n조회 실패 ${report.errors}`:""));
+          this.t(`받을 수 있는 논문 ${report.available.length}편\n\n`)
+          +this.t(`이미 있음 ${report.already} · 식별자 없음 ${report.noIdentifier}\n`)
+          +this.t(`PMC에 없음 ${report.notFound+report.notArchived} · 보충자료 없음 ${report.noSupplement}\n`)
+          +this.t(`오픈액세스가 아니라 받을 수 없음 ${report.closed}`)
+          +(report.errors?this.t(`\n조회 실패 ${report.errors}`):"")+(report.budgetGone?'\n'+this.leftNote(report):""));
       },suppl,"","선택한 문헌(선택이 없으면 라이브러리 전체)의 받을 수 있는 논문이 몇 편인지만 세고, 내려받지는 않습니다.");
       for(const [label,pdfOnly,hint] of [["보충자료 PDF 받기",true,"선택한 문헌의 PMC 보충자료 중 PDF만 내려받아 첨부합니다."],["보충자료 모두 받기",false,"선택한 문헌의 PMC 보충자료를 형식 구분 없이 내려받아 첨부합니다."]])action(label,async()=>{
         const items=this.selected(win);
@@ -9027,7 +9119,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         const result=await this.downloadSupplementary(items,{pdfOnly});
         this.say(win,
           `보충자료 ${result.added}개 추가 · 이미 있음 ${result.already} · 없음 ${result.none} · 미확인 ${result["not-found"]} · 실패 ${result.error}`
-          +(result.failures.length?"\n\n"+result.failures.slice(0,5).join("\n"):""));
+          +(result.failures.length?"\n\n"+result.failures.slice(0,5).join("\n"):"")+(result.budgetGone?'\n'+this.leftNote(result):""));
       },suppl,"",hint);
       const marks=make("menupopup",null,iconic(make("menu","색 표시",body),"palette"));
       for(const colour of this.highlightColours())action(colour.label,async()=>{
@@ -9046,7 +9138,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         const result=await this.refreshJournalCitedness(papers);
         const lines=[`저널 ${result.journals}종 중 ${result.found}종 지표 확인 · ${result.missing}종은 OpenAlex에도 없음`];
         if(result.failed) lines.push(`${result.failed}종 조회 실패`);
-        if(result.budgetGone) lines.push(this.refusedNote(),`남은 저널: ${result.remaining}종`,"다시 실행하면 남은 것부터 이어서 채웁니다.");
+        if(result.budgetGone) lines.push(this.refusedNote(result),`남은 저널: ${result.remaining}종`,"다시 실행하면 남은 것부터 이어서 채웁니다.");
         else lines.push("공식 JIF가 있는 저널은 그대로 두고, 없는 저널만 ~추정치로 채웁니다.");
         this.say(win,lines.join("\n"));
       },upkeep,"journals","이 라이브러리의 저널마다 OpenAlex를 한 번 조회해, 공식 JIF가 없는 저널만 추정치로 채웁니다.");
@@ -9055,20 +9147,20 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         if(!preview.imported){this.say(win,`가져올 읽기 기록이 없습니다. (노트 ${preview.notes}개 · 이미 보유 ${preview.skipped}개 · 대상 불명 ${preview.unresolved}개)`);return;}
         const hours=(preview.seconds/3600).toFixed(1);
         const result=await this.importLegacyReading();
-        this.say(win,`읽기 기록 ${result.imported}편 · ${hours}시간을 가져왔습니다.\n이미 더 많이 기록된 ${result.skipped}편은 그대로 두었습니다.`+(result.unresolved?`\n대상 문헌을 찾지 못한 노트 ${result.unresolved}개`:""));
+        this.say(win,this.t(`읽기 기록 ${result.imported}편 · ${hours}시간을 가져왔습니다.\n이미 더 많이 기록된 ${result.skipped}편은 그대로 두었습니다.`)+(result.unresolved?this.t(`\n대상 문헌을 찾지 못한 노트 ${result.unresolved}개`):""));
       },upkeep,"reading","이전 플러그인이 노트에 남긴 읽기 시간을 찾아 옮깁니다.");
       action("제목 앞 별 태그 정리",async()=>{
         const found=await this.starTagItems(this.paneLibrary(win));
         if(!found.length){this.say(win,"정리할 별 태그가 없습니다.");return;}
         const {moved,skipped}=await this.migrateStarTags(found);
-        this.say(win,`${moved}개 항목의 별 태그를 정리했습니다. 평점은 그대로 유지됩니다.`+(skipped?` · 편집할 수 없어 건너뜀 ${skipped}개`:""));
+        this.say(win,this.t(`${moved}개 항목의 별 태그를 정리했습니다. 평점은 그대로 유지됩니다.`)+(skipped?this.t(` · 편집할 수 없어 건너뜀 ${skipped}개`):""));
       },upkeep,"star","이 라이브러리 전체에서 ★★처럼 별점으로 쓰인 태그를 별점으로 옮기고 태그를 지웁니다. 즐겨찾기로 쓰는 ★ 하나는 그대로 둡니다.");
       action("평점 태그를 Extra로 옮기기",async()=>{
         const found=await this.visibleRatingTagItems(this.paneLibrary(win));
         if(!found.length){this.say(win,"태그로 남은 평점이 없습니다.");return;}
         const {fixed,skipped}=await this.hideRatingTags(found);
         const stray=await this.moveStrayRatingTags(this.paneLibrary(win));
-        const lines=[`${fixed}개 항목의 평점을 Extra의 "Rating: N"으로 옮기고 태그를 지웠습니다. 별점은 그대로입니다.`+(skipped?` · 편집할 수 없어 건너뜀 ${skipped}개`:"")];
+        const lines=[this.t(`${fixed}개 항목의 평점을 Extra의 "Rating: N"으로 옮기고 태그를 지웠습니다. 별점은 그대로입니다.`)+(skipped?this.t(` · 편집할 수 없어 건너뜀 ${skipped}개`):"")];
         if(stray.moved||stray.alreadyRated)lines.push(`첨부파일에 붙어 있던 평점 ${stray.moved+stray.alreadyRated}개를 정리했습니다(${stray.moved}개는 본 문헌으로 옮김).`);
         if(stray.orphans)lines.push(`독립 첨부파일 ${stray.orphans}개는 본 문헌이 없어 태그를 그대로 두었습니다.`);
         lines.push("Extra는 동기화되고 직접 고칠 수 있으며, 태그 목록에는 나타나지 않습니다.");
@@ -9118,7 +9210,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
               entry.addEventListener("command",()=>Promise.resolve().then(async()=>{
                 await win.ZoteroPane.collectionsView.selectCollection(Number(id));
                 win.ZoteroPane.selectItem(paper.id);
-              }).catch(e=>{this.Z.logError(e);this.say(win,e.message);}));
+              }).catch(e=>this.sayWhy(win,e)));
             }
           }
         }catch(error){this.Z.logError(error);}
@@ -9136,7 +9228,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       action("지표·읽기 기록 새로고침",async()=>{state.signature=null;state.seen=null;await this.refreshWindows();await this.flush();},body,"refresh","저장된 값을 다시 읽어 열을 새로 그립니다. 네트워크는 쓰지 않습니다.");
       action("선택한 문헌 인용 수 새로고침",async()=>{
         const result=await this.refreshCitations(this.selected(win),{force:true});
-        this.say(win,`인용 수 확인 ${result.ok}개 · 미확인 ${result["not-found"]}개 · 식별자 부족 ${result.unsupported}개 · 조회 오류 ${result.error}개${result.cancelled?" · 중지됨":""}`);
+        this.say(win,`인용 수 확인 ${result.ok}개 · 미확인 ${result["not-found"]}개 · 식별자 부족 ${result.unsupported}개 · 조회 오류 ${result.error}개${result.cancelled?this.t(" · 중지됨"):""}`);
       },body,"citations","선택한 문헌의 인용 수를 OpenAlex에서 다시 가져옵니다.");
       const stopItem=action("인용 수 조회 중지",()=>{if(!this.citationJob)throw new Error("진행 중인 인용 수 조회가 없습니다. 중지할 것이 없습니다.");this.citationJob.controller.abort();this.say(win,"인용 수 조회를 중지했습니다. 지금까지 받은 값은 저장했습니다.");},body,"stop");
       action("첨부파일 종류 판별",async()=>{
@@ -9145,16 +9237,17 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         const result=await this.scanAttachmentKinds(items,
           {onProgress:(done,total)=>this.showBackfillProgress(win,'files',done,total)});
         this.say(win,
-          `문헌 ${result.items}개 · PDF ${result.files}개를 첫 페이지로 판별했습니다.\n`
-          +`본문 ${result.article} · 보충자료 ${result.supplementary} · 중복 ${result.duplicate} · 다른 논문 ${result.foreign}`
-          +(result.unknown?` · 판단 불가 ${result.unknown}`:"")
-          +(result.indexed?`\n본문이 없던 ${result.indexed}개는 Zotero가 먼저 본문을 읽어 두었습니다.`:"")
-          +(result.unread?`\n${result.unread}개는 색인을 만든 뒤에도 본문을 읽지 못했습니다(스캔 PDF일 수 있습니다).`:""));
+          this.t(`문헌 ${result.items}개 · PDF ${result.files}개를 첫 페이지로 판별했습니다.\n`)
+          +this.t(`본문 ${result.article} · 보충자료 ${result.supplementary} · 중복 ${result.duplicate} · 다른 논문 ${result.foreign}`)
+          +(result.unknown?this.t(` · 판단 불가 ${result.unknown}`):"")
+          +(result.indexed?this.t(`\n본문이 없던 ${result.indexed}개는 Zotero가 먼저 본문을 읽어 두었습니다.`):"")
+          +(result.unread?this.t(`\n${result.unread}개는 색인을 만든 뒤에도 본문을 읽지 못했습니다(스캔 PDF일 수 있습니다).`):""));
       },body,"attachments","선택한 문헌(선택이 없으면 라이브러리 전체)의 PDF를 첫 페이지로 읽어 본문·보충자료·중복·다른 논문으로 나눕니다.");
       action("라이브러리 빈 칸 채우기",fillAll,upkeep,"fill","라이브러리 전체의 소속·교신 기관, 철회 신호, 저널 지표, 관심 저자의 새 논문을 한 번에 채웁니다.");
       action("철회·공개접근 확인",async()=>{
         const result=await this.refreshPaperSignals(this.selected(win));
-        this.say(win,`신호 확인 ${result.ok}개 · 미확인 ${result["not-found"]}개 · DOI 없음 ${result.unsupported}개 · 조회 오류 ${result.error}개`);
+        this.say(win,`신호 확인 ${result.ok}개 · 미확인 ${result["not-found"]}개 · DOI 없음 ${result.unsupported}개 · 조회 오류 ${result.error}개`
+          +(result.partialOnly?'\n'+`그중 ${result.partialOnly}편은 철회 여부만 확인했습니다.`:"")+(result.budgetGone?'\n'+this.leftNote(result):result.partialOnly?'\n'+this.refusedNote(result):""));
       },body,"signal","선택한 문헌이 철회됐는지, 공개접근본이 있는지 확인합니다.");
       action("라이브러리 전체 인용 수 조회",async()=>{const r=await this.syncLibraryCitations(this.paneLibrary(win)||this.Z.Libraries.userLibraryID);this.say(win,r.cancelled?`인용 수 저장 ${r.saved||0}개 · 확인 불가 ${r.unavailable||0}개 · 중지됨`:`인용 수 저장 ${r.saved||0}개 · 확인 불가 ${r.unavailable||0}개`);},upkeep,"citations","이 라이브러리의 모든 문헌에 인용 수를 채우고 Extra에 기록합니다.");
       action("저널 IF 공식 값 새로고침",async()=>{
@@ -9354,13 +9447,16 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       if(this.itemObserver!=null){const observer=this.itemObserver;this.itemObserver=null;await attempt(()=>this.Z.Notifier.unregisterObserver(observer));}
       if(this.metadataTimer!=null){const timer=this.metadataTimer;this.metadataTimer=null;await attempt(()=>this.metadataTimerWindow.clearTimeout(timer));}
       this.metadataIDs.clear();
+      this.stopBackfill();
       const citationJob=this.citationJob;await attempt(()=>citationJob?.controller.abort());
       // Detach clocks and UI immediately, then drain already accepted writes.
       await Promise.all([...this.windows.keys()].map(win=>attempt(()=>this.removeWindow(win))));
       await attempt(()=>citationJob?.promise);await attempt(()=>this.bulkCitationPromise);
       await attempt(()=>this.metadataQueue);await attempt(()=>this.activityQueue);
       this.active=false;
-      await attempt(()=>this.queue);await attempt(()=>this.flush());
+      await attempt(()=>this.queue);
+      // The last save. A run that is still on its way finds the plugin stopped (flush).
+      const last=this.flush();this.stopped=true;await attempt(()=>last);
       for(const observer of this.observers.splice(0))await attempt(()=>this.Z.Prefs.unregisterObserver(observer));
       // Unregistering a column while Zotero quits deletes its saved width and
       // order from treePrefs.json; on quit the columns stay and Zotero drops them

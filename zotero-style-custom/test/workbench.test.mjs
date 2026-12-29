@@ -124,6 +124,58 @@ test('a notice sent while the panel is closed is there once the panel has opened
  f.bench.notify('끝났습니다.',{error:true});assert.equal(status.textContent,'끝났습니다.');assert.equal(status.dataset.error,'true');
  await f.bench.show('notes');await settle();assert.equal(status.textContent,'');
 });
+test('a line that stands for a while outlives a reload of the list, and then gives way to what stood there before',async()=>{
+ const f=fixture(),status=f.bench.panel.querySelector('.sc-status'),later=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+ await f.bench.show('explore');f.doc._focusedElement=null;
+ const said='인용 목록·소속 채우는 중 51/120',first='OpenAlex 조회가 잠시 되지 않아 30초 뒤에 이어서 합니다.',second='Crossref 조회가 잠시 되지 않아 30초 뒤에 이어서 합니다.';
+ const reads=()=>f.calls.filter(c=>c[0]==='snapshot').length,had=reads();
+ f.bench.setStatus(said);f.bench.setStatus(first,{ms:3000});
+ f.notify('modify','item',[1]);await later(230);await settle();
+ assert.equal(reads(),had+1);assert.equal(status.textContent,first,'a paper changed under it');
+ f.bench.setStatus(second,{ms:60});assert.equal(status.textContent,second);
+ await later(120);assert.equal(status.textContent,said,'the second wait stood in for the same line');
+ // An error comes back as one, and what is said meanwhile stays.
+ f.bench.notify('저장하지 못했습니다.',{error:true});f.bench.setStatus(first,{ms:60});assert.equal(status.dataset.error,'false');
+ await later(120);assert.deepEqual([status.textContent,status.dataset.error],['저장하지 못했습니다.','true']);
+ f.bench.setStatus(first,{ms:60});f.bench.setStatus('끝났습니다.');await later(120);assert.equal(status.textContent,'끝났습니다.');
+ // A notice comes back whole, with its full text, and a load that ends after that still says it again.
+ f.bench.notify('저널 지표를 채웠습니다.',{full:'저널 지표를 채웠습니다.\n3종'});f.bench.setStatus(first,{ms:60});assert.equal(status.title,'');
+ await later(120);assert.deepEqual([status.textContent,/3종/.test(status.title)],['저널 지표를 채웠습니다.',true]);
+ f.notify('modify','item',[1]);await later(230);await settle();assert.equal(status.textContent,'저널 지표를 채웠습니다.');
+ f.bench.destroy();
+});
+test('a wait told while the list is being read does not leave the panel saying that it is still being read',async()=>{
+ const f=fixture(),status=f.bench.panel.querySelector('.sc-status'),later=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+ await f.bench.show('explore');f.doc._focusedElement=null;
+ const snapshot=f.library.snapshot;let release;f.library.snapshot=async(...what)=>{await new Promise(resolve=>{release=resolve;});return snapshot(...what);};
+ f.notify('modify','item',[1]);await later(230);await settle();assert.equal(status.textContent,'문헌을 읽는 중…');
+ f.bench.setStatus('OpenAlex 조회가 잠시 되지 않아 30초 뒤에 이어서 합니다.',{ms:80});release();await settle();assert.match(status.textContent,/^OpenAlex/);
+ await later(150);assert.equal(status.textContent,'');
+ // Under the words of the reading stood a notice: it comes back when the wait is over, or when the list has been read if that takes longer.
+ const wait='OpenAlex 조회가 잠시 되지 않아 30초 뒤에 이어서 합니다.',other='Crossref 조회가 잠시 되지 않아 12초 뒤에 이어서 합니다.',reading='문헌을 읽는 중…';
+ const change=async()=>{f.notify('modify','item',[1]);await later(230);await settle();assert.equal(status.textContent,reading);},read=async()=>{release();await settle();};
+ const notice=()=>f.bench.notify('저장 파일을 되돌렸습니다.',{error:true,full:'저장 파일을 되돌렸습니다.\n12월 29일'}),back=what=>assert.deepEqual([status.textContent,status.dataset.error,/12월 29일/.test(status.title)],['저장 파일을 되돌렸습니다.','true',true],what);
+ notice();await change();f.bench.setStatus(wait,{ms:80});await read();assert.equal(status.textContent,wait);await later(150);back('the wait is over');
+ await change();await read();back('and it stands through the next reading');
+ f.bench.setStatus(wait,{ms:300});await change();await later(150);assert.equal(status.textContent,reading);await read();back('the wait was over before the list had been read');
+ // A wait that began before the reading, and a second one during it: neither is told again when both are over.
+ f.bench.setStatus('끝났습니다.');f.bench.setStatus(wait,{ms:3000});await change();f.bench.setStatus(other,{ms:80});await read();assert.equal(status.textContent,other);
+ await later(150);assert.equal(status.textContent,'끝났습니다.');
+ await change();await read();assert.equal(status.textContent,'');
+ // Something else said in the first wait, and then a second: what comes back is what was said last.
+ f.bench.setStatus('먼저');f.bench.setStatus(wait,{ms:3000});f.bench.setStatus('나중');f.bench.setStatus(other,{ms:60});await later(120);assert.equal(status.textContent,'나중');
+ f.bench.destroy();
+});
+test('a summary of several lines and the figures of a lookup have no Korean left in them for a reader of English',async()=>{
+ const f=fixture(undefined,undefined,{locale:'en-US'}),status=f.bench.panel.querySelector('.sc-status'),english=what=>{assert.ok(status.textContent,what);assert.doesNotMatch(status.textContent,/[가-힣]/,what);return status.textContent;};
+ const seen=[];f.runtime.backfilling=null;f.runtime.runBackfill=async({onProgress})=>{for(const stage of ['files','signals']){onProgress({stage,done:2,total:9});seen.push(status.textContent);}return null;};
+ try{
+  await f.bench.show('explore');
+  // Three counts of papers under one another fit a sentence with two blanks: they are read as lines all the same.
+  f.bench.setStatus('남은 문헌: 250편\n인용 목록: 100편 · 참고문헌 30건\n다시 실행하면 남은 것부터 이어서 채웁니다.');assert.equal(english('a summary').split('\n').length,3);
+  f.bench.panel.querySelector('.sc-fill-all').click();await settle();assert.deepEqual(seen,['Filling Attachment kinds 3/9','Filling Retraction and open-access signals 3/9']);
+ }finally{f.bench.destroy();}
+});
 test('the notes tab offers the open, recent and searched papers when none is chosen, and the pick brings the editor', async () => {
  const f=fixture();await f.bench.show('notes');f.bench.state.selected=new Set();await f.bench.render();
  assert.equal(f.body().querySelector('textarea'),null,'no editor without a paper');

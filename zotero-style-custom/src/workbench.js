@@ -259,8 +259,13 @@
   const head=node('header',null,panel,{class:'sc-header'}),brand=node('div',null,head,{class:'sc-brand'});node('img',null,brand,{src:runtime.rootURI+'content/icons/style-custom-small.svg',width:24,height:24,alt:'','aria-hidden':'true'});node('strong','Zotelier',brand);node('span','연구 작업 패널',brand,{class:'sc-subtitle'});const headerActions=node('div',null,head,{class:'sc-header-actions'});
   const status=node('div','준비',panel,{class:'sc-status',role:'status','aria-live':'polite'});
   // A summary of several lines is translated line by line.
-  const lines=value=>{const text=String(value??''),said=String(T(value));return said===text&&text.includes('\n')?text.split('\n').map(line=>T(line)).join('\n'):said;};
-  function message(value,error=false){if(disposed)return;status.textContent=lines(value);status.dataset.error=String(error);}
+  const lines=value=>{const text=String(value??'');return !(value instanceof Shown)&&text.includes('\n')?text.split('\n').map(line=>T(line)).join('\n'):String(T(value));};
+  const put=(value,error)=>{status.textContent=lines(value);status.dataset.error=String(error);status.title='';};
+  const LOADING='문헌을 읽는 중…';
+  // What `notify` said last, and until when a load that ends says it again: until something else is said, or another page is opened.
+  // `passing`: a line that stands for a while (setStatus), and what stood there before it.
+  let said=null,saidUntil=0,passing=null;
+  function message(value,error=false){if(disposed)return;saidUntil=0;passing=null;put(value,error);}
   /* An undo that outlives the redraw it follows: a small strip under the
      status line, kept eight seconds, one at a time. A second delete replaces
      the first strip (its undo is then gone, as the earlier one's time was up). */
@@ -338,7 +343,7 @@
    if(typeof runtime.runBackfill!=='function')return;
    if(runtime.backfilling){runtime.stopBackfill?.();message('채우기를 중지했습니다. 지금까지 받은 값은 저장했습니다.');return;}
    const running=runtime.runBackfill({onProgress:({stage,done,total})=>
-    message(`${FILL_STAGES[stage]||stage} 채우는 중 ${done+1}/${total}`)});
+    message(`${T(FILL_STAGES[stage]||stage)} 채우는 중 ${done+1}/${total}`)});
    syncFill();
    let report=null;
    try{report=await running;}finally{syncFill();}
@@ -1829,7 +1834,7 @@
   function copy(value){runtime.Z.Utilities.Internal.copyTextToClipboard(value);message('클립보드에 복사했습니다.');}
   const paneLibrary=()=>model.paneLibrary(win.ZoteroPane),paneCollections=()=>model.paneCollections(win.ZoteroPane);
   const scopeContext=()=>JSON.stringify([paneLibrary()||runtime.Z.Libraries.userLibraryID,state.scope,state.scope.startsWith('collection')?paneCollections().map(c=>c.id):null]);
-  async function load(){const token=++loadEpoch,context=scopeContext();if(observedContext!==context){state.collectionIDs=[];epoch++;clear();}observedContext=context;pageAnnotations.clear();pageAnnotationLoads.clear();message('문헌을 읽는 중…');const libraryID=paneLibrary()||runtime.Z.Libraries.userLibraryID;
+  async function load(){const token=++loadEpoch,context=scopeContext();if(observedContext!==context){state.collectionIDs=[];epoch++;clear();}observedContext=context;pageAnnotations.clear();pageAnnotationLoads.clear();put(LOADING,false);const libraryID=paneLibrary()||runtime.Z.Libraries.userLibraryID;
    if(state.libraryID!==libraryID){state.libraryID=libraryID;state.items=[];state.annotationIDs.clear();bindAI(null);}
    const snapshot=await library.snapshot(libraryID);if(disposed||token!==loadEpoch||panel.hidden)return;if(context!==scopeContext())return load();
    if(state.scope.startsWith('collection')){
@@ -1863,7 +1868,7 @@
    }
    const existing=new Set(state.items.map(i=>i.id));state.selected=new Set([...state.selected].filter(id=>existing.has(id)));
    type.replaceChildren();node('option','모든 유형',type,{value:''});for(const t of [...new Set(state.items.map(i=>i.itemType))].filter(Boolean).sort())node('option',kindLabel(t),type,{value:t});type.value=state.type;drawKindChips();
-   message('');
+   if(Date.now()<saidUntil)said();else put('',false);
    // The lookups above took time: an input typed meanwhile is not rebuilt under the reader. The reload starts over.
    if(notifierLoad){notifierLoad=false;if(memoBusy()){if(!reloadDeferSince)reloadDeferSince=Date.now();if(reloadTimer)win.clearTimeout(reloadTimer);reloadTimer=win.setTimeout(reloadAgain,300);return;}}
    await render();
@@ -3009,7 +3014,7 @@
     if((!work||work.missing)&&!(listState&&work&&typeof runtime.refreshPaperLists==='function')&&typeof runtime.sweepPaperWorks==='function')button('이 논문의 인용 목록 가져오기',()=>run(async()=>{
      const found=await runtime.Z.Items.getAsync(Number(id));
      const report=await runtime.sweepPaperWorks(found?[found]:[],{});
-     message(report.found?`참고문헌 ${report.references}건을 가져왔습니다.`:'OpenAlex에서 이 논문을 찾지 못했습니다.');await render();
+     message(report.found?`참고문헌 ${report.references}건을 가져왔습니다.`:report.budgetGone?runtime.refusedNote(report):report.errors?'이 논문의 인용 목록을 가져오지 못했습니다.':'OpenAlex에서 이 논문을 찾지 못했습니다.',!report.found&&!!(report.errors||report.budgetGone));await render();
     }),b,{class:'sc-fetch-action'});
     return;
    }
@@ -3018,7 +3023,7 @@
     const ask=button('',()=>run(async()=>{
      const found=await runtime.Z.Items.getAsync(Number(id));
      const report=await runtime.sweepCitedBy(found?[found]:[],{limit:50});
-     message(report.errors?'외부 인용 논문을 가져오지 못했습니다.':`외부 인용 논문 ${report.citers}편을 가져왔습니다.`);await render();
+     message(report.budgetGone?runtime.refusedNote(report):report.errors?'외부 인용 논문을 가져오지 못했습니다.':`외부 인용 논문 ${report.citers}편을 가져왔습니다.`,!!(report.errors||report.budgetGone));await render();
     }),b,{class:'sc-fetch-action','data-action-key':'graph-external-citers'});
     node('span',T('외부 인용 논문도 보기'),ask);node('span',T('OpenAlex · 요청 1회'),ask,{class:'sc-fetch-quota'});
    }else if(cached)node('span',T(`외부 인용 ${g.counts.ghostCitedBy}편 · 저장된 목록`),b,{class:'sc-muted'});
@@ -3092,7 +3097,7 @@
    if(unasked&&typeof runtime.sweepPaperWorks==='function'){const fetchLists=button('',()=>run(async()=>{
     const wanted=[];for(const i of shownItems){const found=await runtime.Z.Items.getAsync(Number(i.id));if(found)wanted.push(found);}
     const report=await runtime.sweepPaperWorks(wanted,{stale:true,onProgress:(done,total)=>message(`인용 목록 ${done}/${total}`)});
-    message(`${report.found}편에서 참고문헌 ${report.references}건`+(report.missing?` · OpenAlex에 없음 ${report.missing}`:''));await render();
+    message(T(`${report.found}편에서 참고문헌 ${report.references}건`)+(report.missing?T(` · OpenAlex에 없음 ${report.missing}`):'')+(report.budgetGone?'\n'+runtime.leftNote(report):report.errors?T(` · 조회 실패 ${report.errors}`):''),!!report.budgetGone||!report.found&&!!report.errors);await render();
    }),b,{class:'sc-fetch-action'});
    node('span',T('인용 목록 가져오기'),fetchLists);node('span',T(`OpenAlex · ${unasked}편 남음`),fetchLists,{class:'sc-fetch-quota'});}
    const showOutside=state.graphOutside!==false;
@@ -3377,8 +3382,8 @@
     }
     const report=await runtime.sweepPaperWorks(wanted,
      {stale:true,onProgress:(done,total)=>message(`인용 목록 ${done}/${total}`)});
-    message(`${report.found}편에서 참고문헌 ${report.references}건 · 기관 ${report.institutions}곳`
-     +(report.missing?` · OpenAlex에 없음 ${report.missing}`:'')+(report.noDOI?` · DOI 없음 ${report.noDOI}`:''));
+    message(T(`${report.found}편에서 참고문헌 ${report.references}건`)+T(` · 기관 ${report.institutions}곳`)
+     +(report.missing?T(` · OpenAlex에 없음 ${report.missing}`):'')+(report.noDOI?T(` · DOI 없음 ${report.noDOI}`):'')+(report.budgetGone?'\n'+runtime.leftNote(report):report.errors?T(` · 조회 실패 ${report.errors}`):''),!!report.budgetGone||!report.found&&!!report.errors);
     await render();
    }),b,{class:'sc-fetch-action'});
    node('span',T('인용 목록 가져오기'),fetchLists);node('span',T(`OpenAlex · ${unasked}편 남음`),fetchLists,{class:'sc-fetch-quota'});}
@@ -3403,8 +3408,8 @@
    // lists, so it never asks OpenAlex for the same thing.
    if(citersDue){const fetchCiters=button('',()=>run(async()=>{
     const report=await runtime.sweepCitedBy(fetchItems,{onProgress:(d,t)=>message(`인용한 논문 ${d+1}/${t}`)});
-    message(`${report.found}편에서 인용 ${report.citers}건`
-     +(report.noWork?` · 인용 목록 먼저 필요 ${report.noWork}`:'')+(report.errors?` · 실패 ${report.errors}`:''));
+    message(T(`${report.found}편에서 인용 ${report.citers}건`)
+     +(report.noWork?T(` · 인용 목록 먼저 필요 ${report.noWork}`):'')+(report.budgetGone?'\n'+runtime.leftNote(report):report.errors?T(` · 실패 ${report.errors}`):''),!!report.budgetGone);
     await render();
    }),b,{class:'sc-fetch-action'});
    node('span',T('인용한 논문 가져오기'),fetchCiters);node('span',T(`${citersDue}편 남음 · 요청 최대 ${citersDue}회`),fetchCiters,{class:'sc-fetch-quota'});}
@@ -6678,7 +6683,7 @@
     if(peer){const acts=node('span',null,issuesHead,{class:'sc-section-head-actions'});const b=node('button','PubPeer에서 보기',acts,{type:'button',class:'sc-quiet-action','data-opens':'browser'});b.addEventListener('click',()=>{try{win.Zotero.launchURL(peer);}catch(_){}});}
    }
    function paintReactions(res){
-    const checked=dayOf(res?.checked),failed=Array.isArray(res?.failed)?res.failed:[];
+    const checked=dayOf(res?.checked),failed=(Array.isArray(res?.failed)?res.failed:[]).map(name=>name==='landing'?T('논문 페이지'):name);
     if(res?.reason==='no-doi'){note(reactionsBox,'DOI가 없어 반응을 찾을 수 없습니다');return;}
     if(res?.allFailed){note(reactionsBox,T('확인 못함')+' ('+T(`${failed.join(', ')} 응답 없음`)+')');return;}
     const bsky=res?.bluesky||{count:0,top:[]},hn=res?.hackerNews||{count:0,top:[]},wiki=res?.wikipedia||{count:0,articles:[]},alt=res?.altmetric;
@@ -6931,7 +6936,7 @@
     draw(report);
     /* A spent budget is said once, under the answer, and the partial answer
        above it is honest about being partial rather than being kept. */
-    if(report.budgetGone)node('p',runtime.refusedNote(),list,{class:'sc-muted sc-path-note'});
+    if(report.budgetGone)node('p',runtime.refusedNote(report),list,{class:'sc-muted sc-path-note'});
     else if(report.partial)node('p','일부 조회가 실패해 결과를 저장하지 않았습니다. 다시 확인을 눌러 주세요.',list,{class:'sc-muted sc-path-note'});
    };
    button('다시 확인',()=>run(()=>ask({refresh:true})),head,{class:'sc-quiet-action'});
@@ -8143,7 +8148,7 @@
       const result=await runtime.classifyStoredNews();
       if(token!==epoch||disposed||state.tab!=='authors')return;
       refreshWatched();
-      if(result.budgetGone)message(runtime.refusedNote(),true);
+      if(result.budgetGone)message(runtime.refusedNote(result),true);
       else message(F('미분류 {0}편을 확인했습니다: {1}편은 이 저자의 논문, {2}편은 확인 필요로 옮겼습니다. 요청 {3}회.',result.asked,result.settled,result.held,result.requests+(result.orcidRequests||0)));
      }),line,{'data-writes':'cache',class:'sc-quiet-action',title:F('OpenAlex 요청 {0}회로 각 논문에 적힌 이 저자의 소속을 읽고, 보유 논문·ORCID 경력과 맞춰 가립니다',requests).text});
     }
@@ -8514,23 +8519,23 @@
       message(`새 논문 확인 중 ${done+1}/${total}`)});
      if(token!==epoch||disposed||state.tab!=='authors')return;
      refreshWatched();
-     message((result.budgetGone?runtime.refusedNote()+' ':'')+T(result.budgetGone
-      ? `남은 요청: ${result.remaining}묶음`
-      : result.withNews
-       /* What this run turned up and what is still waiting are two answers.
-          Reporting only the second made a week in which nothing happened read
-          exactly like one in which something did. */
-       ? result.added
-        ? `새로 찾은 논문 ${result.added}편 · 확인 안 한 논문 ${result.works}편 · ${result.withNews}명. 요청 ${result.requests}회.`
-        : `새로 찾은 논문은 없습니다. 확인 안 한 논문 ${result.works}편이 ${result.withNews}명에게 남아 있습니다.`
-       : `새 논문은 없습니다. 저자 ${result.authors}명을 요청 ${result.requests}회로 확인했습니다.`)
-      +(result.failed?' '+T(`${result.failed}명은 서버 오류로 확인하지 못해 이전 소식을 그대로 두었습니다. 다시 확인을 누르세요.`):'')
-      +(result.unfinished?' '+T(`${result.unfinished}명은 논문이 많아 끝까지 읽지 못했습니다. 다음 확인이 이어서 봅니다.`):''),
-      result.budgetGone||!!result.failed);
+     const checked=result.checked??result.authors,parts=[];
+     if(result.budgetGone)parts.push(runtime.refusedNote(result),`남은 요청: ${result.remaining}묶음`);
+     /* What this run turned up and what is still waiting are two answers.
+        Reporting only the second made a week in which nothing happened read
+        exactly like one in which something did. */
+     else if(result.withNews)parts.push(result.added
+      ? `새로 찾은 논문 ${result.added}편 · 확인 안 한 논문 ${result.works}편 · ${result.withNews}명. 요청 ${result.requests}회.`
+      : `새로 찾은 논문은 없습니다. 확인 안 한 논문 ${result.works}편이 ${result.withNews}명에게 남아 있습니다.`);
+     // Nothing new is an answer about the people who were asked about, not about the ones who could not be.
+     else if(checked||!result.failed)parts.push(`새 논문은 없습니다. 저자 ${checked}명을 요청 ${result.requests}회로 확인했습니다.`);
+     if(result.failed)parts.push(`${result.failed}명은 서버 오류로 확인하지 못해 이전 소식을 그대로 두었습니다. 다시 확인을 누르세요.`);
+     if(result.unfinished)parts.push(`${result.unfinished}명은 논문이 많아 끝까지 읽지 못했습니다. 다음 확인이 이어서 봅니다.`);
+     message(parts.map(part=>T(part)).join(' '),result.budgetGone||!!result.failed);
      /* Faces follow the news without a second press: only for people never
         looked for or due again, off the OpenAlex budget, in the background. */
      if(!result.budgetGone&&runtime.pref?.('authorPortraits',true)!==false&&runtime.portraitsDue?.()>0){
-      runtime.findWatchedPortraits().then(found=>{
+      runtime.findWatchedPortraits({quiet:true}).then(found=>{
        if(disposed||state.tab!=='authors'||!found?.found)return;
        refreshWatched();
       }).catch(error=>runtime.Z.logError?.(error));
@@ -8550,8 +8555,8 @@
       const total=watched.filter(person=>runtime.portraitOf?.(person.id)).length;
       message(!result.asked
        ? `확인할 사람이 없습니다. 사진이 있는 ${total}명 외에는 최근 두 달 안에 이미 찾아봤습니다.`
-       : `사진 ${total}명 · 이번에 찾음 ${result.found}명 (Wikimedia ${result.wikimedia} · Google Scholar ${result.scholar||0} · 홈페이지 ${result.homepage}) · 요청 ${result.requests}회`
-         +(result.busy?' · Wikidata가 요청을 제한해 일부는 다음에 다시 찾습니다.':''),
+       : T(`사진 ${total}명 · 이번에 찾음 ${result.found}명 (Wikimedia ${result.wikimedia} · Google Scholar ${result.scholar||0} · 홈페이지 ${result.homepage}) · 요청 ${result.requests}회`)
+         +(result.busy?T(' · Wikidata 조회가 되지 않아 일부는 다음에 다시 찾습니다.'):''),
        result.busy);
      }),tools);
     }
@@ -10095,12 +10100,26 @@
   const accent=runtime.pref('accentColor','#374151');if(/^#[a-f\d]{6}$/i.test(accent)&&!['#374151','#5654d8'].includes(accent.toLowerCase()))panel.style.setProperty('--sc-accent',accent);setPanelFontSize(Math.max(11,Math.min(20,Number(runtime.pref('panelFontSize',13))||13)));
   // Long background work reports here rather than through a modal, so the user
   // can keep reading while the columns fill in behind them.
-  const setStatus=value=>{if(!disposed)message(value);};
-  // Opening the panel reads the library, which clears this line at its end: what was said last is said again then.
-  let said=null;
-  const notify=(text,{error=false,full=''}={})=>{if(disposed)return;said=()=>{message(text,error);status.title=full&&full!==text?full:'';};said();
+  // `ms`: true for that long only. It stands through a reload of the list, and then what stood there before comes back, unless something else was said meanwhile.
+  const setStatus=(value,{ms=0}={})=>{
+   if(disposed)return;
+   if(!ms){message(value);return;}
+   // While the list is being read the line says so, and those words do not come back; a notice under them does, for what is left of its time.
+   const reading=()=>status.textContent===lines(LOADING);
+   const before=passing?.before||{text:reading()?'':status.textContent,error:status.dataset.error==='true',title:status.title,said,rest:saidUntil-Date.now()};
+   message(value);
+   const mine=passing={before};
+   said=()=>put(value,false);saidUntil=Date.now()+ms;
+   win.setTimeout(()=>{
+    if(disposed||passing!==mine)return;
+    if(reading()){passing=null;saidUntil=0;}else{message(before.text,before.error);status.title=before.title;}
+    if(before.rest>0){said=before.said;saidUntil=Date.now()+before.rest;if(!status.textContent)said();}
+   },ms);
+  };
+  // The panel reads the library when it is opened and when papers change, and clears this line at the end of it: a notice stands there for a while all the same.
+  const notify=(text,{error=false,full=''}={})=>{if(disposed)return;passing=null;said=()=>{put(text,error);if(full&&full!==text)status.title=full;};saidUntil=Date.now()+20000;said();
    return panel.hidden?toggle(true).then(()=>{if(!disposed&&!panel.hidden&&!status.textContent)said();}):undefined;};
-  return {draftStore:{put:(key,text,base,owner,itemID)=>updateDraft(key,text,base,owner,itemID),count:()=>Object.keys(memoStore()).length,texts:()=>Object.values(memoStore()).map(r=>r.text)},memoEditorState:()=>[...body.querySelectorAll('textarea[data-memo-item]')].filter(e=>e.isConnected).map(e=>memoBindings.get(e)?.state?.()).filter(Boolean),filters:{rules:()=>activeRules(),set:list=>{setRules(model.cleanRules(list));return render();},open:()=>{setFiltersOpen(true);},edit:kind=>openRuleEditor({id:newRuleID(),kind,mode:ruleMode,...ruleDefaults(kind)},false,null),editor:()=>ruleDraft},toggle,load,render,refreshReading,refreshMetrics,applyPreferences,destroy,panel,state,setStatus,notify,flushSearch:applySearch,dock:()=>dock({save:false}),undock:()=>undock({save:false}),docked:()=>!!tabID,dockError:()=>dockError,detach:()=>detach(),comeHome:()=>{if(away)comeHome();},detached:()=>isAway(),detachError:()=>awayError,panelCSS:text=>{for(const made of awayNodes)if(made.localName==='style')made.textContent=String(text||'');},show:async (tab,focus)=>{navigationEpoch++;if(TABS.some(t=>t[0]===tab))state.tab=tab;if(tab==='journals'&&/^journal:/.test(String(focus||''))){state.journalBrowser='openalex';state.journalView=Object.assign(state.journalView||{sort:'if',field:'',pick:{domain:'',field:'',subfield:''},grouped:false,open:new Set(),scope:'library',page:0},{query:String(focus).slice(8),page:0});focus='';}state.focus=focus||'';await toggle(true);if(hiddenTabs().has(tab))message('숨겨진 탭입니다. 스타일 편집에서 켜세요.',true);}};
+  return {draftStore:{put:(key,text,base,owner,itemID)=>updateDraft(key,text,base,owner,itemID),count:()=>Object.keys(memoStore()).length,texts:()=>Object.values(memoStore()).map(r=>r.text)},memoEditorState:()=>[...body.querySelectorAll('textarea[data-memo-item]')].filter(e=>e.isConnected).map(e=>memoBindings.get(e)?.state?.()).filter(Boolean),filters:{rules:()=>activeRules(),set:list=>{setRules(model.cleanRules(list));return render();},open:()=>{setFiltersOpen(true);},edit:kind=>openRuleEditor({id:newRuleID(),kind,mode:ruleMode,...ruleDefaults(kind)},false,null),editor:()=>ruleDraft},toggle,load,render,refreshReading,refreshMetrics,applyPreferences,destroy,panel,state,setStatus,notify,flushSearch:applySearch,dock:()=>dock({save:false}),undock:()=>undock({save:false}),docked:()=>!!tabID,dockError:()=>dockError,detach:()=>detach(),comeHome:()=>{if(away)comeHome();},detached:()=>isAway(),detachError:()=>awayError,panelCSS:text=>{for(const made of awayNodes)if(made.localName==='style')made.textContent=String(text||'');},show:async (tab,focus)=>{navigationEpoch++;saidUntil=0;if(TABS.some(t=>t[0]===tab))state.tab=tab;if(tab==='journals'&&/^journal:/.test(String(focus||''))){state.journalBrowser='openalex';state.journalView=Object.assign(state.journalView||{sort:'if',field:'',pick:{domain:'',field:'',subfield:''},grouped:false,open:new Set(),scope:'library',page:0},{query:String(focus).slice(8),page:0});focus='';}state.focus=focus||'';await toggle(true);if(hiddenTabs().has(tab))message('숨겨진 탭입니다. 스타일 편집에서 켜세요.',true);}};
  }
  const api={attach,TABS};root.CustomStyleWorkbench=api;if(typeof module!=='undefined'&&module.exports)module.exports=api;
 })(globalThis);

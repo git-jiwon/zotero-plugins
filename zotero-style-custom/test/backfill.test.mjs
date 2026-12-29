@@ -39,7 +39,7 @@ function host({items = [], fetched = new Map(), budgetAt = null} = {}) {
     refreshPaperSignals: Runtime.prototype.refreshPaperSignals,
     backfill: Runtime.prototype.backfill,
     runBackfill: Runtime.prototype.runBackfill,
-    backfillSummary: Runtime.prototype.backfillSummary,
+    backfillSummary: Runtime.prototype.backfillSummary, t: text => text,
     refusedNote: Runtime.prototype.refusedNote,
     stopBackfill: Runtime.prototype.stopBackfill,
     showBackfillProgress: Runtime.prototype.showBackfillProgress,
@@ -79,16 +79,16 @@ test("a retraction found during the backfill is recorded on the paper", async ()
   assert.equal(report.stage, "done");
 });
 
-test("running out of budget stops the whole backfill rather than sweeping on blind", async () => {
+test("a part that is refused leaves the rest of its papers, and the parts after it still have their turn", async () => {
   const h = host({items: [paper(1), paper(2), paper(3), paper(4)], budgetAt: 3});
   const report = await h.backfill({});
   assert.equal(report.budgetGone, true);
   assert.equal(report.signals.remaining, 2);
-  assert.equal(report.stage, "signals");
-  // The later stages must not run: they would each spend the same dead budget.
-  assert.equal(report.journals, null);
-  assert.equal(report.authors, null);
-  assert.match(h.backfillSummary(report), /OpenAlex.*다시 실행하면 남은 것부터/s);
+  assert.equal(report.stage, "done");
+  // They may ask another service, and one that has refused is not asked again (web.js).
+  assert.equal(report.journals.found, 2);
+  assert.equal(report.patents.skipped, "no-key");
+  assert.match(h.backfillSummary(report), /남은 문헌: 2편.*저널 지표: 2종.*OpenAlex.*다시 실행하면 남은 것부터/s);
 });
 
 test("the stages run cheapest and highest-stakes first", async () => {
@@ -228,4 +228,15 @@ test("a paper whose affiliations the fill would ask for counts as a gap; one alr
   // A cache that cannot be read is no gap and no error.
   h.paperWorks = () => { throw new Error("no store"); };
   assert.equal((await h.backfillPending(1)).works, 0);
+});
+
+test("the summary says of the followed authors and the journals what was found out, and how many gave no answer", () => {
+  const h = host({items: []}), said = report => h.backfillSummary({stage: "done", signals: {ok: 1}, budgetGone: false, ...report});
+  assert.match(said({authors: {authors: 100, checked: 60, failed: 40, withNews: 0, works: 0}}), /관심 저자: 60명 확인, 새 논문 없음\n관심 저자 40명은 서버 오류로 확인하지 못했습니다/);
+  const none = said({authors: {authors: 100, checked: 0, failed: 100, withNews: 0, works: 0}});
+  assert.match(none, /관심 저자 100명은 서버 오류로/); assert.doesNotMatch(none, /새 논문 없음/);
+  assert.match(said({authors: {authors: 100, checked: 60, failed: 40, withNews: 2, works: 5}}), /2명이 새 논문 5편\n관심 저자 40명은/);
+  assert.doesNotMatch(said({authors: {authors: 0, checked: 0, failed: 0, withNews: 0, works: 0}}), /관심 저자/);
+  assert.match(said({journals: {found: 3, missing: 1, failed: 4}}), /저널 지표: 3종 확인 · 1종은 OpenAlex에도 없음 · 조회 실패 4/);
+  assert.doesNotMatch(said({journals: {found: 3, missing: 1, failed: 0}}), /조회 실패/);
 });
