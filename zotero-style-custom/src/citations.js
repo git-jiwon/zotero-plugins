@@ -44,7 +44,8 @@
       words(record.title), yearOf(record.year), authorName(record.firstAuthor)]);
   }
   function validCount(count) { return Number.isSafeInteger(count) && count >= 0; }
-  function abortError() { const error = new Error('Citation lookup cancelled'); error.name = 'AbortError'; return error; }
+  // By defineProperty: Zotero 11 freezes the built-ins a plugin sees, and an error there takes no plain assignment to its name.
+  function abortError() { return Object.defineProperty(new Error('Citation lookup cancelled'), 'name', {value: 'AbortError', configurable: true, writable: true}); }
   function statusOf(error) { return Number(error?.status || error?.statusCode || error?.response?.status) || 0; }
   function safeError(status, reason = 'request-failed') {
     const error = new Error(reason + (status ? ':http-' + status : ''));

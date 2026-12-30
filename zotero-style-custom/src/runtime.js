@@ -7,6 +7,10 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   static LIST_OVERSCAN = 16;
   // From this many papers on a lookup is a run, and waits for a service that fails for a moment (`patient`, web.js). For fewer the reader is told at once.
   static RUN = 10;
+  // The item pane of any library view: in Zotero 11 the id is the first view's, and every view's pane has the class.
+  static ITEM_PANE = ':is(#zotero-item-pane, .zotero-item-pane)';
+  // An error that says a wait was given up. By defineProperty: Zotero 11 freezes the built-ins a plugin sees, and an error there takes no plain assignment to its name.
+  static aborted(message) { return Object.defineProperty(new Error(message), 'name', {value: 'AbortError', configurable: true, writable: true}); }
   // The settings buttons that install, check, sign in to and remove the AI bridge (runBridgeAction).
   static BRIDGE_ACTIONS = ['bridgeSetup', 'bridgeCheck', 'bridgeRemove', 'bridgeLoginClaude', 'bridgeLoginCodex'];
   // 설정 → 번역·AI → AI 서버: the two servers with a fixed address. The bridge is an empty address.
@@ -978,6 +982,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       }
       if(type==='item'&&(event==='modify'||event==='add'))for(const id of ids||[]){try{this.mirrorMemoNote(id);}catch(error){this.Z.logError?.(error);}}
       if(type==='item'&&event==='modify')for(const id of ids||[]){try{const changed=this.Z.Items?.get?.(id);if(changed)this.forgetIfIdentityChanged(changed);}catch(error){this.Z.logError?.(error);}}
+      // Another library tab in front (Zotero 11): what the plugin puts on a list goes with it.
+      if(type==='tab')for(const [win,state] of [...this.windows])try{this.followLibrary(win,state);}catch(error){this.Z.logError?.(error);}
       /* A sync rewrites every item it touches. Answering each one queues a
          lookup per paper, so the queue is left alone while a sync runs and the
          plugin's own writes are never treated as news. */
@@ -2589,7 +2595,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   // Painted as a bar down the end of the row, not a background wash: a filled
   // row fights Zotero's own selection and alternating stripes.
   paintHighlights(win, state) {
-    for (const row of win.document.querySelectorAll('#zotero-items-tree .row')) {
+    for (const row of this.listRows(win)) {
       const item = win.ZoteroPane?.itemsView?.getRow(Number(row.id.match(/-row-(\d+)$/)?.[1]))?.ref;
       let bar = row.querySelector('.style-custom-highlight');
       const key = this.isRegular(item) ? this.highlightOf(item) : null;
@@ -2608,7 +2614,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   }
 
   enhanceTitles(win,state,records) {
-    for(const row of win.document.querySelectorAll('#zotero-items-tree .row')) {
+    for(const row of this.listRows(win)) {
       const item=win.ZoteroPane?.itemsView?.getRow(Number(row.id.match(/-row-(\d+)$/)?.[1]))?.ref;
       this.paintKind(row,item,state,win);
       if(!this.isRegular(item))continue;
@@ -2642,7 +2648,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
      bug showed: value 124px, row 111px, next row starting 11px too early. */
   fixItemPaneRows(doc) {
     let fixed = 0;
-    for (const row of doc.querySelectorAll('#zotero-item-pane .meta-row')) {
+    for (const row of doc.querySelectorAll(`${this.constructor.ITEM_PANE} .meta-row`)) {
       const value = row.querySelector('editable-text[multiline], .value');
       if (!value) continue;
       const need = value.getBoundingClientRect?.().height || 0, have = row.getBoundingClientRect?.().height || 0;
@@ -2652,15 +2658,15 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     return fixed;
   }
   watchItemPane(win, state) {
-    const pane = win.document.getElementById('zotero-item-pane');
+    const pane = this.libraryPart(win, 'zotero-item-pane');
     if (!pane || !win.MutationObserver) return;
     let timer = null;
     const schedule = () => { if (timer) win.clearTimeout(timer); timer = win.setTimeout(() => { timer = null; try { this.fixItemPaneRows(win.document); } catch (error) { this.Z.logError(error); } }, 120); };
     const observer = new win.MutationObserver(schedule);
     observer.observe(pane, {subtree: true, childList: true, attributes: true, attributeFilter: ['value', 'hidden', 'open']});
     win.addEventListener('resize', schedule);
-    state.listeners.push([win, 'resize', schedule]);
     state.itemPaneObserver = observer;
+    (state.libraryCleanup ||= []).push(() => { observer.disconnect(); if (timer) win.clearTimeout(timer); timer = null; win.removeEventListener('resize', schedule); });
     schedule();
   }
   // The journal's own name, in its publisher's colour: Science reads red and
@@ -3404,6 +3410,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   async showInDuplicatesPane(win, libraryID, ids) {
     const pane = win?.ZoteroPane;
     if (!pane || typeof pane.setVirtual !== 'function') throw new Error('Zotero 중복 항목 보기를 쓸 수 없습니다. Zotero를 다시 시작한 뒤 시도하세요.');
+    await this.needLibrary(win, libraryID);
     await pane.setVirtual(libraryID, 'duplicates', true, true);
     try { await pane.itemsView?.waitForLoad?.(); } catch (_) {}
     let selected = false;
@@ -5420,7 +5427,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   editField(win, item, field) {
     const pane = win.ZoteroPane;
     if (pane?.itemPane?.collapsed) pane.itemPane.collapsed = false;
-    const box = win.document.getElementById("zotero-editpane-info-box");
+    const box = this.libraryPart(win, "zotero-editpane-info-box");
     if (box) box.open = true;
     if (field === "creator") { box?.querySelector?.('[id^="creator-0-"]')?.focus?.(); return; }
     if (typeof box?.focusField === "function") box.focusField(field);
@@ -5428,15 +5435,18 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   }
   /* Filter Zotero's list to one journal through its own search box. */
   async filterListBy(win, text) {
-    const search = win.document.getElementById("zotero-tb-search");
-    const box = search?.searchTextbox || win.document.getElementById("zotero-tb-search-textbox");
+    const search = this.libraryPart(win, "zotero-tb-search");
+    const box = search?.searchTextbox || this.libraryPart(win, "zotero-tb-search-textbox");
     if (!box) throw new Error(this.t("검색창을 찾지 못했습니다."));
     // The default quick search covers title, creators and year only; a journal needs all fields.
     // Switched only for this search: when the box is cleared, the reader's own mode comes back.
-    const before = this.Z.Prefs.get("search.quicksearch-mode");
+    // Zotero 11 keeps the mode for each window.
+    const P = this.Z.Prefs, own = typeof P.getForWindow === "function", name = "search.quicksearch-mode";
+    const set = value => own ? P.setForWindow(win, name, value) : P.set(name, value);
+    const before = own ? P.getForWindow(win, name) : P.get(name);
     if (before === "titleCreatorYear") {
-      this.Z.Prefs.set("search.quicksearch-mode", "fields");
-      const restore = () => { if (box.value) return; box.removeEventListener("input", restore); search?.removeEventListener?.("command", restore); try { this.Z.Prefs.set("search.quicksearch-mode", before); } catch (ignored) {} };
+      set("fields");
+      const restore = () => { if (box.value) return; box.removeEventListener("input", restore); search?.removeEventListener?.("command", restore); try { set(before); } catch (ignored) {} };
       box.addEventListener("input", restore); search?.addEventListener?.("command", restore);
     }
     box.value = String(text).replace(/"/g, "");
@@ -6677,7 +6687,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     let entry = !refresh && this.authorWorksPending.get(key);
     if (!entry) {
       const controller = this.abortController();
-      const check = () => { if (controller.signal.aborted || !this.active || this.stopping) { const error = new Error('Author works fetch aborted'); error.name = 'AbortError'; throw error; } };
+      const check = () => { if (controller.signal.aborted || !this.active || this.stopping) throw this.constructor.aborted('Author works fetch aborted'); };
       entry = {controller, holders: 0};
       entry.job = (async () => {
         const options = this.discoverOptions(), tools = this.discoverTools, PAGES = 25;
@@ -7925,12 +7935,12 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     if(typeof this.Z.Promise?.delay==='function')ctx.sleep=(ms,signal)=>new Promise((resolve,reject)=>{
       let settled=false;
       const finish=(fn,value)=>{if(settled)return;settled=true;signal.removeEventListener('abort',abort);fn(value);};
-      const abort=()=>finish(reject,Object.assign(new Error('Citation lookup cancelled'),{name:'AbortError'}));
+      const abort=()=>finish(reject,this.constructor.aborted('Citation lookup cancelled'));
       signal.addEventListener('abort',abort,{once:true});if(signal.aborted){abort();return;}
       try{Promise.resolve(this.Z.Promise.delay(ms)).then(()=>finish(resolve),error=>finish(reject,error));}catch(error){finish(reject,error);}
     });
     else if(timerWindow)ctx.sleep=(ms,signal)=>new Promise((resolve,reject)=>{
-      const abort=()=>{timerWindow.clearTimeout(timer);signal.removeEventListener("abort",abort);reject(Object.assign(new Error("Citation lookup cancelled"),{name:"AbortError"}));};
+      const abort=()=>{timerWindow.clearTimeout(timer);signal.removeEventListener("abort",abort);reject(this.constructor.aborted("Citation lookup cancelled"));};
       const timer=timerWindow.setTimeout(()=>{signal.removeEventListener("abort",abort);resolve();},ms);
       signal.addEventListener("abort",abort,{once:true});if(signal.aborted)abort();
     });
@@ -8266,6 +8276,87 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       if (there) return paths.join(base, '논문 음성');
     }
     return paths.join(home, 'Music', '논문 음성');
+  }
+  /* The library a window has in front. Zotero 11 opens the library in tabs: a window can hold several library views, each
+     with a list, an item pane and a toolbar of its own, or none, and ZoteroPane speaks for the one used last. Before 11
+     the window itself is the one view. null while there is none, or it is still loading. */
+  libraryView(win) {
+    const pane = win.ZoteroPane;
+    if (!pane || !('libraryView' in pane)) return win;
+    const view = pane.libraryView;
+    return view?.loaded ? view : null;
+  }
+  // One element of that library by the id Zotero gives it; a second view of a window carries its own ending on each id.
+  libraryPart(win, id) {
+    const view = this.libraryView(win);
+    return view === win ? win.document.getElementById(id) : view?.getElement?.(id) || null;
+  }
+  // The rows drawn in the list in front: a row's number is its place in that list only.
+  listRows(win) {
+    const view = this.libraryView(win);
+    if (view === win) return [...win.document.querySelectorAll('#zotero-items-tree .row')];
+    return [...view?.getElement?.('zotero-items-tree')?.querySelectorAll('.row') || []];
+  }
+  /* What hangs on one library view -- the cells of its list and their widths, its item pane, a click on a type icon, the
+     work panel's button -- goes with the view in front. Asked when a window is taken on, when Zotero says a view is
+     loaded or a tab was chosen, and on every poll. Before Zotero 11 there is one view, and this happens once. */
+  followLibrary(win, state) {
+    const view = this.libraryView(win);
+    if (state.library === view || state.library === undefined && !view) return false;
+    this.leaveLibrary(win, state);
+    if (!view) return false;
+    state.library = view;
+    const attempt = fn => { try { fn(); } catch (error) { this.Z.logError(error); } };
+    if (view !== win) attempt(() => {
+      // Zotero gives the view the columns the last one was left with, a moment from now; until then its widths are old.
+      if (state.columnLayout) delete state.columnLayout.room;
+      state.settleUntil = Date.now() + 700;
+      this.attachTableRoll(win, state);
+    });
+    attempt(() => this.attachCells(win, state));
+    attempt(() => this.watchItemPane(win, state));
+    attempt(() => this.watchTypeIcons(win, state));
+    attempt(() => state.workbench?.followLibrary?.());
+    if (view !== win) attempt(() => {
+      // Rows drawn while another view spoke for the window may hold that one's papers, or values since changed.
+      this.repaintView(win.ZoteroPane.itemsView);
+      state.poll?.();
+    });
+    return true;
+  }
+  // Nothing is undone in the list left behind: it is drawn as it was, ready for when it comes back.
+  leaveLibrary(win, state) {
+    if (!state.library) return;
+    state.library = null;
+    for (const undo of [() => state.rollStop?.(), () => state.cellsCleanup?.(), ...(state.libraryCleanup || [])]) { try { undo(); } catch (error) { this.Z.logError(error); } }
+    state.rollStop = state.cellsCleanup = null; state.libraryCleanup = [];
+  }
+  // Zotero 11 tells a plugin when a library view of a window has loaded, and when it is about to go.
+  onLibraryView(win, view, gone = false) {
+    const state = this.windows.get(win);
+    if (!state) return;
+    if (gone && state.library === view) this.leaveLibrary(win, state);
+    if (!gone) this.followLibrary(win, state);
+  }
+  // The view a command about the library acts on, once it is there. A window of Zotero 11 whose library tabs are all closed gets one.
+  async needLibrary(win, libraryID) {
+    const pane = win.ZoteroPane;
+    if ('libraryView' in pane && !pane.libraryView?.loaded) await pane.openLibraryViewForLibrary(Number(libraryID) || this.Z.Libraries.userLibraryID);
+    return pane;
+  }
+  // A collection chosen in the tree on the left, with one of its papers when one is named.
+  async openCollection(win, id, paperID = null) {
+    const pane = await this.needLibrary(win, this.Z.Collections?.get?.(Number(id))?.libraryID);
+    await pane.collectionsView.selectCollection(Number(id));
+    if (paperID !== null) await pane.selectItem?.(Number(paperID));
+  }
+  // A click on a paper's type icon opens the work panel on that type.
+  watchTypeIcons(win, state) {
+    const tree = this.libraryPart(win, 'zotero-items-tree');
+    if (!tree) return;
+    const quickFilter=event=>{if(!this.featureEnabled('itemTypeFilter')||!this.pref('quickTypeFilter',true)||event.button!==0||!event.target.closest?.('.cell-icon'))return;const row=event.target.closest('.row');if(!row)return;const item=win.ZoteroPane?.itemsView?.getRow(Number(row.id.match(/-row-(\d+)$/)?.[1]))?.ref;if(!this.isRegular(item)||!state.workbench)return;event.preventDefault();event.stopPropagation();state.workbench.state.type=this.Z.ItemTypes.getName(item.itemTypeID);state.workbench.show('explore').catch(e=>this.Z.logError(e));};
+    tree.addEventListener('click', quickFilter, true);
+    (state.libraryCleanup ||= []).push(() => tree.removeEventListener('click', quickFilter, true));
   }
   // Whether a list shows a place of the library yet: Zotero 10 keeps every row selected on the left (collectionTreeRows), Zotero 9 the one.
   showsPlace(view) { return Array.isArray(view?.collectionTreeRows) ? view.collectionTreeRows.length > 0 : !!view?.collectionTreeRow; }
@@ -8681,7 +8772,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     };
     doc.addEventListener('dblclick', onDouble, true);
     state.listeners.push([doc, 'dblclick', onDouble, true]);
-    this.attachTableRoll(win, state);
+    if (this.libraryView(win) === win) this.attachTableRoll(win, state);
     this.attachColumnDrag(win, state);
   }
 
@@ -8924,7 +9015,11 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       (doc.head || doc.documentElement).appendChild(style);
       (state.nodes || (state.nodes = [])).push(style);
     }
-    if (style.textContent !== css) style.textContent = css;
+    // One block for each list of the window, so that a library tab come back to is laid out before it is measured again.
+    const rules = state.columnRules || (state.columnRules = new Map()); rules.set(id, css);
+    if (rules.size > 1) for (const other of [...rules.keys()]) if (other !== id && !doc.getElementById(other)) rules.delete(other);
+    const all = [...rules.values()].join('');
+    if (style.textContent !== all) style.textContent = all;
     const layout = state.columnLayout || (state.columnLayout = {});
     layout.tight = tight;
     layout.bare = bare;
@@ -8950,6 +9045,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     const body = root?.querySelector('.virtualized-table-body'), list = body?.querySelector('.windowed-list');
     if (!table || !header || !body || !list) { state.tableRoll = { error: 'missing ' + [!table && 'table', !header && 'header', !body && 'body', !list && 'list'].filter(Boolean).join(', ') }; return null; }
     const visible = tree._getVisibleColumns?.() || [];
+    if (Date.now() < (state.settleUntil || 0)) own = true;
+    (state.rolledLists ||= new Set()).add(root);
     const widths = this.storedWidths(win, tree);
     let wanted = 0;
     for (const width of widths.values()) wanted += width;
@@ -8978,8 +9075,10 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   attachTableRoll(win, state) {
     const doc = win.document;
     if (typeof doc?.addEventListener !== 'function' || typeof win.setTimeout !== 'function') return;
-    let timer = null;
-    const schedule = () => { if (timer) return; timer = win.setTimeout(() => { timer = null; try { this.rollTable(win, state); } catch (error) { this.Z.logError(error); } }, 50); };
+    let timer = null, stopped = false;
+    const held = [], listen = (target, name, fn) => { target.addEventListener(name, fn); held.push([target, name, fn]); };
+    const roll = () => { try { this.rollTable(win, state); } catch (error) { this.Z.logError(error); } };
+    const schedule = () => { if (timer || stopped) return; timer = win.setTimeout(() => { timer = null; roll(); }, 50); };
     const follow = event => { const header = event.target?.parentNode?.querySelector?.('.virtualized-table-header'); if (header && header.style.width) header.style.transform = `translateX(${-(event.target.scrollLeft || 0)}px)`; };
     /* Zotero's own date cells ("2026. 12. 16. 오후 7:20:11") are one piece of text. Each is drawn
        again as the day and the time (paintStamp) as its row is filled, so a narrow column can
@@ -8998,7 +9097,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       const tree = win.ZoteroPane?.itemsView?.tree, root = tree?.props?.id && doc.getElementById(tree.props.id);
       const body = root?.querySelector('.virtualized-table-body'), header = root?.querySelector('.virtualized-table-header');
       if (!body || !header) return false;
-      body.addEventListener('scroll', follow); state.listeners.push([body, 'scroll', follow]);
+      listen(body, 'scroll', follow);
       if (typeof win.MutationObserver === 'function') {
         observer = new win.MutationObserver(schedule); observer.observe(header, { childList: true });
         rows = new win.MutationObserver(stampAll); rows.observe(body, { childList: true, subtree: true });
@@ -9010,12 +9109,28 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       return true;
     };
     let tries = 0;
-    const tryWatch = () => { if (watch() || ++tries > 40) return; win.setTimeout(tryWatch, 500); };
+    const tryWatch = () => { if (stopped || watch() || ++tries > 40) return; win.setTimeout(tryWatch, 500); };
     tryWatch();
     const onUp = () => schedule();
-    doc.addEventListener('mouseup', onUp); state.listeners.push([doc, 'mouseup', onUp]);
-    win.addEventListener('resize', schedule); state.listeners.push([win, 'resize', schedule]);
-    state.rollCleanup = () => { observer?.disconnect(); rows?.disconnect(); sized?.disconnect(); if (timer) win.clearTimeout(timer); if (state.columnLayout?.timer) { win.clearTimeout(state.columnLayout.timer); state.columnLayout.timer = 0; } const tree = win.ZoteroPane?.itemsView?.tree, root = tree?.props?.id && doc.getElementById(tree.props.id); root?.classList?.remove('sc-edge-end'); for (const [node, prop] of [[root?.querySelector('.windowed-list'), 'min-width'], [root?.querySelector('.virtualized-table-header'), 'width'], [root?.querySelector('.virtualized-table-header'), 'transform'], [root?.classList?.contains('virtualized-table') ? root : root?.querySelector('.virtualized-table'), 'overflow']]) node?.style.removeProperty(prop); };
+    listen(doc, 'mouseup', onUp);
+    listen(win, 'resize', schedule);
+    // Another library view in front: once more when its columns have come (see followLibrary).
+    if (state.settleUntil > Date.now()) win.setTimeout(() => { if (!stopped) roll(); }, 650);
+    const layoutTimer = () => { const layout = state.columnLayout; if (layout?.timer) { win.clearTimeout(layout.timer); layout.timer = 0; } };
+    state.rollStop = () => {
+      stopped = true; observer?.disconnect(); rows?.disconnect(); sized?.disconnect(); if (timer) win.clearTimeout(timer); timer = null; layoutTimer();
+      for (const [target, name, fn] of held.splice(0)) target.removeEventListener(name, fn);
+    };
+    // The lists as Zotero lays them out, every one that was rolled.
+    state.rollCleanup = () => {
+      state.rollStop?.();
+      const tree = win.ZoteroPane?.itemsView?.tree, now = tree?.props?.id && doc.getElementById(tree.props.id);
+      for (const root of new Set([...(state.rolledLists || []), now].filter(Boolean))) {
+        root.classList?.remove('sc-edge-end');
+        for (const [node, prop] of [[root.querySelector('.windowed-list'), 'min-width'], [root.querySelector('.virtualized-table-header'), 'width'], [root.querySelector('.virtualized-table-header'), 'transform'], [root.classList?.contains('virtualized-table') ? root : root.querySelector('.virtualized-table'), 'overflow']]) node?.style.removeProperty(prop);
+      }
+      state.rolledLists?.clear();
+    };
   }
 
   attachMotion(win, state, {marquee=true,reading=true}={}) {
@@ -9207,10 +9322,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
             if(!entries.length){const empty=make("menuitem","들어 있는 컬렉션 없음",filedPopup);empty.disabled=true;}
             else for(const{id,path}of entries){
               const entry=make("menuitem",path,filedPopup);
-              entry.addEventListener("command",()=>Promise.resolve().then(async()=>{
-                await win.ZoteroPane.collectionsView.selectCollection(Number(id));
-                win.ZoteroPane.selectItem(paper.id);
-              }).catch(e=>this.sayWhy(win,e)));
+              entry.addEventListener("command",()=>Promise.resolve().then(()=>this.openCollection(win,id,paper.id)).catch(e=>this.sayWhy(win,e)));
             }
           }
         }catch(error){this.Z.logError(error);}
@@ -9274,11 +9386,10 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     state.listeners.push([win, "unload", unload]);
     this.attachMotion(win,state);
     this.attachColumnFit(win,state);
-    try{this.attachCells(win,state);}catch(error){this.Z.logError(error);}
-    this.watchItemPane(win,state);
+    this.followLibrary(win,state);
     state.readerCleanup=this.readerTools.attach(win);
     for(const tab of this.readerTools.tabs(win))if(tab.itemID)this.tabItems.set(tab.id,tab.itemID);
-    state.workbench=this.Workbench.attach(win,{runtime:this,library:this.Library.create({Zotero:this.Z,runtime:this}),reader:this.readerTools,model:this.workspaceTools,assist:this.assist});
+    state.workbench=this.Workbench.attach(win,{runtime:this,library:this.Library.create({Zotero:this.Z,runtime:this,window:win}),reader:this.readerTools,model:this.workspaceTools,assist:this.assist});
     this.tellRecovery(win);
     const doc = win.document;
     state.menuNodes = [];
@@ -9287,8 +9398,9 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       if (!this.active || win.closed || state.polling) return;
       state.polling = true;
       try {
+        this.followLibrary(win,state);
         const view=win.ZoteroPane?.itemsView;
-        const rows=[...doc.querySelectorAll("#zotero-items-tree .row")];
+        const rows=this.listRows(win);
         const records=rows.map(row=>view?.getRow(Number(row.id.match(/-row-(\d+)$/)?.[1]))?.ref).filter(item=>this.isRegular(item));
         /* Reading time and the last-read stamp change every second a paper is
            open; their cells are repainted in place (refreshReadingDisplays).
@@ -9319,9 +9431,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         }
       } catch(error){this.Z.logError(error);} finally{state.polling=false;}
     };
-    state.timer=win.setInterval(poll,5000); poll();
-    const quickFilter=event=>{if(!this.featureEnabled('itemTypeFilter')||!this.pref('quickTypeFilter',true)||event.button!==0||!event.target.closest?.('.cell-icon'))return;const row=event.target.closest('.row');if(!row)return;const item=win.ZoteroPane?.itemsView?.getRow(Number(row.id.match(/-row-(\d+)$/)?.[1]))?.ref;if(!this.isRegular(item)||!state.workbench)return;event.preventDefault();event.stopPropagation();state.workbench.state.type=this.Z.ItemTypes.getName(item.itemTypeID);state.workbench.show('explore').catch(e=>this.Z.logError(e));};
-    const tree=doc.getElementById('zotero-items-tree');if(tree){tree.addEventListener('click',quickFilter,true);state.listeners.push([tree,'click',quickFilter,true]);}
+    state.poll=poll;state.timer=win.setInterval(poll,5000); poll();
     const css=this.pref('panelCSS','');if(css)try{this.setPanelCSS(css);}catch(error){this.Z.logError(error);}
   }
   async useColumns(win) {
@@ -9425,8 +9535,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     cleanup(()=>this.restoreOverscan(state));
     cleanup(()=>state.workbench?.destroy({leaving}));cleanup(()=>state.readerCleanup?.());
     cleanup(()=>state.itemPaneObserver?.disconnect());
-    cleanup(()=>state.rollCleanup?.());cleanup(()=>state.cellsCleanup?.());
-    for(const row of win.document.querySelectorAll('#zotero-item-pane .meta-row[style*="min-height"]'))cleanup(()=>row.style.removeProperty('min-height'));
+    cleanup(()=>state.rollCleanup?.());cleanup(()=>state.cellsCleanup?.());cleanup(()=>this.leaveLibrary(win,state));
+    for(const row of win.document.querySelectorAll(`${this.constructor.ITEM_PANE} .meta-row[style*="min-height"]`))cleanup(()=>row.style.removeProperty('min-height'));
     for(const node of state.titleNodes||[])cleanup(()=>node.remove());
     for(const[cell,position]of state.titlePositions||[])cleanup(()=>{if(cell.style.position==='relative'){if(position)cell.style.position=position;else cell.style.removeProperty('position');}});
     for(const[node,weight]of state.titleWeights||[])cleanup(()=>{if(node.style.fontWeight==='700')node.style.fontWeight=weight;});

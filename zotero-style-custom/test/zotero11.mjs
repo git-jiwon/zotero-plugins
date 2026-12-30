@@ -7,7 +7,7 @@ const BAR = 36, TAB = 200;
 export function zotero11(parseHTML) {
   // Each document has a plain window object of its own around it, so that two windows share nothing.
   const page = html => { const {window, document} = parseHTML(html); document.createXULElement = tag => document.createElement(tag); return {document, Event: window.Event}; };
-  const windows = [], loads = [], opened = [], later = [], errors = [];
+  const windows = [], loads = [], views = [], opened = [], later = [], errors = [];
   let made = 0;
   const id = what => what + '-' + (++made);
 
@@ -50,7 +50,7 @@ export function zotero11(parseHTML) {
 
   function openWindow({tabs = ['library'], geometry} = {}) {
     const {document, Event} = page('<!DOCTYPE html><html><head></head><body><div id="tab-bar-container"><div class="tab-bar-inner-container"><div class="pinned-tabs"><div class="tabs"></div></div>' +
-      '<div class="tabs-wrapper"><div class="tabs"></div></div></div></div><div id="tabs-deck"></div></body></html>');
+      '<div class="tabs-wrapper"><div class="tabs"></div></div></div></div><div id="tabs-deck"></div><menupopup id="zotero-itemmenu"></menupopup><menupopup id="menu_ToolsPopup"></menupopup></body></html>');
     const timers = new Map(), listeners = [];
     const win = {document, Event, closed: false, timers,
       screenX: geometry?.screenX ?? 100, screenY: geometry?.screenY ?? 30, outerWidth: geometry?.width ?? 1400, outerHeight: geometry?.height ?? 900, mozInnerScreenX: geometry?.screenX ?? 100,
@@ -64,7 +64,7 @@ export function zotero11(parseHTML) {
       close() { if (win.closed) return; for (const [type, fn] of [...listeners]) if (type === 'unload') fn(); win.closed = true; }};
     win.window = win;
     win.Zotero_Tabs = tabsOf(win);
-    win.ZoteroPane = {newLibraryTab: () => win.Zotero_Tabs.addLibraryTab()};
+    win.ZoteroPane = paneOf(win);
     windows.push(win);
     for (const kind of tabs) if (kind === 'library') win.Zotero_Tabs.addLibraryTab(); else reader(win, kind);
     return win;
@@ -86,6 +86,7 @@ export function zotero11(parseHTML) {
       getTabIDByItemID(itemID) { return this._tabs.find(t => t.data?.itemID === itemID)?.id; },
       _getFirstUnpinnedIndex() { const at = this._tabs.findIndex(t => !t.pinned); return at === -1 ? this._tabs.length : at; },
       canClose(which) { const {tab} = this._getTab(which || this.selectedID); return !!tab && tab.closable && !tab.pinned && (this._tabs.length > 1 || Z.getMainWindows().some(w => w !== win)); },
+      getLoadPromise(which) { return this._getTab(which).tab?.loading || null; },
       add({id: given, type, title = '', data = {}, index, select, onClose, pinned = false}) {
         const first = this._getFirstUnpinnedIndex(), tab = {id: given || id('tab'), type, title, data, onClose, pinned, closable: true, movable: true};
         index = index === undefined ? (pinned ? first : this._tabs.length) : pinned ? Math.min(index, first) : Math.max(index, first);
@@ -95,8 +96,16 @@ export function zotero11(parseHTML) {
         if (select) this.select(tab.id);
         return {id: tab.id, container};
       },
-      addLibraryTab({title = 'My Library', select = true, index, pinned} = {}) { return this.add({type: 'library', title, select, index, pinned}).id; },
-      select(which) { if (!this._getTab(which).tab) throw new Error('no such tab'); this.selectedID = which; this._update(); Z.Notifier.trigger('select', 'tab', [which], {}); },
+      // A library tab gets its library when it is first shown.
+      addLibraryTab({title = 'My Library', select = true, index, pinned, papers} = {}) { return this.add({type: 'library-unloaded', title, select, index, pinned, data: papers ? {papers} : {}}).id; },
+      selectLibraryTab() { const tab = this._getTab(win.ZoteroPane.libraryView?.tabID).tab || this._tabs.find(t => this.isLibraryTab(t.id)); if (tab) this.select(tab.id); else win.ZoteroPane.newLibraryTab(); },
+      select(which) {
+        const {tab} = this._getTab(which); if (!tab) throw new Error('no such tab');
+        if (tab.type === 'library-unloaded') { tab.type = 'library-loading'; tab.loading = libraryView(win, tab).then(() => { tab.type = 'library'; }); }
+        this.selectedID = which; tab.used = ++made;
+        const view = win.ZoteroPane.getLibraryView(which); if (view) win.ZoteroPane.setActiveLibraryView(view);
+        this._update(); Z.Notifier.trigger('select', 'tab', [which], {});
+      },
       // Closing a window's last tab closes the window.
       close(ids) {
         ids = Array.isArray(ids) ? ids : [ids || this.selectedID];
@@ -105,6 +114,7 @@ export function zotero11(parseHTML) {
           const {tab, tabIndex} = this._getTab(which); if (!tab) continue;
           if (which === this.selectedID) { const next = [...this._tabs.slice(tabIndex + 1), ...this._tabs.slice(0, tabIndex).reverse()].find(t => !ids.includes(t.id)); if (next) this.select(next.id); }
           this._tabs.splice(this._tabs.indexOf(tab), 1); tab.onClose?.();
+          const view = win.ZoteroPane.getLibraryView(which); if (view) win.ZoteroPane.unregisterLibraryView(view);
           later.push(() => doc.getElementById(which)?.remove());
         }
         this._update();
@@ -177,6 +187,90 @@ export function zotero11(parseHTML) {
     return tabs;
   }
 
+  /* The library of a window is in its tabs, and ZoteroPane speaks for the one shown last; with every library tab closed
+     there is none. */
+  function paneOf(win) {
+    const all = []; let active = null;
+    const used = view => win.Zotero_Tabs._getTab(view.tabID).tab?.used || 0, latest = list => list.reduce((a, b) => a && used(a) > used(b) ? a : b, null);
+    const pane = {
+      get libraryView() { return active; }, get libraryViews() { return [...all]; },
+      getLibraryView: tabID => all.find(view => view.tabID === tabID) || null,
+      getLibraryViewForLibrary(libraryID) {
+        const ready = all.filter(view => view.loaded), shows = view => view.collectionsView.getSelectedLibraryIDs().includes(libraryID), now = ready.includes(active) ? active : null;
+        return now && shows(now) ? now : latest(ready.filter(shows)) || now;
+      },
+      async openLibraryViewForLibrary(libraryID) { let view = pane.getLibraryViewForLibrary(libraryID); if (!view) { win.Zotero_Tabs.selectLibraryTab(); view = await pane.waitForLibraryView(win.Zotero_Tabs.selectedID); } return view; },
+      async waitForLibraryView(tabID) { await win.Zotero_Tabs.getLoadPromise(tabID); return pane.getLibraryView(tabID); },
+      registerLibraryView(view) { all.push(view); active ||= view; },
+      // Plugins are told while ZoteroPane still speaks for the one that goes.
+      unregisterLibraryView(view) { all.splice(all.indexOf(view), 1); for (const tell of views) tell(win, view, true); if (active === view) active = latest(all); },
+      setActiveLibraryView(view) { active = view; },
+      newLibraryTab: () => win.Zotero_Tabs.addLibraryTab(),
+      getSelectedCollections: () => pane.collectionsView.getSelectedCollections(),
+      getSelectedItems(asIDs, {libraryTabOnly = false} = {}) {
+        if (libraryTabOnly || win.Zotero_Tabs.selectedType === 'library') return pane.itemsView ? pane.itemsView.getSelectedItems(asIDs) : [];
+        const open = Z.Reader.getByTabID(win.Zotero_Tabs.selectedID); return open ? [asIDs ? open.itemID : Z.items.get(open.itemID)] : [];
+      },
+      selectItem: (itemID, options) => pane.selectItems([itemID], options),
+      async selectItems(ids, {noTabSwitch} = {}) {
+        const view = await pane.openLibraryViewForLibrary(Z.items.get(ids[0]).libraryID);
+        view.itemsView.chosen = [...ids]; view.itemsView.tree.invalidate(); if (!noTabSwitch) win.Zotero_Tabs.select(view.tabID); return true;
+      },
+      async viewItems(items, event, options = {}) {
+        // It asks the library shown whether it can be edited, and there has to be one.
+        if (!pane.collectionsView.editable) return;
+        for (const item of items) win.viewed.push([item.id, options]);
+      }
+    };
+    win.viewed = [];
+    for (const part of ['itemsView', 'collectionsView', 'itemPane']) Object.defineProperty(pane, part, {configurable: true, get: () => active?.[part] ?? null});
+    return pane;
+  }
+
+  /* The library in a tab: a toolbar, a list of papers and an item pane. The window's first one has Zotero's plain ids;
+     each further one ends every id with its tab's, and all have the plain id as a class. */
+  const PARTS = ['zotero-items-toolbar', 'zotero-tb-add', 'zotero-tb-lookup', 'zotero-tb-attachment-add', 'zotero-tb-note-add', 'zotero-tb-search', 'zotero-items-tree', 'zotero-item-pane', 'zotero-editpane-info-box'];
+  async function libraryView(win, tab) {
+    const doc = win.document, view = doc.createElement('library-view'), ending = win.ZoteroPane.libraryViews.length ? '-' + tab.id : '', named = part => `id="${part + ending}" class="${part}"`;
+    view.innerHTML = `<hbox ${named(PARTS[0])}>${PARTS.slice(1, 6).map(part => `<toolbarbutton ${named(part)}></toolbarbutton>`).join('')}</hbox><div ${named('zotero-items-tree')}></div><div ${named('zotero-item-pane')}><div ${named('zotero-editpane-info-box')}></div></div>`;
+    Object.assign(view, {loaded: false, getElement: part => view.querySelector('#' + (PARTS.includes(part) ? part + ending : part))});
+    Object.defineProperty(view, 'tabID', {value: tab.id});
+    doc.getElementById(tab.id).appendChild(view); win.ZoteroPane.registerLibraryView(view);
+    if (win.Zotero_Tabs.selectedID === tab.id) win.ZoteroPane.setActiveLibraryView(view);
+    await null;
+    view.itemsView = listOf(win, view, 'item-tree-main-default' + ending, tab.data.papers || []);
+    view.collectionsView = {editable: true, chosen: [], getSelectedLibraryIDs: () => [1], getSelectedCollections() { return this.chosen; }, async selectCollection(id) { this.chosen = [{id}]; }};
+    view.itemPane = view.getElement('zotero-item-pane');
+    await null;
+    if (!doc.contains(view)) return;
+    view.loaded = true; for (const tell of views) tell(win, view, false);
+  }
+
+  /* Its list. The rows are made of what the plugins' columns say, and made again when the list is told to. */
+  const COLUMNS = [{dataKey: 'title'}, {dataKey: 'year', staticWidth: true, width: 60}, {dataKey: 'venue'}];
+  function listOf(win, view, id, papers) {
+    const doc = win.document, host = view.getElement('zotero-items-tree');
+    host.innerHTML = `<div id="${id}" class="virtualized-table"><div class="virtualized-table-header">${COLUMNS.map(c => `<div class="cell ${c.dataKey}"><span>${c.dataKey}</span></div>`).join('')}</div>` +
+      '<div class="virtualized-table-body"><div class="windowed-list"></div></div></div>';
+    const list = host.querySelector('.windowed-list'), body = host.querySelector('.virtualized-table-body');
+    Object.defineProperty(body, 'clientWidth', {value: 516, configurable: true});
+    const rules = {title: {flexBasis: '284px'}, year: {minWidth: '60px'}, venue: {flexBasis: '184px'}};
+    const itemsView = {
+      id, collectionTreeRows: [{}], chosen: [], drawn: 0,
+      getRow: n => ({ref: Z.items.get(papers[n])}), getSelectedItems: asIDs => itemsView.chosen.map(key => asIDs ? key : Z.items.get(key)), invalidateRowCache() {},
+      async refreshAndMaintainSelection() { itemsView.tree.invalidate(); },
+      tree: {props: {id}, _jsWindow: {overscanCount: 2}, _getVisibleColumns: () => COLUMNS,
+        _columns: {onResize() {}, _columns: COLUMNS, _stylesheet: {sheet: {cssRules: [{style: rules.title}, {style: rules.year}, {style: rules.venue}]}}, _columnStyleMap: {title: 0, year: 1, venue: 2}},
+        invalidate() {
+          itemsView.drawn++;
+          list.replaceChildren(...papers.map((key, n) => { const row = doc.createElement('div'), item = Z.items.get(key); row.id = `${id}-row-${n}`; row.className = 'row' + (itemsView.chosen.includes(key) ? ' selected' : '');
+            row.innerHTML = `<span class="cell title"><span class="cell-icon"></span><span class="cell-text">${item.getField?.('title') || ''}</span></span><span class="cell year"></span><span class="cell venue"></span>`; return row; }));
+        }}
+    };
+    itemsView.tree.invalidate();
+    return itemsView;
+  }
+
   /* An open PDF: its page has a toolbar the plugins are asked about once, when it is drawn, and one page of paper. */
   function reader(win, itemID, {index, select = true} = {}) {
     const inner = page('<!DOCTYPE html><html><body><div class="toolbar"><div class="custom-sections"></div></div><div class="page" data-page-number="1"></div></body></html>'), doc = inner.document;
@@ -223,5 +317,5 @@ export function zotero11(parseHTML) {
     if (win.document.contains(node)) fire(win, node, 'dragend', {dataTransfer, screenX: x, screenY: y});
     await settle();
   }
-  return {Z, windows, opened, errors, later, openWindow, reader, drag, fire, settle, onLoad: fn => loads.push(fn), open: () => Z.getMainWindows()};
+  return {Z, windows, opened, errors, later, openWindow, reader, drag, fire, settle, onLoad: fn => loads.push(fn), onView: fn => views.push(fn), open: () => Z.getMainWindows()};
 }

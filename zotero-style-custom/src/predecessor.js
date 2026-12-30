@@ -58,8 +58,9 @@
   const QUESTION = 'Style Custom이 켜져 있어 Zotelier는 멈춰 있습니다. 두 플러그인은 설정과 기록을 같은 곳에 두기 때문에 한 번에 하나만 켤 수 있습니다.\n\nStyle Custom을 끄고 Zotelier를 시작할까요? 설정과 읽은 기록, 열 배치는 그대로 이어집니다. Style Custom은 꺼진 채로 남으며, 도구 → Plugins에서 지우거나 다시 켤 수 있습니다.';
   const YES = 'Style Custom 끄고 시작', LATER = '나중에';
 
-  /* `start` starts Zotelier and `stop` ends it, `words()` gives the translator, and `later(fn, ms)` is a timer. */
-  function create({ Zotero, Services, io, paths, addons, id, words, start, stop, later }) {
+  /* `start` starts Zotelier and `stop` ends it, `words()` gives the translator, `later(fn, ms)` is a timer, and
+     `modules(url)` reads one of Zotero's own modules. */
+  function create({ Zotero, Services, io, paths, addons, id, words, start, stop, later, modules = () => ({}) }) {
     let aside = false, ended = false;
     const log = error => { try { Zotero.logError(error); } catch (_) { } };
     const styleCustom = () => addons.getAddonByID(STYLE_CUSTOM);
@@ -119,20 +120,34 @@
     };
     const file = () => paths.join(Zotero.Profile.dir, 'treePrefs.json');
     const layouts = async () => await io.exists(file()) ? JSON.parse(await io.readUTF8(file())) : null;
-    // A list on screen holds its own copy of its part of the file, and writes it back.
-    const lists = () => (Zotero.getMainWindows?.() || []).map(window => window.ZoteroPane?.itemsView).filter(list => list?.id && list._columnPrefs);
+    // A list on screen holds its own copy of its part of the file, and writes it back. A window of Zotero 11 can hold several lists, which share one part.
+    const panes = () => (Zotero.getMainWindows?.() || []).map(window => window.ZoteroPane).filter(Boolean);
+    const partOf = list => list.prefsId || list.id;
+    const lists = () => panes().flatMap(pane => pane.libraryViews ? pane.libraryViews.map(view => view.itemsView) : [pane.itemsView]).filter(list => list && partOf(list) && list._columnPrefs);
+    // Zotero 11 reads the file once and holds all of it (TreePrefs), and each window a copy of the parts it shows: they are changed there.
+    const held = () => { try { return modules('chrome://zotero/content/modules/treePrefs.mjs').TreePrefs || null; } catch (_) { return null; } };
     async function remember() {
       for (const [list, columns] of Object.entries(await layouts() || {})) keep(list, columns);
-      for (const list of lists()) keep(list.id, list._columnPrefs);
+      for (const list of lists()) keep(partOf(list), list._columnPrefs);
     }
     async function carryColumns() {
       if (Zotero.Prefs.get(CARRIED, true)) return 0;
       await remember();
-      const saved = kept.size ? await layouts() : null;
       let copied = 0;
+      const store = kept.size && panes().some(pane => typeof pane.setItemTreeColumnPrefs === 'function') ? held() : null;
+      if (store) for (const [list, columns] of kept) {
+        const part = await store.get(list), had = Object.keys(part).length;
+        const own = had ? copyColumns(columns, part, STYLE_CUSTOM, id) : 0;
+        if (own) { await store.set(list, part); copied += own; }
+        for (const pane of panes()) {
+          const shown = pane.getItemTreeColumnPrefs?.(list);
+          if (shown && copyColumns(columns, shown, STYLE_CUSTOM, id)) pane.setItemTreeColumnPrefs(list, shown);
+        }
+      }
+      const saved = kept.size && !store ? await layouts() : null;
       if (saved) for (const [list, columns] of kept) if (saved[list]) copied += copyColumns(columns, saved[list], STYLE_CUSTOM, id);
-      if (copied) await io.writeUTF8(file(), JSON.stringify(saved), { tmpPath: file() + '.tmp' });
-      for (const list of lists()) copyColumns(kept.get(list.id), list._columnPrefs, STYLE_CUSTOM, id);
+      if (copied && saved) await io.writeUTF8(file(), JSON.stringify(saved), { tmpPath: file() + '.tmp' });
+      for (const list of lists()) copyColumns(kept.get(partOf(list)), list._columnPrefs, STYLE_CUSTOM, id);
       Zotero.Prefs.set(CARRIED, true, true);
       return copied;
     }

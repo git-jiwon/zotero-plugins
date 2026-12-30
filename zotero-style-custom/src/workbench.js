@@ -1460,10 +1460,12 @@
     // After the other plugin's button when it is there, so the two keep a fixed
     // order instead of trading places depending on which loaded first.
     // ZotPoP's PDF button sits right after its magnifier, and this button after both.
-    const anchor=bar.querySelector('#zotpop-pdf-button')
-      || bar.querySelector('#zotpop-toolbar-button')
-      || bar.querySelector('#zotero-tb-note-add')
-      || bar.querySelector('#zotero-tb-attachment-add')
+    // The toolbar of a window's second library view (Zotero 11) names the same buttons by class.
+    const held=name=>bar.querySelector('#'+name)||bar.querySelector('.'+name);
+    const anchor=held('zotpop-pdf-button')
+      || held('zotpop-toolbar-button')
+      || held('zotero-tb-note-add')
+      || held('zotero-tb-attachment-add')
       || [...bar.children].reverse().find(child=>child.localName==='toolbarbutton');
     const spacer=[...bar.children].find(child=>child.localName==='spacer'||child.localName==='toolbarspacer');
     // After the last tool; failing that, before the spacer; failing both, at the
@@ -1472,13 +1474,21 @@
     else if(spacer)bar.insertBefore(button,spacer);
     else bar.appendChild(button);
   }
-  let toolbar;
-  const target=doc.getElementById('zotero-items-toolbar');
-  if(target){toolbar=doc.createXULElement?doc.createXULElement('toolbarbutton'):node('button');toolbar.id='style-custom-workbench-button';toolbar.className='zotero-tb-button';toolbar.setAttribute('image',runtime.rootURI+'content/icons/style-custom-toolbar.svg');
+  /* The panel's button, on the items toolbar of the library in front. In Zotero 11 a window can hold several library views,
+     each with a toolbar of its own, or none: runtime.followLibrary() says when another is in front, and each gets its
+     button once. */
+  const toolbarButtons=new Set(),BUTTON_ID='style-custom-workbench-button';
+  function followLibrary(){
+   for(const held of [...toolbarButtons])if(!held.isConnected)toolbarButtons.delete(held);
+   const target=typeof runtime.libraryPart==='function'?runtime.libraryPart(win,'zotero-items-toolbar'):doc.getElementById('zotero-items-toolbar');
+   if(disposed||!target||[...toolbarButtons].some(held=>target.contains(held)))return;
+   const toolbar=doc.createXULElement?doc.createXULElement('toolbarbutton'):node('button');if(!doc.getElementById(BUTTON_ID))toolbar.id=BUTTON_ID;toolbar.className='zotero-tb-button '+BUTTON_ID;toolbar.setAttribute('image',runtime.rootURI+'content/icons/style-custom-toolbar.svg');
    // Painted in the toolbar's ink, as Zotero paints its own context-fill glyphs.
    toolbar.style?.setProperty?.('fill','currentColor');toolbar.style?.setProperty?.('-moz-context-properties','fill, fill-opacity');
    toolbar.setAttribute('tooltiptext',T('Zotelier 연구 작업 패널'));toolbar.setAttribute('label',T('연구 작업 패널'));toolbar.addEventListener('command',()=>run(()=>toggle()));toolbar.addEventListener('click',()=>{if(!doc.createXULElement)run(()=>toggle());});
-   placeInToolbar(target,toolbar);}
+   placeInToolbar(target,toolbar);toolbarButtons.add(toolbar);
+  }
+  followLibrary();
   const selected=()=>state.items.filter(i=>state.selected.has(String(i.id)));
   function bindAI(itemID){if(state.aiItemID!==itemID){aiEpoch++;state.aiItemID=itemID;state.aiTask=null;state.aiOutput=null;}}
   const scoped=()=>state.scope==='selected'?selected():state.scope.startsWith('collection')?state.items.filter(i=>(state.collectionIDs||[]).includes(String(i.id))):state.items;
@@ -2341,10 +2351,7 @@
      const line=node('div',T('컬렉션: '),c,{class:'sc-paper-collections'});
      filedIn.forEach((entry,index)=>{
       if(index)node('span',' · ',line);
-      button(D(entry.path),()=>run(async()=>{
-       await win.ZoteroPane.collectionsView.selectCollection(Number(entry.id));
-       win.ZoteroPane.selectItem?.(Number(item.id));
-      }),line,{class:'sc-paper-collection-link',title:T('클릭하면 왼쪽 컬렉션 트리에서 이 컬렉션으로 이동합니다')});
+      button(D(entry.path),()=>run(()=>runtime.openCollection(win,entry.id,item.id)),line,{class:'sc-paper-collection-link',title:T('클릭하면 왼쪽 컬렉션 트리에서 이 컬렉션으로 이동합니다')});
      });
     }
     const remark=node('textarea',null,c,{'aria-label':'읽기 메모',placeholder:'읽기 메모'});remark.dataset.draftKey=JSON.stringify(['remark',state.libraryID,item.id]);remark.dataset.memoItem=String(item.id);
@@ -6457,7 +6464,7 @@
          panel, and the panel goes to 보유 문헌 scoped to it. A parent whose
          papers all sit below it opens with its subcollections. */
       const open=()=>run(async()=>{
-       await win.ZoteroPane.collectionsView.selectCollection(Number(c.id));
+       await runtime.openCollection(win,c.id);
        if(disposed)return;
        // The papers the row counted: with its subcollections whenever it has papers below it.
        state.scope=c.deepCount>c.count||!c.count?'collection-recursive':'collection';scope.value=state.scope;
@@ -10104,7 +10111,7 @@
    // panel must write it, not discard it.
    for(const entry of memoFields)Promise.resolve(entry.flush()).catch(error=>runtime.Z.logError?.(error));
    memoFields=[];
-   abortAround();dismissToast();if(readingTickTimer){win.clearTimeout(readingTickTimer);readingTickTimer=null;}disposed=true;LIVE_DRAFT_WINDOWS.delete(WINDOW_ID);stopMemoListener?.();win.clearInterval(selectionTimer);epoch++;loadEpoch++;aiEpoch++;if(draftTimer){win.clearTimeout(draftTimer);draftTimer=null;Promise.resolve(runtime.flush()).catch(error=>runtime.Z.logError?.(error));}if(reloadTimer)win.clearTimeout(reloadTimer);if(searchTimer){win.clearTimeout(searchTimer);searchTimer=null;}noteCache=null;if(notifier!=null)runtime.Z.Notifier.unregisterObserver(notifier);clear();for(const[target,event,fn]of listeners)target.removeEventListener(event,fn);toolbar?.remove();panel.remove();sheet.remove();jcrSheet.remove();}
+   abortAround();dismissToast();if(readingTickTimer){win.clearTimeout(readingTickTimer);readingTickTimer=null;}disposed=true;LIVE_DRAFT_WINDOWS.delete(WINDOW_ID);stopMemoListener?.();win.clearInterval(selectionTimer);epoch++;loadEpoch++;aiEpoch++;if(draftTimer){win.clearTimeout(draftTimer);draftTimer=null;Promise.resolve(runtime.flush()).catch(error=>runtime.Z.logError?.(error));}if(reloadTimer)win.clearTimeout(reloadTimer);if(searchTimer){win.clearTimeout(searchTimer);searchTimer=null;}noteCache=null;if(notifier!=null)runtime.Z.Notifier.unregisterObserver(notifier);clear();for(const[target,event,fn]of listeners)target.removeEventListener(event,fn);for(const held of toolbarButtons)held.remove();panel.remove();sheet.remove();jcrSheet.remove();}
   const accent=runtime.pref('accentColor','#374151');if(/^#[a-f\d]{6}$/i.test(accent)&&!['#374151','#5654d8'].includes(accent.toLowerCase()))panel.style.setProperty('--sc-accent',accent);setPanelFontSize(Math.max(11,Math.min(20,Number(runtime.pref('panelFontSize',13))||13)));
   // Long background work reports here rather than through a modal, so the user
   // can keep reading while the columns fill in behind them.
@@ -10127,7 +10134,7 @@
   // The panel reads the library when it is opened and when papers change, and clears this line at the end of it: a notice stands there for a while all the same.
   const notify=(text,{error=false,full=''}={})=>{if(disposed)return;passing=null;said=()=>{put(text,error);if(full&&full!==text)status.title=full;};saidUntil=Date.now()+20000;said();
    return panel.hidden?toggle(true).then(()=>{if(!disposed&&!panel.hidden&&!status.textContent)said();}):undefined;};
-  return {draftStore:{put:(key,text,base,owner,itemID)=>updateDraft(key,text,base,owner,itemID),count:()=>Object.keys(memoStore()).length,texts:()=>Object.values(memoStore()).map(r=>r.text)},memoEditorState:()=>[...body.querySelectorAll('textarea[data-memo-item]')].filter(e=>e.isConnected).map(e=>memoBindings.get(e)?.state?.()).filter(Boolean),filters:{rules:()=>activeRules(),set:list=>{setRules(model.cleanRules(list));return render();},open:()=>{setFiltersOpen(true);},edit:kind=>openRuleEditor({id:newRuleID(),kind,mode:ruleMode,...ruleDefaults(kind)},false,null),editor:()=>ruleDraft},toggle,load,render,refreshReading,refreshMetrics,applyPreferences,destroy,panel,state,setStatus,notify,flushSearch:applySearch,dock:()=>dock({save:false}),undock:()=>undock({save:false}),docked:()=>!!tabID,dockError:()=>dockError,detach:()=>detach(),comeHome:()=>{if(away)comeHome();},detached:()=>isAway(),detachError:()=>awayError,panelCSS:text=>{for(const made of awayNodes)if(made.localName==='style')made.textContent=String(text||'');},show:async (tab,focus)=>{navigationEpoch++;saidUntil=0;if(TABS.some(t=>t[0]===tab))state.tab=tab;if(tab==='journals'&&/^journal:/.test(String(focus||''))){state.journalBrowser='openalex';state.journalView=Object.assign(state.journalView||{sort:'if',field:'',pick:{domain:'',field:'',subfield:''},grouped:false,open:new Set(),scope:'library',page:0},{query:String(focus).slice(8),page:0});focus='';}state.focus=focus||'';await toggle(true);if(hiddenTabs().has(tab))message('숨겨진 탭입니다. 스타일 편집에서 켜세요.',true);}};
+  return {draftStore:{put:(key,text,base,owner,itemID)=>updateDraft(key,text,base,owner,itemID),count:()=>Object.keys(memoStore()).length,texts:()=>Object.values(memoStore()).map(r=>r.text)},memoEditorState:()=>[...body.querySelectorAll('textarea[data-memo-item]')].filter(e=>e.isConnected).map(e=>memoBindings.get(e)?.state?.()).filter(Boolean),filters:{rules:()=>activeRules(),set:list=>{setRules(model.cleanRules(list));return render();},open:()=>{setFiltersOpen(true);},edit:kind=>openRuleEditor({id:newRuleID(),kind,mode:ruleMode,...ruleDefaults(kind)},false,null),editor:()=>ruleDraft},toggle,followLibrary,load,render,refreshReading,refreshMetrics,applyPreferences,destroy,panel,state,setStatus,notify,flushSearch:applySearch,dock:()=>dock({save:false}),undock:()=>undock({save:false}),docked:()=>!!tabID,dockError:()=>dockError,detach:()=>detach(),comeHome:()=>{if(away)comeHome();},detached:()=>isAway(),detachError:()=>awayError,panelCSS:text=>{for(const made of awayNodes)if(made.localName==='style')made.textContent=String(text||'');},show:async (tab,focus)=>{navigationEpoch++;saidUntil=0;if(TABS.some(t=>t[0]===tab))state.tab=tab;if(tab==='journals'&&/^journal:/.test(String(focus||''))){state.journalBrowser='openalex';state.journalView=Object.assign(state.journalView||{sort:'if',field:'',pick:{domain:'',field:'',subfield:''},grouped:false,open:new Set(),scope:'library',page:0},{query:String(focus).slice(8),page:0});focus='';}state.focus=focus||'';await toggle(true);if(hiddenTabs().has(tab))message('숨겨진 탭입니다. 스타일 편집에서 켜세요.',true);}};
  }
  const api={attach,TABS};root.CustomStyleWorkbench=api;if(typeof module!=='undefined'&&module.exports)module.exports=api;
 })(globalThis);

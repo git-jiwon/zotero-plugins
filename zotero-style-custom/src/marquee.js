@@ -44,7 +44,7 @@
       const element = target?.nodeType === 1 ? target : target?.parentElement;
       const cell = element?.closest?.(".cell");
       if (!cell || !cell.closest(".row") || !cell.closest(".virtualized-table")
-          || !cell.closest("#zotero-items-tree")) return null;
+          || !cell.closest("#zotero-items-tree, .zotero-items-tree")) return null;
       return cell;
     }
 

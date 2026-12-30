@@ -43,6 +43,7 @@ class Element {
   set textContent(value) { this.content = value; this.children = []; }
   get isConnected() { return this.root === true || !!this.parentElement?.isConnected; }
   matches(selector) {
+    if (selector.includes(",")) return selector.split(",").some(one => this.matches(one.trim()));
     return selector.startsWith("#") ? this.id === selector.slice(1)
       : selector.slice(1).split(".").every(value => this.classes.includes(value));
   }

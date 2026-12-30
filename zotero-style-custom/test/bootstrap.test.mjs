@@ -29,7 +29,7 @@ async function boot({failJCR=false,invalidJCR=false,licensed=null,chrome=null,of
    readUTF8:async p=>{reads.push(p);if(p.endsWith('/'+offAt))off();return local.get(p);},writeUTF8:async(...args)=>{writes.push(args);local.set(args[0],args[1]);times.set(args[0],Date.now());return args[1].length;},
    copy:async(from,to)=>{local.set(to,local.get(from));times.set(to,times.get(from));},move:async(from,to)=>{local.set(to,local.get(from));times.set(to,times.get(from));local.delete(from);},
    setModificationTime:async(p,at)=>{times.set(p,at);return at;}},pref:(k,v)=>prefs.set(k,v),setTimeout:(fn,ms)=>{timers.push({fn,ms});return timers.length;},clearTimeout(){}});
- context.Services={scriptloader:{loadSubScript:(url,scope)=>{assert.equal(scope,vm.runInContext('globalThis',context));const name=url.split('/').at(-1);loaded.push(name);vm.runInContext(fs.readFileSync(path.join(root,'src',name),'utf8'),context,{filename:name});
+ context.Services={scriptloader:{loadSubScriptWithOptions:(url,{target,allowUnsafeURL})=>{assert.equal(target,vm.runInContext('globalThis',context));assert.equal(allowUnsafeURL,true,'without it Zotero 11 will come to refuse a file of the plugin');const name=url.split('/').at(-1);loaded.push(name);vm.runInContext(fs.readFileSync(path.join(root,'src',name),'utf8'),context,{filename:name});
   if(name===offAt)off();
   if(name==='runtime.js'){
    const prototype=vm.runInContext('CustomStyleRuntime.prototype',context),start=prototype.start;

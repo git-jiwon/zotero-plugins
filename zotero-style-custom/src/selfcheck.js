@@ -490,10 +490,10 @@
       if (!state || !state.cellsCleanup) throw new Error('the cell hover handlers are not attached');
       if (runtime.getSetting && !runtime.getSetting('hoverColumn')) return 'the hover tint is switched off in settings; nothing to probe';
       // A selected row keeps its own colour on purpose, so the probe needs a row that is not selected.
-      const row = [...doc.querySelectorAll('#zotero-items-tree .virtualized-table-body .row')].find(r => !r.classList.contains('selected'));
+      const tree = runtime.libraryPart(win, 'zotero-items-tree');
+      const row = [...(tree?.querySelectorAll('.virtualized-table-body .row') || [])].find(r => !r.classList.contains('selected'));
       if (!row) return 'no unselected row in the list; not probed';
       if (doc.hidden) return 'the window is hidden, so animation frames do not run; hover not probed';
-      const tree = row.closest('#zotero-items-tree');
       const columns = (() => { try { return (win.ZoteroPane.itemsView.tree._getVisibleColumns() || []).map(c => c.dataKey); } catch (ignored) { return []; } })();
       const wait = ms => new Promise(resolve => win.setTimeout(resolve, ms));
       const paint = node => { try { return String(win.getComputedStyle(node).backgroundColor || ''); } catch (ignored) { return ''; } };
@@ -527,9 +527,9 @@
       const state = runtime.windows.get(win);
       if (!state || !state.cellsCleanup) throw new Error('the cell hover handlers are not attached');
       if (runtime.getSetting && !runtime.getSetting('hoverColumn')) return 'the hover tint is switched off in settings; nothing to probe';
-      const cell = doc.querySelector('#zotero-items-tree .virtualized-table-body .row .cell');
+      const tree = runtime.libraryPart(win, 'zotero-items-tree');
+      const cell = tree?.querySelector('.virtualized-table-body .row .cell');
       if (!cell) return 'no visible row in the list; not probed';
-      const tree = cell.closest('#zotero-items-tree');
       const wait = ms => new Promise(resolve => win.setTimeout(resolve, ms));
       try {
         cell.dispatchEvent(new win.MouseEvent('mouseover', {bubbles: true, cancelable: true, buttons: 0}));
@@ -1003,18 +1003,18 @@
 
     results.push(await attempt('where the toolbar button sits', () => {
       if (!doc) throw new Error('no main window');
-      const bar = doc.getElementById('zotero-items-toolbar');
+      const bar = runtime.libraryPart(win, 'zotero-items-toolbar');
       if (!bar) throw new Error('no items toolbar');
       return [...bar.children].map(child =>
-        `${child.id || child.localName}${child.id === 'style-custom-workbench-button' ? '*' : ''}`).join(' > ');
+        `${child.id || child.localName}${child.classList.contains('style-custom-workbench-button') ? '*' : ''}`).join(' > ');
     }));
 
     results.push(await attempt('both plugins have their own toolbar shortcut', () => {
       if (!doc) throw new Error('no main window');
-      const bar = doc.getElementById('zotero-items-toolbar');
+      const bar = runtime.libraryPart(win, 'zotero-items-toolbar');
       if (!bar) throw new Error('no items toolbar');
-      const ours = doc.getElementById('style-custom-workbench-button');
-      const theirs = doc.getElementById('zotpop-toolbar-button');
+      const ours = bar.querySelector('.style-custom-workbench-button');
+      const theirs = bar.querySelector('#zotpop-toolbar-button, .zotpop-toolbar-button');
       const missing = [!ours && 'Zotelier', !theirs && 'ZotPoP'].filter(Boolean);
       if (missing.length) throw new Error('no toolbar button for ' + missing.join(' and '));
       const image = button => String(button.getAttribute('image') || '');

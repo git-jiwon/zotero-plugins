@@ -11,6 +11,8 @@ var chromeHandle = null;
 var starting = null;
 // The watch for Style Custom, which Zotelier is made from: only one of the two may run (src/predecessor.js).
 var predecessor = null;
+// A script of the plugin, read into its own scope. In this form because Zotero 11 will stop reading a plugin's files the shorter way.
+const readScript = url => Services.scriptloader.loadSubScriptWithOptions(url, { target: globalThis, allowUnsafeURL: true });
 function install() {}
 function uninstall() {}
 async function startup(data) {
@@ -20,10 +22,11 @@ async function startup(data) {
     await Zotero.initializationPromise;
     if (over()) return;
     if (!predecessor) {
-      Services.scriptloader.loadSubScript(rootURI + "src/predecessor.js", globalThis);
+      readScript(rootURI + "src/predecessor.js");
       const { AddonManager } = ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs");
       predecessor = globalThis.StylePredecessor.create({ Zotero, Services, io: IOUtils, paths: PathUtils, addons: AddonManager, id,
-        words: () => translator(rootURI), start: () => startup(data), stop: () => halt(), later: (work, ms) => setTimeout(work, ms) });
+        words: () => translator(rootURI), start: () => startup(data), stop: () => halt(), later: (work, ms) => setTimeout(work, ms),
+        modules: url => ChromeUtils.importESModule(url) });
     }
     const waits = await predecessor.isOn();
     if (over()) return;
@@ -47,7 +50,7 @@ async function startup(data) {
     } catch (error) { chromeHandle = null; Zotero.debug("Zotelier: chrome address not registered: " + (error && error.message)); }
     let heldFrom = Date.now();
     for (const name of ["settings-schema", "data", "journals", "citations", "citation-formats", "supplementary", "discover", "paper-signals", "attention", "legacy-reading", "journal-metrics", "i18n", "strings", "author-portrait", "attachment-kinds", "library-facts", "item-kinds", "patents", "journal-identity", "jcr-categories", "jcr-browser", "affiliations", "paper-graph", "reading-path", "failures", "web", "store", "brand-icons", "selfcheck", "selfcheck-reader", "workspace", "paper-chat", "paper-study", "paper-translate", "read-aloud", "reader-figures", "paper-structure", "figure-hover", "layout-translate", "cite-card", "dictionary", "infographic", "panel-text", "assist", "library", "reader-study", "reader-assist", "select-menu", "reader-tools", "workbench", "marquee", "item-cells", "reading", "updater", "bridge-setup", "runtime"]) {
-      Services.scriptloader.loadSubScript(rootURI + "src/" + name + ".js", globalThis);
+      readScript(rootURI + "src/" + name + ".js");
       if (Date.now() - heldFrom < 8) continue;
       await breathe();
       if (over()) return;
@@ -55,7 +58,7 @@ async function startup(data) {
     }
     // The text extraction for the reader panel. Optional at load time: without it the panel
     // falls back to Zotero's plain-text index (no positions, so no highlight on the page).
-    try { Services.scriptloader.loadSubScript(rootURI + "src/paper-text.js", globalThis); }
+    try { readScript(rootURI + "src/paper-text.js"); }
     catch (error) { Zotero.debug("Zotelier: paper-text not loaded: " + (error && error.message)); }
     timings.scripts = Date.now() - startedAt;
     await breathe();
@@ -205,7 +208,7 @@ async function startup(data) {
 }
 // The plugin's own words before the plugin is there: the question about Style Custom is asked in the language chosen.
 function translator(rootURI) {
-  for (const name of ["i18n", "strings"]) Services.scriptloader.loadSubScript(rootURI + "src/" + name + ".js", globalThis);
+  for (const name of ["i18n", "strings"]) readScript(rootURI + "src/" + name + ".js");
   const words = globalThis.CustomStyleI18N;
   words.load(globalThis.CustomStyleStrings.en);
   words.use(Zotero.Prefs.get("extensions.style-custom.language", true), Zotero);
@@ -213,6 +216,9 @@ function translator(rootURI) {
 }
 function onMainWindowLoad({ window }) { customStyle?.addWindow(window); }
 function onMainWindowUnload({ window }) { customStyle?.removeWindow(window, { leaving: true }).catch(error=>Zotero.logError(error)); }
+// Zotero 11 has any number of library views in a window, or none, and says so when one is there and when one is about to go.
+function onLibraryViewLoad({ window, libraryView }) { customStyle?.onLibraryView(window, libraryView); }
+function onLibraryViewUnload({ window, libraryView }) { customStyle?.onLibraryView(window, libraryView, true); }
 // Zotero calls this with the reason. On APP_SHUTDOWN the item tree is about to
 // write its column layout to disk, and a column unregistered here is dropped
 // from that file -- which is how every width and order the user set was lost at

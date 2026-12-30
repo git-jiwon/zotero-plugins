@@ -3198,8 +3198,7 @@ test('the item menu\'s "컬렉션으로 이동" submenu jumps the left pane to t
   // multi-selection and a click on an attachment/note/annotation alike.
   assert.match(source, /filedMenu\.hidden=chosen\.length!==1/);
   assert.match(source, /들어 있는 컬렉션 없음/, 'no collections still shows a line, not a blank submenu');
-  assert.match(source, /collectionsView\.selectCollection\(Number\(id\)\)/, 'jumps the left pane first');
-  assert.match(source, /win\.ZoteroPane\.selectItem\(paper\.id\)/, 'then selects the paper there');
+  assert.match(source, /this\.openCollection\(win,id,paper\.id\)/, 'jumps the left pane first, then selects the paper there');
   assert.match(source, /this\.collectionEntries\(paper\)/, 'lists the full path per collection, not the abbreviated cell text');
 });
 

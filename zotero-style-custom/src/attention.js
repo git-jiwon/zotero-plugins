@@ -69,7 +69,8 @@
     const db = store || {get: key => memory[key] || null, set: (key, value) => { memory[key] = value; }};
     const lastAt = new Map(), chains = new Map(), inflight = new Map();
 
-    const abortError = () => Object.assign(new Error('Aborted'), {name: 'AbortError'});
+    // By defineProperty: Zotero 11 freezes the built-ins a plugin sees, and an error there takes no plain assignment to its name.
+    const abortError = () => Object.defineProperty(new Error('Aborted'), 'name', {value: 'AbortError', configurable: true, writable: true});
     const throwIfAborted = signal => { if (signal?.aborted) throw abortError(); };
 
     /* One request, serialised per host with a polite gap, bounded by a timeout

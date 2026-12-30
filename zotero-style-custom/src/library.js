@@ -5,7 +5,8 @@
   const safe = (fn, fallback='') => { try { return fn() ?? fallback; } catch (_) { return fallback; } };
   const plain = html => String(html || '').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'').replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi,'').replace(/<\/(?:p|div|li|h[1-6])>/gi,'\n').replace(/<[^>]*>/g,'').replace(/&(amp|lt|gt|quot|apos|#39|nbsp);/g,(_,c)=>({amp:'&',lt:'<',gt:'>',quot:'"',apos:"'",'#39':"'",nbsp:' '}[c])).trim();
   const remarkRevisions=new WeakMap();
-  function create({Zotero:Z,runtime}) {
+  // `home` is the window whose work panel this serves; without one, what is opened goes to Zotero's front window.
+  function create({Zotero:Z,runtime,window:home=null}) {
     let scope = Z.Libraries.userLibraryID;
     const valid = item => item && !item.deleted && !item.isFeedItem;
     const get = async id => {
@@ -770,14 +771,28 @@
       },['relations']);
     }
     async function openItem(id,options={}) {
-      let item=await get(id);const pane=Z.getMainWindow?.()?.ZoteroPane;if(!pane)throw new Error('No Zotero window is available');
+      let item=await get(id);const win=home&&!home.closed&&home.ZoteroPane?home:Z.getMainWindow?.(),pane=win?.ZoteroPane;if(!pane)throw new Error('No Zotero window is available');
+      // From Zotero 11 on the library is in tabs, and a window can have none of it.
+      const tabbed='libraryView' in pane;
       // Where in it: a page, or an annotation, which the reader knows by its key as annotationID. Without one the reader goes to where the paper was left; an empty place would open it at its first page.
       let location=Number.isInteger(options.pageIndex)&&options.pageIndex>=0?{pageIndex:options.pageIndex}:null;
-      // A note is selected in the item pane (no separate note window); the library tab is brought forward to show it.
-      if(item.isNote?.()){try{Z.getMainWindow?.()?.Zotero_Tabs?.select?.('zotero-pane');}catch(_){}return pane.selectItem(item.id);}
+      // A note is selected in the item pane (no separate note window); the library tab is brought forward to show it, which Zotero 11 does by itself.
+      if(item.isNote?.()){if(!tabbed)try{win.Zotero_Tabs?.select?.('zotero-pane');}catch(_){}return pane.selectItem(item.id);}
       if(item.isAnnotation?.()){location={annotationID:item.key};item=await get(item.parentID);}
+      let from=pane;
+      if(tabbed&&!pane.libraryView?.loaded){
+        // Zotero's own way (below) asks the library shown in the window, and there is none: a file that is here is handed to its reader at once, and for anything else a window with a library is asked, or one is opened in this.
+        const file=item.isAttachment?.()?item:await item.getBestAttachment?.();
+        if(file&&file.attachmentLinkMode!==Z.Attachments.LINK_MODE_LINKED_URL&&await file.getFilePathAsync()){
+          await Z.FileHandlers.open(file,{location:location||undefined,openInWindow:!!Z.Prefs.get('openReaderInNewWindow'),window:win});
+          Z.Notifier.trigger('open','file',file.id);
+          return true;
+        }
+        const other=Z.getMainWindow?.()?.ZoteroPane;
+        if(other?.libraryView?.loaded)from=other;else await pane.openLibraryViewForLibrary(item.libraryID);
+      }
       // As a double click in Zotero opens it: a file that is not on this computer yet is downloaded first, and one that is gone is said to be.
-      return pane.viewItems([item],undefined,location?{location}:{});
+      return from.viewItems([item],undefined,location?{location}:{});
     }
     /* 컬렉션으로 저장: a new collection named by the reader, with the chosen
        papers in it (the papers stay where they are; a collection only lists

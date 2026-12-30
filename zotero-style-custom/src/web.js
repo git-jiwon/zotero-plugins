@@ -25,7 +25,8 @@
   // An address that only sends on: what fails behind it is a publisher's page.
   const RELAY = /^(dx\.)?doi\.org$/i;
 
-  const abortError = () => Object.assign(new Error('Request aborted'), {name: 'AbortError'});
+  // By defineProperty: Zotero 11 freezes the built-ins a plugin sees, and an error there takes no plain assignment to its name.
+  const abortError = () => Object.defineProperty(new Error('Request aborted'), 'name', {value: 'AbortError', configurable: true, writable: true});
   const bare = url => String(url).split(/[?#]/)[0];
   const hostOf = url => (/^[a-z]+:\/\/([^/?#]+)/i.exec(String(url)) || [])[1] || '';
   // The OpenAlex key a request carries, in its address or its header: the budget is that key's, whatever the settings say by now.

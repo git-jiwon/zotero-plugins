@@ -11,7 +11,8 @@
 
   const XHTML = "http://www.w3.org/1999/xhtml";
   const STYLE_ID = "style-custom-cells";
-  const TREE = "#zotero-items-tree";
+  // Zotero 11 can hold several lists in a window: the first has the id, and every one the class.
+  const TREE = ":is(#zotero-items-tree, .zotero-items-tree)";
   const MARK = "data-sc-cell-menu";
 
   const attr = value => String(value).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
@@ -302,7 +303,7 @@ ${TREE} .cell .sc-more:hover{background:rgba(255,255,255,.12);color:#F3F4F6}
       const leave = () => { pending = null; clear(); };
       listen(doc, "mouseover", over, true);
       listen(doc.documentElement, "mouseleave", leave, false);
-      const treeNode = doc.querySelector?.(TREE);
+      const treeNode = rt.libraryPart?.(win, "zotero-items-tree") || doc.querySelector?.(TREE);
       if (treeNode) listen(treeNode, "mouseleave", leave, false);
       /* In Zotero the document-level capture listener for mouseout never fired (the
          self-check counted 0), while the same registration for mouseover did; the

@@ -27,15 +27,10 @@
         persist="screenX screenY width height sizemode"
         style="min-width: 360px; min-height: 340px; background: #f1f2f4;"
         tooltip="html-tooltip">
-	<script><![CDATA[
-		// Cut, copy and paste on a right-click in a text field, as in Zotero's own windows.
-		for (const url of ["chrome://global/content/globalOverlay.js", "chrome://zotero/content/editMenuOverlay.js"]) {
-			try { Services.scriptloader.loadSubScript(url, this); }
-			catch (error) { try { Components.utils.reportError(error); } catch (ignored) {} }
-		}
-	]]></script>
+	<script src="chrome://style-custom/content/workbench-window.js"/>
+	<!-- Closes the window (workbench-window.js). Without a handler of its own an older Gecko passes a key over. -->
 	<keyset>
-		<key id="style-custom-key-close" key="W" modifiers="accel" oncommand="window.close();"/>
+		<key id="style-custom-key-close" key="W" modifiers="accel" oncommand=";"/>
 	</keyset>
 	<popupset>
 		<tooltip id="html-tooltip" page="true"/>
