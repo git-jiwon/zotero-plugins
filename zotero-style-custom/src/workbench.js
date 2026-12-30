@@ -863,12 +863,19 @@
    if(save)saveUI({docked:true});
    return true;
   }
+  /* Gives up the panel's tab, the panel back in the window. Zotero 11 closes a window with its last tab, and quits with
+     its last window: when no other tab is left the library gets one first. `leaving`: the window is closing by itself. */
+  function leaveTab({leaving=false}={}){
+   const id=tabID,T=win.Zotero_Tabs;tabID=null;closingSelf=true;moveBack();
+   try{
+    if(!leaving&&T._tabs?.length===1&&T._tabs[0].id===id&&typeof win.ZoteroPane?.newLibraryTab==='function')win.ZoteroPane.newLibraryTab();
+    T.close(id);
+   }catch(error){runtime.Z.logError?.(error);}
+   closingSelf=false;
+  }
   function undock({save=true}={}){
    if(!tabID)return;
-   const id=tabID;tabID=null;closingSelf=true;
-   moveBack();
-   try{win.Zotero_Tabs.close(id);}catch(error){runtime.Z.logError?.(error);}
-   closingSelf=false;
+   leaveTab();
    if(save)saveUI({docked:false});
   }
   const dockButton=button('',()=>{if(tabID)undock();else if(!dock())message('이 창에서는 탭을 열 수 없습니다.',true);},headerActions,{'aria-label':'탭으로 열기 / 창으로 띄우기',title:T('탭으로 열기'),class:'sc-icon-button sc-dock','aria-pressed':'false'});
@@ -1883,7 +1890,7 @@
     else if(!tabID&&!isAway()&&windowWanted()&&canDetach()){const moved=await detach();if(disposed)return;if(!moved)windowNote='별도 창을 열 수 없습니다. Zotero 창 안에서 엽니다.';}}
    if(!open&&away)comeHome();
    if(tabID&&open){try{win.Zotero_Tabs.select(tabID);}catch(error){runtime.Z.logError?.(error);}}
-   if(tabID&&!open){const id=tabID;tabID=null;closingSelf=true;moveBack();try{win.Zotero_Tabs.close(id);}catch(error){runtime.Z.logError?.(error);}closingSelf=false;}
+   if(tabID&&!open)leaveTab();
    if(open&&wasHidden)returnFocus=hostDoc().activeElement;panel.hidden=!open;if(open){
     /* A paper ticked in the panel used to be thrown away the moment a tab was
        reached through the menu or ⌘K, because the pane's (empty) selection
@@ -6010,9 +6017,10 @@
    sectionHead('열린 탭',tabs.length);
    for(const [index,tab]of tabs.entries()){
     const c=card(Dor(tab.title,''),tab.selected?'현재 탭':'');button('이동',()=>reader.selectTab(win,tab.id),c);
-    if(tab.itemID){button('닫기',async()=>{await reader.closeTab(win,tab.id);render();},c);
-     button('탭 앞으로',()=>{reader.moveTab(win,tab.id,index-1);render();},c).disabled=index<=1;
-     button('탭 뒤로',()=>{reader.moveTab(win,tab.id,index+1);render();},c).disabled=index>=tabs.length-1;
+    if(tab.itemID){const reach=reader.tabReach?.(win,tab.id)||{first:1,last:tabs.length-1};
+     button('닫기',async()=>{await reader.closeTab(win,tab.id);render();},c).disabled=tab.closable===false;
+     button('탭 앞으로',()=>{reader.moveTab(win,tab.id,index-1);render();},c).disabled=index<=reach.first;
+     button('탭 뒤로',()=>{reader.moveTab(win,tab.id,index+1);render();},c).disabled=index>=reach.last;
      button('이 탭 외 문서 탭 닫기',()=>{const result=reader.closeOtherTabs(win,tab.id);render();message(`${result.closed}개 문서 탭을 닫았습니다.`);},c);
     }
    }
@@ -10084,12 +10092,12 @@
   panel.addEventListener('focusout',()=>{if(reloadPending)win.setTimeout(()=>{if(reloadPending&&!typing())scheduleReload();},0);});
   if(runtime.Z.Notifier){notifier=runtime.Z.Notifier.registerObserver({notify:(event,type,ids)=>{try{forgetAnnotations(event,type,ids);}catch(error){runtime.Z.logError?.(error);}if(type!=='tab')reloadFull=true;scheduleReload();}},['item','item-tag','collection','tab'],'style-custom-workbench');}
   const selectionTimer=win.setInterval(()=>{if(!disposed&&!win.closed&&!panel.hidden&&scopeContext()!==observedContext)run(load);},500);
-  function destroy(){if(disposed)return;
+  function destroy({leaving=false}={}){if(disposed)return;
    try{selectLists?.destroy();}catch(_){}
    try{sweepJob?.controller.abort();}catch(_){}
    for(const controller of [...worksFetches]){try{controller.abort();}catch(_){}}worksFetches.clear();
    graphResize?.disconnect?.();if(graphResizeTimer)win.clearTimeout(graphResizeTimer);
-   if(tabID){const id=tabID;tabID=null;closingSelf=true;moveBack();try{win.Zotero_Tabs.close(id);}catch(_){}closingSelf=false;}
+   if(tabID)leaveTab({leaving});
    if(away){try{comeHome();}catch(error){runtime.Z.logError?.(error);}}
    try{navObserver?.disconnect?.();}catch(_){}
    // An edit typed a moment ago is still waiting out its timer. Closing the

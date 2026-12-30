@@ -9,6 +9,7 @@ Zotero.ZotPoP = {
 	rootURI: null,
 	_window: null,
 	_tabID: null,
+	_tabWindow: null,
 	_loginWindow: null,
 	_prefPaneID: null,
 	// The last lines an import logged (which addresses were tried for a PDF, and what came back),
@@ -96,7 +97,7 @@ Zotero.ZotPoP = {
 			},
 			// An upgrade reloads the plugin and closes its windows: not in the
 			// middle of a search or a session the user is signing in to.
-			busy: () => !!(this._window && !this._window.closed) || !!this._tabID
+			busy: () => !!(this._window && !this._window.closed) || !!this.searchTab()
 				|| !!(this._loginWindow && !this._loginWindow.closed) || !!(this._scholarWindow && !this._scholarWindow.closed),
 			log: message => Zotero.debug("ZotPoP: " + message)
 		});
@@ -727,6 +728,14 @@ Zotero.ZotPoP = {
 		doc.getElementById("zotpop-notice-style")?.remove();
 	},
 
+	/* The search tab, if it is open: its id and the window it is in. Zotero 11
+	   has several main windows, and the tab stays in the one it was opened in. */
+	searchTab() {
+		let win = this._tabWindow;
+		try { return this._tabID && win && !win.closed && win.document.getElementById(this._tabID) ? { id: this._tabID, win } : null; }
+		catch (e) { return null; /* a window gone away */ }
+	},
+
 	/* prefill: {title, authors, year, doi} from a row in the item list, so the
 	   tab opens on that paper's search rather than empty. The form reads it
 	   once and clears it; a second open with nothing passed is a plain open. */
@@ -736,16 +745,18 @@ Zotero.ZotPoP = {
 		let Tabs = win && win.Zotero_Tabs;
 		// Older builds have no tab API; a window is better than nothing.
 		if (!Tabs || typeof Tabs.add !== "function") return this.openSearchWindow(win);
-		let doc = win.document;
-		if (this._tabID && doc.getElementById(this._tabID)) {
-			Tabs.select(this._tabID);
+		let doc = win.document, open = this.searchTab();
+		if (open) {
+			open.win.Zotero_Tabs.select(open.id);
+			// Open in another window: that one comes to the front with it.
+			if (open.win !== win) try { open.win.focus(); } catch (e) { Zotero.logError(e); }
 			// The tab is already open: tell it there is a new query to run.
 			try {
-				let browser = doc.getElementById(this._tabID)?.querySelector("browser");
+				let browser = open.win.document.getElementById(open.id)?.querySelector("browser");
 				browser?.contentWindow?.dispatchEvent(new browser.contentWindow.CustomEvent("zotpop-prefill"));
 			}
 			catch (e) { Zotero.logError(e); }
-			return this._tabID;
+			return open.id;
 		}
 		let added;
 		try {
@@ -758,7 +769,7 @@ Zotero.ZotPoP = {
 				// "magnifier" is not, and drew an empty slot.
 				data: { icon: "journalArticle" },
 				select: true,
-				onClose: () => { this._tabID = null; }
+				onClose: () => { if (this._tabID === added?.id) this._tabID = this._tabWindow = null; }
 			});
 		}
 		catch (e) {
@@ -766,6 +777,7 @@ Zotero.ZotPoP = {
 			return this.openSearchWindow(win);
 		}
 		this._tabID = added.id;
+		this._tabWindow = win;
 		let browser = doc.createXULElement("browser");
 		browser.setAttribute("type", "content");
 		browser.setAttribute("flex", "1");
@@ -777,12 +789,20 @@ Zotero.ZotPoP = {
 		return this._tabID;
 	},
 
-	closeSearchTab(mainWindow) {
-		let win = mainWindow || Zotero.getMainWindow();
-		if (this._tabID && win && win.Zotero_Tabs) {
-			try { win.Zotero_Tabs.close(this._tabID); } catch (e) { Zotero.logError(e); }
+	/* Zotero 11 closes a window with its last tab, and quits with its last
+	   window: with no other tab left, the window gets a library tab first.
+	   `leaving`: Zotero is quitting, and its windows close by themselves. */
+	closeSearchTab({ leaving = false } = {}) {
+		let open = this.searchTab();
+		if (open) {
+			let { id, win } = open;
+			try {
+				if (!leaving && win.Zotero_Tabs._tabs?.length === 1 && typeof win.ZoteroPane?.newLibraryTab === "function") win.ZoteroPane.newLibraryTab();
+				win.Zotero_Tabs.close(id);
+			}
+			catch (e) { Zotero.logError(e); }
 		}
-		this._tabID = null;
+		this._tabID = this._tabWindow = null;
 	},
 
 	openSearchWindow(mainWindow) {
@@ -815,12 +835,12 @@ Zotero.ZotPoP = {
 		return this._window;
 	},
 
-	shutdown() {
+	shutdown({ leaving = false } = {}) {
 		try { this.updater?.stop(); } catch (e) {}
 		this.updater = null;
 		// The importer's Notifier observer lives on Zotero, not in a window: drop it before the windows are closed.
 		try { Zotero.__zotpopTitleObserver?.disposeAll?.(); } catch (e) {}
-		this.closeSearchTab();
+		this.closeSearchTab({ leaving });
 		if (this._window && !this._window.closed) this._window.close();
 		this._window = null;
 		if (this._loginWindow && !this._loginWindow.closed) this._loginWindow.close();

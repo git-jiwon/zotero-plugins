@@ -762,6 +762,7 @@
  "고정됨": "Pinned",
  "고정하기": "Pin",
  "고정한 문헌이 없습니다. 카드의 핀을 누르면 여기에 모입니다.": "Nothing pinned. Press a card's pin to collect it here.",
+ "고정한 탭이거나 하나 남은 탭이라 Zotero가 닫지 않습니다.": "Zotero keeps this tab open: it is pinned, or the only one left.",
  "골라 지우기": "Select and delete",
  "공개 접근 ({0})": "Open access ({0})",
  "공개 접근본이 없습니다.": "No open-access copy.",

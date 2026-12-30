@@ -33,9 +33,9 @@ function onMainWindowUnload({ window }) {
 	Zotero.ZotPoP?.removeFromWindow(window);
 }
 
-function shutdown() {
+function shutdown(data, reason) {
 	if (Zotero.ZotPoP) {
-		Zotero.ZotPoP.shutdown();
+		Zotero.ZotPoP.shutdown({ leaving: reason === "APP_SHUTDOWN" || reason === 2 });
 		delete Zotero.ZotPoP;
 	}
 	// i18n.js is loaded with Zotero as its global, so its export outlives the plugin object

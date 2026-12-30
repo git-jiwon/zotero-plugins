@@ -131,6 +131,7 @@
     "The library tab cannot be closed": "라이브러리 탭은 닫을 수 없습니다.",
     "The tab group window was closed": "탭 그룹이 있던 창이 닫혔습니다.",
     "This document is read-only": "읽기 전용 문서입니다.",
+    "This tab is pinned, or the last one: Zotero keeps it open": "고정한 탭이거나 하나 남은 탭이라 Zotero가 닫지 않습니다.",
     "View group not found": "뷰 그룹을 찾을 수 없습니다.",
     "Choose light, dark, sepia, or a palette with six-digit background and foreground colors": "밝게·어둡게·세피아 중 하나를 고르거나 #RRGGBB 배경·글자색을 넣으세요.",
     "Choose an available PDF attached to this same paper": "같은 논문에 붙은 PDF를 고르세요."

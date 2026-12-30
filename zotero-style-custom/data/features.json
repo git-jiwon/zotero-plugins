@@ -1600,10 +1600,11 @@
     "marker": "function offTheBar(win,bar,x,y){"
    },
    "tests": [
-    "test/reader-tools.test.mjs"
+    "test/reader-tools.test.mjs",
+    "test/zotero11-tabs.test.mjs"
    ],
    "entryPoint": "Zotero 탭 줄 → PDF 탭을 아래(또는 창 밖)로 끌어 놓기 · 따로 연 PDF 창 → 도구막대 맨 앞의 ‘Zotero 탭으로 넣기’ 누르기, 또는 Zotero 탭 줄로 끌어 놓기",
-   "condition": "끌기가 있을 때만 움직인다(탭 줄은 끌기 이벤트만 듣고, 시간마다 도는 일은 없다). 탭은 탭 줄에서 줄 높이의 절반보다 멀리, 또는 Zotero 창 밖에서 놓아야 떨어지고, Esc로 끌기를 그만두면 그대로다. 창의 제목 표시줄을 끌어 옮기는 것은 Windows가 하는 일이라 놓은 곳을 알 수 없어, 창은 도구막대 단추로 돌려보낸다. PDF는 읽던 쪽에서 다시 열린다(Zotero가 PDF마다 기억하는 자리)",
+   "condition": "끌기가 있을 때만 움직인다(탭 줄은 끌기 이벤트만 듣고, 시간마다 도는 일은 없다). 탭은 탭 줄에서 줄 높이의 절반보다 멀리, 또는 Zotero 창 밖에서 놓아야 떨어지고, Esc로 끌기를 그만두면 그대로다. 창의 제목 표시줄을 끌어 옮기는 것은 Windows가 하는 일이라 놓은 곳을 알 수 없어, 창은 도구막대 단추로 돌려보낸다. PDF는 읽던 쪽에서 다시 열린다(Zotero가 PDF마다 기억하는 자리). Zotero 11은 탭을 창으로 떼고 창 사이로 옮기는 일을 직접 하므로 그대로 맡기고, Zotero가 놓치는 한 가지, 곧 PDF 쪽 위에 놓은 탭만 Zotero의 기능으로 떼어 낸다. 고정한 탭은 떼지 않는다",
    "status": "implemented"
   },
   {

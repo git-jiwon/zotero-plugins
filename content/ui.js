@@ -2439,7 +2439,8 @@
 		try {
 			let libraryID = state.libraryID ?? currentTarget().libraryID;
 			let found = typeof ZotPoPImporter?.localPDF === "function" ? await ZotPoPImporter.localPDF(libraryID, r, heldItemID(r)) : null;
-			if (found?.attachmentID != null && Zotero.Reader?.open) { await Zotero.Reader.open(found.attachmentID); return; }
+			// Zotero 11 has several main windows: in the one this page belongs to.
+			if (found?.attachmentID != null && Zotero.Reader?.open) { let win = homeWindow(); await Zotero.Reader.open(found.attachmentID, undefined, win ? { window: win } : {}); return; }
 			showInLibrary(r);
 			setStatus(t("noLocalPdf"), "", { transient: true });
 		}
@@ -2450,19 +2451,26 @@
 		if (r.inLibrary) { readHeldPDF(r); return; }
 		if (r.url) Zotero.launchURL(r.url);
 	}
-	/* The Zotero window the library is in. Opened as a tab, the usual way, this page gets no window.arguments,
-	   so mainWindow was null and every "Show in library" did nothing: Zotero's own main window is asked instead. */
-	function zoteroWindow() {
+	/* The Zotero window this page belongs to: the one its own window was opened from, or the one it is a tab in. */
+	function homeWindow() {
 		try { if (mainWindow && !mainWindow.closed) return mainWindow; } catch (e) { /* a window gone away */ }
-		try { return typeof Zotero.getMainWindow === "function" ? Zotero.getMainWindow() || null : null; } catch (e) { return null; }
+		try { return Zotero.ZotPoP?.searchTab?.()?.win || null; } catch (e) { return null; }
+	}
+	/* The Zotero window the library is in: this page's own, or, where that one has no library open (Zotero 11), the
+	   one Zotero names. */
+	function zoteroWindow() {
+		let home = homeWindow();
+		if (home && home.ZoteroPane?.libraryView !== null) return home;
+		try { return (typeof Zotero.getMainWindow === "function" ? Zotero.getMainWindow() : null) || home; } catch (e) { return home; }
 	}
 	/* One item picked in the library, in view: the library tab comes to the front first (this page is a tab
 	   beside it), and a separate search window hands the focus back to the main one. */
 	function selectInLibrary(itemID) {
 		let win = zoteroWindow(), pane = win?.ZoteroPane;
 		if (itemID == null || typeof pane?.selectItem !== "function") return false;
-		try { win.Zotero_Tabs?.select?.("zotero-pane"); } catch (e) { log("library tab not selected: " + e.message); }
-		if (win !== window && mainWindow) { try { win.focus?.(); } catch (e) { /* focus is a courtesy */ } }
+		// Zotero 11 brings up the right one of its library tabs by itself.
+		if (!("libraryView" in pane)) try { win.Zotero_Tabs?.select?.("zotero-pane"); } catch (e) { log("library tab not selected: " + e.message); }
+		if (mainWindow ? win !== window : win !== (homeWindow() || win)) { try { win.focus?.(); } catch (e) { /* focus is a courtesy */ } }
 		Promise.resolve(pane.selectItem(itemID)).catch(e => log("selectItem failed: " + e.message));
 		return true;
 	}

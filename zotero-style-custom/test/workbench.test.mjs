@@ -3206,6 +3206,39 @@ test('the panel can live in a Zotero tab, remembers it, and comes back when the 
  f.bench.destroy();
 });
 
+test('Zotero 11: giving up the panel\'s tab never takes the window with it, unless the window is closing by itself',async()=>{
+ // Zotero 11 closes a window with its last tab, and quits with its last window.
+ const scene=async()=>{
+  const f=fixture(),log=[];const T={_tabs:[{id:'library',type:'library'}],
+   add(spec){const container=f.doc.createElement('div');this._tabs.push({id:'bench',type:spec.type,onClose:spec.onClose});return {id:'bench',container};},select(){},
+   close(id){const tab=this._tabs.find(t=>t.id===id);this._tabs=this._tabs.filter(t=>t!==tab);tab?.onClose?.();log.push(['close',id]);if(!this._tabs.length)log.push(['the window is closed']);}};
+  f.win.Zotero_Tabs=T;f.win.ZoteroPane.newLibraryTab=()=>{T._tabs.push({id:'new',type:'library'});log.push(['a library tab']);};
+  await f.bench.show('explore');click(f,'.sc-dock');await settle();assert.equal(f.bench.panel.dataset.docked,'tab');
+  return {f,T,log};
+ };
+ const click=(f,at)=>f.bench.panel.querySelector(at).dispatchEvent(new f.win.Event('click',{bubbles:true}));
+ // The user closed the library tab: the panel is all there is. Floated again, or closed, the window stays, with a library in it.
+ for(const give of [f=>click(f,'.sc-dock'),f=>click(f,'.sc-close'),f=>f.bench.destroy()]){
+  const {f,T,log}=await scene();T.close('library');log.length=0;
+  await give(f);await settle();
+  assert.deepEqual(log,[['a library tab'],['close','bench']]);assert.deepEqual(T._tabs.map(t=>t.id),['new']);
+  f.bench.destroy();
+ }
+ // Another tab is left: nothing is added.
+ {const {f,log}=await scene();click(f,'.sc-dock');await settle();assert.deepEqual(log,[['close','bench']]);f.bench.destroy();}
+ // The window is closing, or Zotero is quitting: no library is loaded into it for that.
+ {const {f,T,log}=await scene();T.close('library');log.length=0;f.bench.destroy({leaving:true});assert.deepEqual(log,[['close','bench'],['the window is closed']]);}
+});
+
+test('the list of open tabs offers what a tab can do: a pinned one is not closed, and each moves among its own kind',async()=>{
+ const f=fixture();const tabs=[{id:'p',title:'Pinned paper',itemID:1,selected:false,closable:false},{id:'l',title:'My Library',itemID:null,selected:false,closable:false},{id:'a',title:'Paper A',itemID:2,selected:true,closable:true}];
+ const reach={p:{first:0,last:0},a:{first:1,last:2}};Object.assign(f.reader,{tabs:()=>tabs,tabReach:(win,id)=>reach[id]||null});
+ await f.bench.show('tabs');
+ const card=title=>[...f.body().querySelectorAll('.sc-card')].find(c=>c.textContent.includes(title)),off=title=>[...card(title).querySelectorAll('button')].filter(b=>b.disabled).map(b=>b.textContent);
+ assert.deepEqual(off('Pinned paper'),['닫기','탭 앞으로','탭 뒤로']);assert.deepEqual(off('Paper A'),['탭 뒤로']);
+ f.bench.destroy();
+});
+
 test('the pages of a paper read as a strip of shaded squares, with the number and the seconds in the tooltip',async()=>{
  const f=fixture();
  await f.bench.show('reading');

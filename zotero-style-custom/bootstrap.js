@@ -212,7 +212,7 @@ function translator(rootURI) {
   return text => words.t(text);
 }
 function onMainWindowLoad({ window }) { customStyle?.addWindow(window); }
-function onMainWindowUnload({ window }) { customStyle?.removeWindow(window).catch(error=>Zotero.logError(error)); }
+function onMainWindowUnload({ window }) { customStyle?.removeWindow(window, { leaving: true }).catch(error=>Zotero.logError(error)); }
 // Zotero calls this with the reason. On APP_SHUTDOWN the item tree is about to
 // write its column layout to disk, and a column unregistered here is dropped
 // from that file -- which is how every width and order the user set was lost at

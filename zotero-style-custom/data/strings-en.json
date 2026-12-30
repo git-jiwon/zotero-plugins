@@ -1068,6 +1068,7 @@
  "라이브러리 전체의 소속·교신 기관, 철회 신호, 저널 지표, 관심 저자의 새 논문을 한 번에 채웁니다. 다시 누르면 중지합니다.": "Fills in affiliations and corresponding institutions, retraction signals, journal metrics and followed authors' new papers for the whole library in one go. Press again to stop.",
  "라이브러리 정리": "Library upkeep",
  "라이브러리 탭은 닫을 수 없습니다.": "The library tab cannot be closed.",
+ "고정한 탭이거나 하나 남은 탭이라 Zotero가 닫지 않습니다.": "Zotero keeps this tab open: it is pinned, or the only one left.",
  "라이브러리를 찾을 수 없습니다.": "Library is unavailable.",
  "라이브러리에 문헌이 없습니다. ZotPoP으로 논문을 찾아 추가하세요.": "The library has no papers yet. Find and add some with ZotPoP.",
  "러시아": "Russia",

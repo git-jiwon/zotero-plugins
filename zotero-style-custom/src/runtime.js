@@ -9269,7 +9269,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   addWindow(win) {
     if (!this.active || this.stopping || this.windows.has(win)) return;
     const state = { nodes:[], listeners:[], signature:null,titleNodes:new Set(),titlePositions:new Map(),titleWeights:new Map() }; this.windows.set(win,state);
-    const unload = () => {this.removeWindow(win).catch(error=>this.Z.logError(error));};
+    const unload = () => {this.removeWindow(win,{leaving:true}).catch(error=>this.Z.logError(error));};
     win.addEventListener("unload", unload, { once: true });
     state.listeners.push([win, "unload", unload]);
     this.attachMotion(win,state);
@@ -9415,14 +9415,15 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     return completed;
   }
 
-  async removeWindow(win) {
+  // `leaving`: the window itself is closing. The plugin turned off or updated leaves a window that stays open.
+  async removeWindow(win,{leaving=false}={}) {
     const state=this.windows.get(win);if(!state)return;
     this.windows.delete(win);
     const errors=[],pending=[];
     const cleanup=fn=>{try{pending.push(Promise.resolve(fn()).catch(error=>errors.push(error)));}catch(error){errors.push(error);}};
     cleanup(()=>win.clearInterval(state.timer));cleanup(()=>state.marqueeCleanup?.());
     cleanup(()=>this.restoreOverscan(state));
-    cleanup(()=>state.workbench?.destroy());cleanup(()=>state.readerCleanup?.());
+    cleanup(()=>state.workbench?.destroy({leaving}));cleanup(()=>state.readerCleanup?.());
     cleanup(()=>state.itemPaneObserver?.disconnect());
     cleanup(()=>state.rollCleanup?.());cleanup(()=>state.cellsCleanup?.());
     for(const row of win.document.querySelectorAll('#zotero-item-pane .meta-row[style*="min-height"]'))cleanup(()=>row.style.removeProperty('min-height'));
@@ -9450,7 +9451,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       this.stopBackfill();
       const citationJob=this.citationJob;await attempt(()=>citationJob?.controller.abort());
       // Detach clocks and UI immediately, then drain already accepted writes.
-      await Promise.all([...this.windows.keys()].map(win=>attempt(()=>this.removeWindow(win))));
+      // The columns are kept only when Zotero is quitting (below), and then its windows are closing too.
+      await Promise.all([...this.windows.keys()].map(win=>attempt(()=>this.removeWindow(win,{leaving:keepColumns}))));
       await attempt(()=>citationJob?.promise);await attempt(()=>this.bulkCitationPromise);
       await attempt(()=>this.metadataQueue);await attempt(()=>this.activityQueue);
       this.active=false;

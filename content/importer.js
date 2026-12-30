@@ -753,9 +753,12 @@ var ZotPoPImporter = (function () {
 	function getCurrentTarget(mainWindow) {
 		try {
 			let pane = mainWindow?.ZoteroPane || Zotero.getActiveZoteroPane();
-			let libraryID = pane.getSelectedLibraryID();
-			let col = pane.getSelectedCollection();
-			return { libraryID, collectionID: col ? col.id : null };
+			/* Several rows can be selected on the left since Zotero 10, and the calls for one row throw then
+			   (Zotero 9 has only those). One collection is the target; among several none is, but their library is. */
+			let several = typeof pane.getSelectedLibraryIDs === "function";
+			let libraryID = several ? pane.getSelectedLibraryIDs()[0] : pane.getSelectedLibraryID();
+			let cols = several ? pane.getSelectedCollections() : [pane.getSelectedCollection()].filter(Boolean);
+			return { libraryID: libraryID || Zotero.Libraries.userLibraryID, collectionID: cols.length === 1 ? cols[0].id : null };
 		}
 		catch (e) {
 			return { libraryID: Zotero.Libraries.userLibraryID, collectionID: null };
