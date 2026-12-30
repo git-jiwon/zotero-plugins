@@ -8931,17 +8931,18 @@ test('a summary the reader put right by hand is not lost to one the AI made whil
  }
 });
 
-/* A browser's layout of the conversation: `over` px of the tab stand over it, each message takes `tall`, an answer with nothing in it
-   yet 100 and the box of a question `box`, and the panel shows `view`. The scroller never stands past the end of the tab. */
+/* A browser's layout of the conversation: `over` px of the tab (a number, or a function that says it) stand over it, each message
+   takes `tall`, an answer with nothing in it yet 100 and the box of a question `box`, and the panel shows `view`. The scroller never
+   stands past the end of the tab. */
 function talkLaidOut(f,{view=500,over=600,tall=400,box=tall}={}){
  const body=f.panel().querySelector('.sc-ra-body'),room=f.panel().querySelector('.sc-ra-chat-room');let place=0;
- const parts=()=>[...talkList(f).querySelectorAll('.sc-ra-msg,.sc-ra-edit')],high=n=>n.classList.contains('sc-ra-edit')?box:n.textContent==='…'?100:tall,sum=list=>list.reduce((h,n)=>h+high(n),0);
- const total=()=>over+sum(parts())+(room.hidden?0:Number.parseFloat(room.style.height)||0),stands=()=>place=Math.max(0,Math.min(place,total()-view));
+ const parts=()=>[...talkList(f).querySelectorAll('.sc-ra-msg,.sc-ra-edit')],high=n=>n.classList.contains('sc-ra-edit')?box:n.textContent==='…'?100:tall,sum=list=>list.reduce((h,n)=>h+high(n),0),top=()=>typeof over==='function'?over():over;
+ const total=()=>top()+sum(parts())+(room.hidden?0:Number.parseFloat(room.style.height)||0),stands=()=>place=Math.max(0,Math.min(place,total()-view));
  Object.defineProperties(body,{scrollHeight:{get:total,configurable:true},clientHeight:{get:()=>view,configurable:true},scrollTop:{get:stands,set(v){place=v;stands();},configurable:true}});
  const proto=f.win.HTMLElement.prototype,own=Object.prototype.hasOwnProperty.call(proto,'getBoundingClientRect'),real=proto.getBoundingClientRect,rect=(top,height)=>({top,bottom:top+height,left:0,right:300,width:300,height});
  proto.getBoundingClientRect=function(){
   if(this===body)return rect(0,view);
-  const all=parts(),i=all.indexOf(this);return i<0?rect(0,0):rect(over+sum(all.slice(0,i))-stands(),high(this)-40);
+  const all=parts(),i=all.indexOf(this);return i<0?rect(0,0):rect(top()+sum(all.slice(0,i))-stands(),high(this)-40);
  };
  return {body,at:words=>parts().find(n=>n.textContent.includes(words)).getBoundingClientRect().top,count:()=>parts().length,off(){if(own)proto.getBoundingClientRect=real;else delete proto.getBoundingClientRect;}};
 }
@@ -8991,6 +8992,17 @@ test('the first question on a paper, half way down the panel, and the box a ques
   }finally{L.off();delete f.doc.activeElement;}
   f.stop();
  }
+});
+
+test('a glossary that comes back in its open row over the conversation leaves what is read where it is',async()=>{
+ const terms=Array.from({length:14},(_,i)=>'**term '+i+'**: what it means in this paper').join('\n');
+ const {f,go}=await heldWork(3,{work:{brief:{keys:{English:{text:terms,at:1}}}},runtimeState:{readerAssist:{askOpen:{keys:true}}}});await go();
+ const words=()=>f.panel().querySelectorAll('[data-brief="keys"] dt').length,L=talkLaidOut(f,{over:()=>200+30*words(),tall:200});
+ try{
+  await talk(f,['New?','Yes.']);assert.equal(words(),0);assert.equal(L.at('New?'),8);
+  await until(()=>f.sessionOf().data.chat.length===8);await settle(6);assert.equal(words(),14);assert.equal(L.count(),8);assert.equal(L.at('New?'),8);
+ }finally{L.off();}
+ f.stop();
 });
 
 test('an exchange deleted and put back, and the box of a question at the end of the tab closed again, leave the conversation where it was',async()=>{

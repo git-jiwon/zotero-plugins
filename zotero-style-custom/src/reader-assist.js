@@ -916,9 +916,11 @@
    const what=session.behind;if(!what||!session.loaded)return;
    if(!session.open){session.undrawn=true;return;}
    if(texts&&texts.holding(session,session.ui.root))return;
-   keepingSight(session,()=>{for(const [part,draw] of [['summary',renderSummary],['chat',renderChat]])if(what.has(part))try{draw(session);}catch(error){log(error);}});
-   session.behind=null;
-   if(study)study.follow(session,what);
+   keepingSight(session,()=>{
+    for(const [part,draw] of [['summary',renderSummary],['chat',renderChat]])if(what.has(part))try{draw(session);}catch(error){log(error);}
+    session.behind=null;
+    if(study)study.follow(session,what);                     // the short cards stand over the conversation too
+   });
   }
 
   /* ---- styles ------------------------------------------------------------ */
