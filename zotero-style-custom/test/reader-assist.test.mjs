@@ -8764,6 +8764,106 @@ test('a paper’s saved work that cannot be read is not written over: tried agai
  assert.deepEqual(aside(f),['before',cut]);assert.deepEqual(inTheFile(f),['New?','Yes.','And?','Also.']);
 });
 
+/* The paper's saved work in a file that another program holds for the first `times` tries. `go` lets the pause before the next
+   try end. What is asked of a file is done one thing after another, as Zotero does it, and takes its turn. */
+const FILE_NOW='1000:5|'+String(globalThis.StyleCustomPaperText&&globalThis.StyleCustomPaperText.VERSION||'1')+'.2';
+const heldWork=async(times,{work={},...given}={})=>{
+ const io=memoryIO(),pauses=[],file='/data/style-custom-reader/1-ATT.state.json',saved={v:1,fp:FILE_NOW,chat:THREE.flatMap(([q,a],i)=>[{role:'user',content:q,at:10*i+1},{role:'assistant',content:a,at:10*i+2}]),note:{text:'My notes.\n',at:1},...work};
+ io.files.set(file,JSON.stringify(saved));io.move=async(from,to)=>{io.files.set(to,io.files.get(from));io.files.delete(from);};
+ const read=io.readUTF8,tries={n:0,slow:null};io.readUTF8=async p=>{if(p!==file)return read(p);tries.n++;if(tries.slow)await tries.slow;if(tries.n<=times)throw Error('the file is held by another program');return read(p);};
+ let line=Promise.resolve();for(const name of ['exists','stat','readUTF8','writeUTF8','makeDirectory','move','remove']){const now=io[name];io[name]=(...a)=>{const done=line.then(()=>settle(1)).then(()=>now(...a));line=done.catch(()=>{});return done;};}
+ const f=fixture({io,...given});f.Z.Promise={delay:()=>new Promise(done=>pauses.push(done))};await f.open();await settle(60);
+ return {f,file,saved,tries,go:async()=>{while(pauses.length){pauses.shift()();await settle(40);}await settle(40);},aside:()=>[...io.files].filter(([k])=>/1-ATT\.unread-\d+\.state\.json$/.test(k)).map(([,v])=>v)};
+};
+const noteBox=f=>paneOf(f,'note').querySelector('.sc-st-note');
+// Typed as a browser does it: after what stands there, in a text node that stays the one it is. (linkedom's innerText folds line breaks, which a browser keeps.)
+const typeNote=(f,words)=>{const node=f.doc.createTextNode(words),box=noteBox(f);Object.defineProperty(box,'innerText',{configurable:true,get(){return this.textContent;}});box.appendChild(node);box.dispatchEvent(new f.win.Event('input',{bubbles:true}));return node;};
+
+test('asked before the paper’s saved work could be read, a question waits and goes out after what was said before; the note box takes no words until the saved note is in it',async()=>{
+ const {f,go}=await heldWork(2),line=()=>f.panel().querySelector('.sc-ra-ask-state');const hold=later(f);
+ assert.equal(f.sessionOf().loaded,undefined);typeText(f,'Early?');f.press(f.byText('Send',askBar(f)));await settle(20);
+ typeText(f,'And then?');f.press(f.byText('Send',askBar(f)));await settle(20);
+ assert.equal(aiBodies(f).length,0);assert.equal(line().hidden,false);assert.deepEqual([...line().querySelectorAll('.sc-ra-queued-text')].map(n=>n.textContent),['Next question: Early?','Next question: And then?']);
+ assert.ok([...line().querySelectorAll('button')].filter(b=>/Send now/.test(b.textContent)).every(b=>b.hidden),'they go by themselves');assert.doesNotMatch(f.panel().querySelector('.sc-ra-status').textContent,/as soon as the answer/);
+ await goTab(f,'note');assert.equal(noteBox(f).getAttribute('contenteditable'),'false');
+ await go();assert.equal(f.sessionOf().loaded,true);
+ assert.deepEqual(aiBodies(f).length,1);assert.deepEqual(aiBodies(f)[0].messages.filter(m=>m.role!=='system').map(m=>m.content.split('\n').at(-1)),[...SAID,'Early?'],'with what was said before');
+ assert.equal(noteBox(f).getAttribute('contenteditable'),'true');assert.equal(noteBox(f).textContent,'My notes.\n');typeNote(f,'More.');
+ f.aiReplies.push('Then this.');hold.answer('Its answer.');await settle(60);
+ assert.deepEqual(talked(f),[...SAID,'Early?','Its answer.','And then?','Then this.']);assert.equal(line().hidden,true);
+ await wait(900);f.stop();await settle(20);const kept=JSON.parse(f.fileIO.files.get(f.folder+'1-ATT.state.json'));
+ assert.equal(kept.chat.length,10);assert.equal(kept.note.text,'My notes.\nMore.');
+});
+
+test('a file held for longer than the paper takes to open, and free by the first save: what it holds comes back in front of what was made since, once, and is not put aside',async()=>{
+ const old={summary:{one:{text:'old one',at:1},both:{text:'old',at:1,editedAt:5}},tr:{a:'A',b:'B'},brief:{tldr:{English:{text:'old',at:1,editedAt:5},Korean:{text:'ko',at:1}}},hl:{keys:{OLDKEY01:{cat:'method',comment:'c',at:1}},last:{at:1,made:1}},
+  cite:{r1:{why:'old why',at:1},r2:{why:'two'}},ex:[{id:'e1',kind:'text',text:'x',at:1,thread:[]}],pins:['r1','r2'],quiz:{questions:[{q:'old'}],picked:[],at:1},position:{index:1,sig:'s',text:'t'},autoSummary:true,chatMode:'general'};
+ for(const two of [false,true]){
+  const {f,go,tries,aside}=await heldWork(3,{work:old});await go();const d=f.sessionOf().data,g=two?(await openTwice(f)).g:null;
+  assert.equal(f.sessionOf().loaded,true);assert.deepEqual(d.chat,[]);assert.match(f.panel().querySelector('.sc-ra-askbar > .sc-ra-note').textContent,/could not be read\. They may come back if you close the PDF/);
+  // Made since, and the words of a note still being typed.
+  const list=d.chat,mine={summary:{both:{text:'new',at:9}},tr:{b:'B2',c:'C'},brief:{tldr:{English:{text:'new',at:9}}},hl:{keys:{NEWKEY01:{cat:'result',comment:'n',at:2}},last:{at:9,made:2}},cite:{r1:{what:'new'}},ex:[{id:'e2',kind:'text',text:'y',at:2,thread:[]}],pins:['r3','r2']};Object.assign(d,mine);const summaries=d.summary;
+  await goTab(f,'note');typeNote(f,'Begun');await wait(520);const slow={};tries.slow=new Promise(done=>{slow.go=done;});await wait(850);
+  // The first save has begun, and looks at the file once more; another one comes meanwhile, and words are typed.
+  const more=typeNote(f,' since');f.sessionOf().changed=true;f.service.sync(f.win,[f.reader],'t1');slow.go();await settle(30);
+  assert.equal(noteBox(f).lastChild,more);assert.equal(noteBox(f).textContent,'My notes.\n\nBegun since');
+  await wait(1400);await f.sync();if(g){f.service.sync(g.reader._window,[g.reader],'t2');await settle(12);}
+  assert.equal(d.chat,list);assert.equal(d.summary,summaries);assert.deepEqual(talked(f),SAID);
+  assert.deepEqual(JSON.parse(JSON.stringify({...d,chat:0,note:0})),{v:1,fp:FILE_NOW,chat:0,note:0,summary:{one:{text:'old one',at:1},both:{text:'new',at:9}},tr:{a:'A',b:'B2',c:'C'},brief:{tldr:{English:{text:'new',at:9},Korean:{text:'ko',at:1}}},
+   hl:{keys:{OLDKEY01:{cat:'method',comment:'c',at:1},NEWKEY01:{cat:'result',comment:'n',at:2}},last:{at:9,made:2}},cite:{r1:{why:'old why',at:1,what:'new'},r2:{why:'two'}},ex:[{id:'e2',kind:'text',text:'y',at:2,thread:[]},{id:'e1',kind:'text',text:'x',at:1,thread:[]}],
+   pins:['r1','r2','r3'],quiz:{questions:[{q:'old'}],picked:[],at:1},position:{index:1,sig:'s',text:'t'},autoSummary:true});
+  assert.equal(d.note.text,'My notes.\n\nBegun since');
+  for(const x of g?[f,g]:[f]){await goTab(x,'ask');assert.match(talkList(x).textContent,/First\?[^]*Third\?/);assert.doesNotMatch(x.panel().textContent,/could not be read/);await goTab(x,'note');assert.equal(noteBox(x).textContent,'My notes.\n\nBegun since');}
+  await goTab(f,'ask');await talk(f,['New?','Yes.']);
+  f.stop();await settle(30);assert.deepEqual(inTheFile(f),[...SAID,'New?','Yes.']);assert.equal(JSON.parse(f.fileIO.files.get(f.folder+'1-ATT.state.json')).note.text,'My notes.\n\nBegun since');assert.deepEqual(aside(),[]);
+ }
+});
+
+test('saved work that comes back from a file made for another PDF is fitted to this one, as when a paper is opened: the reader’s own stays, what was made from the text goes; an answer that was being written as it was saved is one cut short; and what holds something else is put aside whole',async()=>{
+ const chat=[{role:'user',content:'Of the paper?',at:1},{role:'assistant',content:'Page 3.',at:2},{role:'user',content:'In general?',at:3,mode:'general'},{role:'assistant',content:'Half an',at:4,mode:'general',streaming:true}];
+ const old={chat,summary:{one:{text:'old',at:1}},ex:[{id:'e1',kind:'text',text:'x',at:1,page:3,position:{pageIndex:2,rects:[]},thread:[]}],pins:['r1'],position:{index:1,sig:'s',text:'t',page:3}};
+ for(const fp of ['77:1|1.2',FILE_NOW]){
+  const now=fp===FILE_NOW,{f,go,aside}=await heldWork(3,{work:{...old,fp}});await go();await talk(f,['New?','Yes.']);await wait(1000);await f.sync();const d=f.sessionOf().data;
+  assert.deepEqual(talked(f),[...(now?['Of the paper?','Page 3.']:[]),'In general?','Half an','New?','Yes.']);assert.deepEqual(d.chat.slice(-3).map(m=>[!!m.streaming,m.incomplete]),[[false,'closed'],[false,undefined],[false,undefined]]);
+  assert.deepEqual(Object.keys(d.summary),now?['one']:[]);assert.equal(d.note.text,'My notes.\n');assert.deepEqual([d.pins,d.ex[0].page,!!d.ex[0].position,d.position.page],[['r1'],now?3:null,now,now?3:null]);assert.equal(d.fp,FILE_NOW);
+  f.stop();await settle(60);assert.deepEqual(aside(),[]);
+ }
+ const other=await heldWork(3,{work:{v:7}});await other.go();const was=other.f.fileIO.files.get(other.file);await talk(other.f,['New?','Yes.']);await wait(1000);other.f.stop();await settle(60);
+ assert.deepEqual(inTheFile(other.f),['New?','Yes.']);assert.deepEqual(other.aside(),[was]);
+});
+
+test('two saves that meet while the held file is read once more, or put aside: what it holds is there once, and only one file is put aside',async()=>{
+ for(const held of [3,4])for(let turns=0;turns<=24;turns++){
+  const {f,go,file,aside}=await heldWork(held,{holdTimers:true}),was=f.fileIO.files.get(file);await go();await talk(f,['New?','Yes.']);
+  // The save that waited its time begins, and the paper is closed so many turns later.
+  const first=f.fire();await settle(turns);if(turns%2)f.sessionOf().changed=true;f.stop();await first;await settle(90);
+  const why='held '+held+', '+turns+' turns';assert.deepEqual(inTheFile(f),held===3?[...SAID,'New?','Yes.']:['New?','Yes.'],why);assert.deepEqual(aside(),held===3?[]:[was],why);
+ }
+});
+
+test('closed before its first save and opened again at once, as when its tab is made a window: the reader opened next has what its file holds and what was made since',async()=>{
+ const {f,go,aside}=await heldWork(3);await go();
+ await talk(f,['New?','Yes.']);assert.deepEqual(talked(f),['New?','Yes.']);
+ const reader=secondReader(f);reader.itemID=11;reader._window={};f.service.sync(f.win,[],null);f.service.sync(reader._window,[reader],'t2');await settle(120);
+ assert.deepEqual(talked(f),[...SAID,'New?','Yes.']);assert.deepEqual(inTheFile(f),[...SAID,'New?','Yes.']);assert.deepEqual(aside(),[]);f.stop();
+});
+
+test('no summary is made by itself for a paper whose saved work could not be read, and its file stays where it is',async()=>{
+ for(const held of [0,3]){
+  const {f,go,file,aside}=await heldWork(held,{settings:{aiSummaryOnOpen:true}});await go();const was=f.fileIO.files.get(file);await f.sync();await f.sync();await wait(900);
+  assert.equal(aiBodies(f).length,held?0:1,'held '+held);if(held){assert.equal(f.fileIO.files.get(file),was);assert.deepEqual(aside(),[]);}f.stop();await settle(12);
+ }
+});
+
+test('the newest answer, folded by hand, stays folded as the conversation is drawn again, and its button says what it does',async()=>{
+ const f=fixture();await f.open();await talk(f,THREE[0],['Tell me all.','A long paragraph of the answer. '.repeat(60)]);
+ const last=()=>[...talkList(f).querySelectorAll('.sc-ra-msg-assistant')].at(-1),fold=()=>last().querySelector('.sc-ra-fold'),says=()=>[fold().textContent,fold().title,fold().getAttribute('aria-label')];
+ const shut=async on=>{f.press(fold());await settle(6);assert.equal(last().getAttribute('data-folded'),String(on));assert.deepEqual(says(),Array(3).fill(on?'Show more':'Show less'));};
+ await shut(true);await dropIt(f,'First?');assert.equal(last().getAttribute('data-folded'),'true');assert.deepEqual(says(),Array(3).fill('Show more'));
+ // Unfolded again, it stays open as the newest and under the next one.
+ await shut(false);await talk(f,['More?','Short.']);assert.equal(talkList(f).querySelector('.sc-ra-msg-assistant').getAttribute('data-folded'),'false');f.stop();
+});
+
 test('a tab closed while its work is being written writes it once more: that write may still fail',async()=>{
  for(const [older,fails] of [[false,true],[true,true],[true,false]]){
   const f=fixture();await f.open();if(older){await talk(f,...THREE);await wait(900);}

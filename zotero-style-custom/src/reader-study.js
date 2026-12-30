@@ -625,7 +625,8 @@
    button(session,c.actions,{title:'적은 내용 복사',iconName:'copy',cls:'sc-ra-icon',mark:'view',onClick:()=>{const text=noteText(session);return clean(text)?copyText(session,text):say(session,t('노트가 비어 있습니다.'));}});
    ui.intro=el(doc,'p',{'class':'sc-ra-note',text:t('읽으면서 떠오른 것을 적어 두세요. 적는 대로 이 논문과 함께 저장되고, Zotero 노트로 내보낼 수 있습니다.')},c.root);
    // An editable <div>, for the reason the question box is one: Zotero reads keys typed in a <textarea> as shortcuts.
-   ui.input=el(doc,'div',{'class':'sc-st-note',contenteditable:'true',role:'textbox','aria-multiline':'true',spellcheck:'false','data-placeholder':t('여기에 적으세요'),'aria-label':t('읽기 노트')},group(el(doc,'div',{'class':'sc-st-note-wrap'},c.root)));
+   // It takes no words until the saved note is in it (loaded).
+   ui.input=el(doc,'div',{'class':'sc-st-note',contenteditable:String(!!session.loaded),role:'textbox','aria-multiline':'true',spellcheck:'false','data-placeholder':t('여기에 적으세요'),'aria-label':t('읽기 노트')},group(el(doc,'div',{'class':'sc-st-note-wrap'},c.root)));
    const plain=(event,data)=>{
     const text=data&&typeof data.getData==='function'?String(data.getData('text/plain')||''):'';
     event.preventDefault();if(!text)return;
@@ -641,7 +642,8 @@
    ui.input.addEventListener('focus',()=>followNote(session));
    const row=group(el(doc,'div',{'class':'sc-ra-row sc-ra-wrap'},c.root));
    ui.save=button(session,row,{label:'Zotero 노트로 저장',iconName:'noteAdd',cls:'sc-ra-primary',mark:'note',onClick:()=>saveNote(session)});
-   button(session,row,{label:'하이라이트 붙이기',title:'이 PDF의 하이라이트를 노트 끝에 붙입니다',iconName:'highlight',cls:'sc-ra-secondary',mark:'cache',onClick:()=>{
+   button(session,row,{label:'하이라이트 붙이기',title:'이 PDF의 하이라이트를 노트 끝에 붙입니다',iconName:'highlight',cls:'sc-ra-secondary',mark:'cache',onClick:async()=>{
+    await whenLoaded(session);if(session.destroyed||!session.loaded)return;
     const rows=PS.sortMarks(marksOf(session).filter(r=>TEXT_MARKS.includes(r.type)),'doc');if(!rows.length){say(session,t('붙일 하이라이트가 없습니다.'));return;}
     followNote(session);
     const now=noteText(session).replace(/\s+$/,'');setNoteText(session,(now?now+'\n\n':'')+PS.marksList(rows,{label:labelOfMark}));noteChanged(session,{now:true});
@@ -673,6 +675,16 @@
   function renderNote(session){
    const ui=state(session).note;if(!ui)return;
    setNoteText(session,String(noteData(session).text||''));paintNote(session);
+  }
+  /* A saved note that could be read only later (takeBack) goes over the one begun since: in front of what stands in the box, so
+     that the caret, and a word an input method still has open, are never touched. False when the box has to be drawn: it is
+     empty, or does not hold yet what was typed in another reader of the paper (`typed`: the note as it was kept). */
+  function noteOver(session,text,typed){
+   const ui=session.study&&session.study.note,over=String(text||'').trimEnd();if(!ui)return false;
+   const box=noteText(session);
+   if(!clean(box)||ui.timer===null&&box.slice(0,NOTE_LIMIT)!==typed)return false;
+   if(over)ui.input.insertBefore(session.doc.createTextNode(over+'\n\n'),ui.input.firstChild);
+   return true;
   }
   /* What was written in another reader of the paper, unless something is being typed here. The box is touched only when it
      holds other words, and one that is typed in next goes on after them. */
@@ -912,7 +924,7 @@
   /* The paper's saved work has been read: every tab draws what it holds. */
   function loaded(session){
    const st=session.study;if(!st)return;
-   for(const draw of [()=>st.brief&&renderBrief(session),()=>st.marks&&(paintAuto(session),renderMarks(session)),()=>st.comments&&renderComments(session),()=>st.explain&&renderExplain(session),()=>st.cites&&renderCites(session),()=>st.note&&renderNote(session),()=>{if(st.quiz){st.quiz.at=null;renderQuiz(session);}}]){
+   for(const draw of [()=>st.brief&&renderBrief(session),()=>st.marks&&(paintAuto(session),renderMarks(session)),()=>st.comments&&renderComments(session),()=>st.explain&&renderExplain(session),()=>st.cites&&renderCites(session),()=>{if(!st.note)return;renderNote(session);st.note.input.setAttribute('contenteditable','true');},()=>{if(st.quiz){st.quiz.at=null;renderQuiz(session);}}]){
     try{draw();}catch(error){log(error);}
    }
   }
@@ -938,7 +950,7 @@
    runBrief(session,kind,{}).catch(error=>log(error));return true;
   }
   // citingSentences: the body's sentences that cite a reference, pages from 1, for the card over the paper (ctx.citingSentences).
-  return {build,buildBrief,show,loaded,follow,languageChanged,destroy:session=>{destroyCites(session);destroy(session);},tick,keepExplanation,saveComment,saveHighlight,openBrief,runAuto,marksOf,refreshLists,citingSentences:citedIn};
+  return {build,buildBrief,show,loaded,follow,noteOver,languageChanged,destroy:session=>{destroyCites(session);destroy(session);},tick,keepExplanation,saveComment,saveHighlight,openBrief,runAuto,marksOf,refreshLists,citingSentences:citedIn};
  }
  const api={create};
  if(typeof module==='object'&&module.exports)module.exports=api;

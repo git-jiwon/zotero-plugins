@@ -740,36 +740,46 @@
      the file for a moment: it is tried again. One that cannot be read at all is said to be (drawSaved), and kept (putAside). */
   async function readWork(session){
    const name=session.name+'.state',pause=ms=>typeof Z.Promise?.delay==='function'?Z.Promise.delay(ms):sleepIn(null,ms);
+   await rescues.get(name);                                  // a reader closed a moment ago has work of its own to put there first
    for(const ms of [300,1000,0]){
     const saved=await store.read(name,{touch:!session.probing});
     if(saved||!store.unread(name))return saved;
     if(ms)await pause(ms);
    }
-   session.unreadWork=true;return null;
+   apart.add(session.data);session.unreadWork=true;return null;
   }
-  /* Summary, chat and translations belong to the file they were made from: a replaced PDF starts them over (the listening position stays; it finds its sentence by text). */
+  // Saved while an answer was being written, and never finished: what had come of it is an answer cut short.
+  // With nothing come yet, the exchange it was to replace stands there again, and the question put right at the end.
+  function endUnfinished(chat){
+   if(Array.isArray(chat))for(let i=chat.length-1;i>=0;i--){
+    const m=chat[i];if(!m||!m.streaming)continue;
+    delete m.streaming;m.incomplete=m.incomplete||'closed';
+    if(!m.content&&i&&Array.isArray(m.replaced)&&m.replaced.length){const asked=chat[i-1];chat.splice(i-1,2,...m.replaced);chat.push(...unanswered(asked));}
+   }
+  }
+  /* Saved work, as it fits the PDF's file now (`fp`). Summary, chat and translations belong to the file they were made from: a
+     replaced PDF starts them over (the listening position stays; it finds its sentence by text). The reader's own (notes, pins,
+     kept explanations) stays. True when a kept explanation lost its place. */
+  function fitWork(saved,fp){
+   const known=!!(fp&&saved.fp),file=x=>String(x).split('|')[0];let moved=false;
+   endUnfinished(saved.chat);
+   /* Another file, not only another extractor (pages turned or taken out, a PDF replaced): a kept explanation keeps its
+      answer, and its place on the file before goes. So does the listening place's page: its sentence is found by its words. */
+   if(known&&file(saved.fp)!==file(fp)){moved=clearPlaces(saved)>0;dropListenPage(saved);}
+   // Also what the study tabs made from the old file's text goes. Nothing of the file went with a general question.
+   if(known&&saved.fp!==fp)Object.assign(saved,{summary:{},chat:(Array.isArray(saved.chat)?saved.chat:[]).filter(m=>modeOf(m)==='general'),tr:{},autoSummary:false,brief:{},quiz:null,cite:{}});
+   // Pages were taken out of this file while it was open (dropPlaces): what the study tabs made before that goes.
+   else dropPrior(saved);
+   return moved;
+  }
   async function loadData(session){
    if(await workInHand(session))return session.data;
    const gen=session.fileGen||0,goneAt=session.placesGone||0;
    const [saved,sig]=await Promise.all([readWork(session),fileSignature(session)]);
    const fp=fingerprintOf(sig);
    if(saved&&saved.v===1){
-    const stale=fp&&saved.fp&&saved.fp!==fp;
-    Object.assign(session.data,saved);
-    // Saved while an answer was being written, and never finished: what had come of it is an answer cut short.
-    // With nothing come yet, the exchange it was to replace stands there again, and the question put right at the end.
-    if(Array.isArray(session.data.chat))for(let i=session.data.chat.length-1;i>=0;i--){
-     const chat=session.data.chat,m=chat[i];if(!m||!m.streaming)continue;
-     delete m.streaming;m.incomplete=m.incomplete||'closed';
-     if(!m.content&&i&&Array.isArray(m.replaced)&&m.replaced.length){const asked=chat[i-1];chat.splice(i-1,2,...m.replaced);chat.push(...unanswered(asked));}
-    }
-    /* Another file, not only another extractor (pages turned or taken out, a PDF replaced): a kept explanation keeps its
-       answer, and its place on the file before goes. So does the listening place's page: its sentence is found by its words. */
-    if(sig&&saved.fp&&String(saved.fp).split('|')[0]!==sig){dropKeptPlaces(session);dropListenPage(session.data);}
-    // Also what the study tabs made from the old file's text; the reader's own (notes, pins, kept explanations) stays.
-    if(stale){session.data.summary={};session.data.chat=(Array.isArray(session.data.chat)?session.data.chat:[]).filter(m=>modeOf(m)==='general');session.data.tr={};session.data.autoSummary=false;session.data.brief={};session.data.quiz=null;session.data.cite={};}
-    // Pages were taken out of this file while it was open (dropPlaces): what the study tabs made before that goes.
-    else dropPrior(session.data);
+    const moved=fitWork(saved,fp);Object.assign(session.data,saved);
+    if(moved)saveSoon(session,{drawn:'ex'});
    }
    /* Zotero reloaded the file while this was read (fileReloaded): the kept state names the new file, as forgetText has
       it do for what is made from here on. Pages taken out meanwhile (dropPlaces) make what was read here the file's
@@ -831,10 +841,58 @@
     writeWork(session);
    },800);
   }
+  /* Work that could not be read when the paper was opened (`apart`: the data begun without it) is read once more before
+     anything is saved over it: another program may have let go of the file since. What it holds comes back in front of
+     what was made meanwhile, and every reader of the paper draws it. Not read this time either, it is put aside
+     (store.write). Such saves go one after another (`rescues`, by name), and the paper opened next waits for them (readWork). */
+  const apart=new WeakSet(),rescues=new Map(),UNREAD='저장된 대화와 노트를 읽지 못했습니다. 새로 쓰기 전에 PDF를 닫았다가 다시 열면 돌아올 수 있습니다. 파일은 지우지 않고 Zotero 데이터 폴더의 style-custom-reader에 남겨 둡니다.';
+  async function takeBack(session){
+   const name=session.name+'.state',data=session.data;if(!apart.has(data))return;
+   const saved=await store.read(name,{touch:!session.probing});if(!saved)return;
+   const typed=String(data.note&&data.note.text||'');
+   try{
+    if(saved.v!==1)throw new Error(name+' holds something else');
+    fitWork(saved,data.fp);apart.delete(data);joinWork(data,saved);
+   }catch(error){log(error);unread.set(name,null);return;}
+   for(const s of [session,...sharers(session)])if(!s.destroyed)try{
+    s.behind=new Set(PARTS);
+    if(s.ui.chatNote.textContent===t(UNREAD))s.ui.chatNote.textContent='';
+    if(s.ui.status.textContent===t(UNREAD))say(s,'');
+    if(study&&study.noteOver(s,saved.note&&saved.note.text,typed))s.behind.delete('note');
+   }catch(error){log(error);}
+  }
+  /* What was saved, under or in front of what was made since. The conversation stays the array it is and an object the
+     object it is, for what is being made holds on to them. Of what there is one of (a summary in a language, a card's
+     answer, the quiz, the listening place) the one made since stays; `DEPTH` is how many keys down such a one is. */
+  const DEPTH={summary:1,tr:1,cite:2,brief:2,hl:2};
+  function joinWork(data,saved){
+   const plain=v=>!!v&&typeof v==='object'&&!Array.isArray(v);
+   const under=(now,was,depth)=>{
+    const since={...now};for(const k of Object.keys(now))delete now[k];
+    Object.assign(now,was,since);
+    if(depth>1)for(const k of Object.keys(since))if(plain(since[k])&&plain(was[k]))under(since[k],was[k],depth-1);
+   };
+   for(const key of Object.keys(saved)){
+    const was=saved[key],now=data[key];
+    if(!was||key==='chatMode')continue;                      // the button that says how the next question goes stays as it is
+    if(!now)data[key]=was;
+    else if(key==='chat'){if(Array.isArray(was))now.unshift(...was);}
+    else if(key==='ex')data.ex=[...now,...was];              // newest first
+    else if(key==='pins')data.pins=[...new Set([...was,...now])];
+    else if(key==='note'){const over=String(was.text||'');data.note={...was,...now,text:!clean(now.text)?over:over.trimEnd()?over.trimEnd()+'\n\n'+now.text:now.text};}
+    else if(DEPTH[key]&&plain(was)&&plain(now))under(now,was,DEPTH[key]);
+   }
+  }
   // A write that fails is left to whoever closes last: every reader of the paper has something to save then.
   function writeWork(session){
    session.changed=false;session.writing=(session.writing||0)+1;
-   return store.write(session.name+'.state',session.data).then(ok=>{session.writing--;if(!ok)for(const s of [session,...sharers(session)])s.changed=true;});
+   const name=session.name+'.state',data=session.data,before=rescues.get(name);let done;
+   if(!before&&!apart.has(data))done=store.write(name,data);
+   else{
+    done=Promise.resolve(before).then(()=>takeBack(session)).then(()=>store.write(name,data)).then(ok=>{if(ok)apart.delete(data);return ok;});
+    rescues.set(name,done);done.then(()=>{if(rescues.get(name)===done)rescues.delete(name);});
+   }
+   return done.then(ok=>{session.writing--;if(!ok)for(const s of [session,...sharers(session)])s.changed=true;});
   }
   async function saveNow(session){
    if(session.saveTimer){try{session.doc.defaultView.clearTimeout(session.saveTimer);}catch(_){}session.saveTimer=null;}
@@ -1863,9 +1921,9 @@
    if(ui.selToggle)ui.selToggle.hidden=!messages.length||!!session.chatBusy;
    if(!messages.length){el(doc,'p',{'class':'sc-ra-muted',text:t(chatMode(session)==='general'?'아직 대화가 없습니다. 아래에 질문을 입력하세요.':'아직 대화가 없습니다. 아래 버튼을 누르거나 질문을 입력하세요.')},list);}
    let newest=-1;messages.forEach((m,i)=>{if(m.role==='assistant')newest=i;});
-   const open=session.unfolded||(session.unfolded=new Set());
+   const open=session.unfolded||(session.unfolded=new Set()),shut=session.folded||(session.folded=new Set());
    // The answer that stood open here as the newest stays open under one asked for in another reader of the paper: it may be being read.
-   if(session.newestAt&&chatBehind(session))open.add(session.newestAt);
+   if(session.newestAt&&chatBehind(session)&&!shut.has(session.newestAt))open.add(session.newestAt);
    session.newestAt=newest>=0?messages[newest].at:0;
    // Picking, each exchange is a group with its round mark: a press on the mark or anywhere on the group picks it.
    const holder=new Map();
@@ -1886,7 +1944,7 @@
     if(fix&&fix.entry===m){above=into;into=doc.createDocumentFragment();return;}
     const bubble=el(doc,'article',{'class':'sc-ra-msg sc-ra-msg-'+(MESSAGE_ROLE[m.role]||'assistant'),'data-index':index},holder.get(index)||into);
     const long=m.role==='assistant'&&!m.streaming&&String(m.content||'').length>LONG_ANSWER;
-    if(long)bubble.setAttribute('data-folded',String(index!==newest&&!open.has(m.at)));
+    if(long)bubble.setAttribute('data-folded',String(index===newest?shut.has(m.at):!open.has(m.at)));
     const body=el(doc,'div',{'class':'sc-ra-md'},bubble);
     if(m.role==='assistant')renderMarkdown(doc,body,(m.streaming?PC.splitFollowUps(m.content).body:m.content)||(m.streaming?'…':''),pageLinks(session,m));
     else body.textContent=m.content;
@@ -1898,8 +1956,9 @@
      if(long){
       const folded=()=>bubble.getAttribute('data-folded')==='true';
       const fold=button(session,actions,{label:folded()?'더 보기':'줄여 보기',cls:'sc-ra-link sc-ra-fold',mark:'view',onClick:()=>{
-       const next=!folded();bubble.setAttribute('data-folded',String(next));if(next){open.delete(m.at);if(session.newestAt===m.at)session.newestAt=0;}else open.add(m.at);
-       const text=fold.querySelector('.sc-ra-btn-text');if(text)text.textContent=t(next?'더 보기':'줄여 보기');fold.setAttribute('aria-label',t(next?'더 보기':'줄여 보기'));
+       const next=!folded(),name=t(next?'더 보기':'줄여 보기');bubble.setAttribute('data-folded',String(next));
+       if(next){open.delete(m.at);shut.add(m.at);}else{open.add(m.at);shut.delete(m.at);}
+       const text=fold.querySelector('.sc-ra-btn-text');if(text)text.textContent=name;fold.setAttribute('aria-label',name);fold.title=name;
        fold.setAttribute('aria-expanded',String(!next));
       }});
       fold.setAttribute('aria-expanded',String(!folded()));
@@ -1942,15 +2001,15 @@
      deleted that can still be put back. With no answer under way, the questions there were held back (`held`): each says
      so and can be sent. So does one that was stopped, whatever is being answered. */
   function paintAskState(session){
-   const ui=session.ui,busy=!!session.chatBusy,waiting=waitingFor(session),gone=session.gone;
+   const ui=session.ui,busy=!!session.chatBusy,waiting=waitingFor(session),gone=session.gone,soon=busy||!!session.opening;
    ui.stop.hidden=ui.busy.hidden=!busy;
-   const next=w=>t(busy&&!w.stopped?'다음 질문':'보내지 않은 질문')+': '+w.shown;
-   ui.queued.hidden=!waiting.length;ui.queuedText.textContent=waiting.length?next(waiting[0]):'';ui.queuedSend.hidden=busy;
+   const next=w=>t(soon&&!w.stopped?'다음 질문':'보내지 않은 질문')+': '+w.shown;
+   ui.queued.hidden=!waiting.length;ui.queuedText.textContent=waiting.length?next(waiting[0]):'';ui.queuedSend.hidden=soon;
    // Each one after the first has a row of its own under it, with its own way to drop it.
    for(const row of ui.queuedMore||[])row.remove();
    ui.queuedMore=waiting.slice(1).map(w=>{
     const row=el(session.doc,'div',{'class':'sc-ra-queued'});el(session.doc,'span',{'class':'sc-ra-queued-text',text:next(w)},row);
-    if(!busy)button(session,row,{label:'지금 보내기',cls:'sc-ra-link',mark:'ai',onClick:()=>sendWaiting(session,w)});
+    if(!soon)button(session,row,{label:'지금 보내기',cls:'sc-ra-link',mark:'ai',onClick:()=>sendWaiting(session,w)});
     button(session,row,{title:'대기 중인 질문 취소',iconName:'close',cls:'sc-ra-icon',mark:'view',onClick:()=>dropWaiting(session,w)});
     ui.askState.insertBefore(row,ui.gone);return row;
    });
@@ -2059,7 +2118,8 @@
    const twin=waitingFor(session).find(w=>sameAsk(w,question,asked));
    if(twin)delete twin.stopped;else standInLine(session,question,asked);
    session.held=false;
-   say(session,t('답변이 끝나면 바로 보냅니다.'));renderChat(session);
+   if(session.chatBusy)say(session,t('답변이 끝나면 바로 보냅니다.'));
+   renderChat(session);
   };
   function dropWaiting(session,item){session.queued=waitingFor(session).filter(w=>w!==item);renderChat(session);}
   function sendWaiting(session,item){dropWaiting(session,item);toQuestionBox(session);return ask(session,item.question,item.opts);}
@@ -2072,7 +2132,8 @@
   }
   // The page a question is asked from: the one it names (`at`), or the one being looked at as it is sent. Nothing of the paper goes with a general question.
   const pageAsked=(session,{mode='paper',at=0}={})=>mode==='general'?0:at||currentPage(session.reader)||0;
-  const ask=(session,question,opts={})=>session.chatBusy?queueAsk(session,question,opts):sendQuestion(session,question,opts);
+  // Asked while the paper's saved work is still being read (ensureReady), it waits as well: for what was said before it.
+  const ask=(session,question,opts={})=>session.chatBusy||session.opening?queueAsk(session,question,opts):sendQuestion(session,question,opts);
   // A question asked by a press goes the way of what was pressed, and 이 논문만 with it.
   const askIn=(session,mode,question,opts={})=>{setChatMode(session,mode);return ask(session,question,{...opts,mode});};
   /* What is typed, about the words quoted over the box when there are some (setQuote); those alone are explained. Not
@@ -5292,9 +5353,13 @@
   }
   /* A kept explanation's place (주석으로 저장, when it is opened again from the 설명 tab) is on the file it was made on,
      and so is its page (the 설명 tab's p. chip). */
+  function clearPlaces(data){
+   let dropped=0;
+   for(const r of data&&Array.isArray(data.ex)?data.ex:[])if(r&&(r.position||r.page)){r.position=null;r.page=null;dropped++;}
+   return dropped;
+  }
   function dropKeptPlaces(session){
-   const list=session.data&&Array.isArray(session.data.ex)?session.data.ex:[];let dropped=0;
-   for(const r of list)if(r&&(r.position||r.page)){r.position=null;r.page=null;dropped++;}
+   const dropped=clearPlaces(session.data);
    if(dropped)saveSoon(session,{drawn:'ex'});
    return dropped;
   }
@@ -8637,16 +8702,20 @@
    if(id==='listen'){session.scrolledAt=0;markCurrent(session);}
    if(study&&STUDY_TABS.includes(id))study.show(session,id);
   }
-  async function ensureReady(session){
-   if(session.ready||session.destroyed)return;
-   session.ready=true;
-   try{
-    await (session.reading=loadData(session));
-    if(session.destroyed)return;
-    session.loaded=true;
-    session.undrawn=true;renderPlayer(session);
-    if(session.open)drawSaved(session);
-   }catch(error){log(error);}
+  // The paper's saved work is read once, and whoever needs it waits for that read. What was asked meanwhile (ask) goes out then.
+  function ensureReady(session){
+   if(session.destroyed)return Promise.resolve();
+   if(!session.ready){session.opening=true;session.ready=(async()=>{
+    try{
+     await (session.reading=loadData(session));
+     if(session.destroyed)return;
+     session.loaded=true;
+     session.undrawn=true;renderPlayer(session);
+     if(session.open)drawSaved(session);
+    }catch(error){log(error);}
+    session.opening=false;Promise.resolve(sendNext(session)).catch(log);
+   })();}
+   return session.ready;
   }
   // The paper's saved summary, conversation and lists, drawn once: when the panel is first opened, not with every PDF.
   function drawSaved(session){
@@ -8654,7 +8723,7 @@
    renderSummary(session);renderChat(session,{scroll:'bottom'});renderTranscript(session);
    if(study)study.loaded(session);
    session.behind=null;
-   if(session.unreadWork){session.unreadWork=false;const told=session.ui.chatNote.textContent=t('저장된 대화와 노트를 읽지 못했습니다. 파일은 Zotero 데이터 폴더의 style-custom-reader에 따로 남겨 둡니다.');say(session,told,true);}
+   if(session.unreadWork){session.unreadWork=false;const told=session.ui.chatNote.textContent=t(UNREAD);say(session,told,true);}
   }
 
   /* ---- sessions per reader ------------------------------------------------- */
@@ -8759,7 +8828,7 @@
   function createSession(reader,{probe=false,quiet=false}={}){
    const doc=reader._iframeWindow&&reader._iframeWindow.document;if(!doc||!doc.documentElement)return null;
    const attachment=attachmentOf(reader);if(!attachment)return null;
-   const session={probing:probe||quiet,noSave:probe,reader,doc,id:++sequence,name:attachment.libraryID+'-'+attachment.key,menus:new Set(),filters:{captions:false,references:false},tab:validTab(uiState().tab),open:false,collapsed:uiState().collapsed===true,destroyed:false,marks:[],pins:[],figToken:0,pinToken:0,lbToken:0,data:{v:1,summary:{},chat:[],tr:{}},ready:false};
+   const session={probing:probe||quiet,noSave:probe,reader,doc,id:++sequence,name:attachment.libraryID+'-'+attachment.key,menus:new Set(),filters:{captions:false,references:false},tab:validTab(uiState().tab),open:false,collapsed:uiState().collapsed===true,destroyed:false,marks:[],pins:[],figToken:0,pinToken:0,lbToken:0,data:{v:1,summary:{},chat:[],tr:{}},ready:null};
    buildPanel(session);
    const host=doc.body||doc.documentElement;
    host.appendChild(session.ui.root);
@@ -8935,7 +9004,8 @@
     if(shown&&!session.autoChecked&&session.loaded&&!probing&&!quietStart){
       session.autoChecked=true;
       // The one thing that runs by itself, and only because the reader asked for it in the settings.
-      if(setting('aiSummaryOnOpen',false)===true&&!summaryEntry(session)&&!session.data.autoSummary&&runtime.assist?.available?.()){
+      // Not for a paper whose saved work could not be read: there may be a summary in it.
+      if(setting('aiSummaryOnOpen',false)===true&&!apart.has(session.data)&&!summaryEntry(session)&&!session.data.autoSummary&&runtime.assist?.available?.()){
        session.data.autoSummary=true;saveSoon(session,{drawn:''});runSummary(session,{auto:true});
       }
     }
@@ -9310,7 +9380,7 @@
       /* One summary, exactly as the "요약 만들기" button makes it (force: an earlier one is not reused). firstMs: when
          the first streamed text reached the panel (null when the server sent it in one piece). */
       async summary({poll=20}={}){
-       keep();await ensureReady(session);
+       await ensureReady(session);keep();
        const t0=Date.now();let done=false,firstMs=null;
        const running=runSummary(session,{force:true});running.then(()=>{done=true;},()=>{done=true;});
        while(!done&&!session.destroyed&&firstMs===null){if(session.summaryDraft)firstMs=Date.now()-t0;else await wait(poll);}
@@ -9321,7 +9391,7 @@
       /* One quick-prompt question, as its chip sends it. firstMs: when the first text reached the panel's answer.
          stopAfterFirst: the panel's Stop button is pressed as soon as that happens. */
       async ask(id,{stopAfterFirst=false,poll=20,settleMs=2000}={}){
-       keep();await ensureReady(session);
+       await ensureReady(session);keep();
        const t0=Date.now();
        const running=sendQuick(session,id);
        const answer=session.data.chat[session.data.chat.length-1];
