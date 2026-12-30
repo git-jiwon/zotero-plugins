@@ -8,7 +8,8 @@ import {zotero11} from './zotero11.mjs';
 const require = createRequire(import.meta.url);
 const Runtime = require('../src/runtime.js'), Model = require('../src/data.js'), Library = require('../src/library.js');
 
-async function scene() {
+// `running`: Zotero runs without the plugin until the test calls begin(), as when a plugin is installed.
+async function scene({running = false} = {}) {
   const z = zotero11(parseHTML), {Z} = z, prefs = new Map([['extensions.style-custom.language', 'ko-KR'], ['extensions.style-custom.hoverColumn', true]]), shown = [], files = [];
   Object.assign(Z, {
     locale: 'ko-KR', debug() {},
@@ -32,8 +33,9 @@ async function scene() {
   // The observers of a window, so that a test can say what is still being watched.
   const watched = [];
   const ready = win => { win.MutationObserver = class { constructor(fn) { this.fn = fn; } observe(node) { watched.push([this, node]); } disconnect() { for (let n = watched.length; n--;) if (watched[n][0] === this) watched.splice(n, 1); } }; win.requestAnimationFrame = fn => { fn(); return 1; }; win.CSS = {escape: s => String(s)}; win.getComputedStyle = () => ({}); return win; };
-  z.onLoad(win => plugin.addWindow(ready(win))); z.onView((win, view, gone) => plugin.onLibraryView(win, view, gone));
-  return {...z, plugin, paper, pdf, shown, files, watched, prefs,
+  const begin = () => { z.onLoad(win => plugin.addWindow(ready(win))); z.onView((win, view, gone) => plugin.onLibraryView(win, view, gone)); for (const win of Z.getMainWindows()) plugin.addWindow(ready(win)); };
+  if (!running) begin();
+  return {...z, begin, plugin, paper, pdf, shown, files, watched, prefs,
     // Without a library in it: a window with one note open.
     bare() { const win = this.window({tabs: []}); win.Zotero_Tabs.add({type: 'note', title: 'A note', select: true}); return win; },
     window(options) { const win = ready(z.openWindow(options)); plugin.addWindow(win); return win; },
@@ -116,6 +118,30 @@ test('a library opened behind the one in front waits for its turn', async () => 
   // Shown again while it had been drawn for the other list: its rows are made again.
   const drawn = win.ZoteroPane.getLibraryView(first).itemsView.drawn; win.Zotero_Tabs.select(first); await s.settle();
   assert.ok(win.ZoteroPane.getLibraryView(first).itemsView.drawn > drawn);
+});
+
+test('installed into a running Zotero: the libraries that are open are taken up, each once', async () => {
+  const s = await scene({running: true});
+  s.paper(1, 'journalArticle'); s.paper(2, 'book'); s.paper(3, 'thesis'); s.pdf(11);
+  Object.assign(s.Z, {File: {getResourceAsync: async () => '/* a sheet */'}, DataDirectory: {dir: '/made/up'}});
+  Object.assign(s.plugin, {paths: {join: (...parts) => parts.join('/')}, io: {exists: async () => false, stat: async () => { throw new Error('no such file'); }}});
+  const a = s.openWindow({tabs: []}), one = library(a, [1]), two = library(a, [2]); s.reader(a, 11);
+  const b = s.openWindow({tabs: []}), three = library(b, [3]); s.reader(b, 11); await s.settle();
+  assert.equal(s.plugin.windows.size, 0, 'nothing of the plugin is there yet');
+  s.begin(); await s.settle();
+  assert.equal(s.plugin.windows.size, 2);
+  for (const [win, tab, type] of [[a, two, 'book'], [a, one, 'journalArticle'], [b, three, 'thesis'], [a, two, 'book']]) {
+    win.Zotero_Tabs.select(tab); await s.settle();
+    const view = win.ZoteroPane.getLibraryView(tab);
+    assert.ok(s.plugin.windows.get(win).library === view, 'the library in front is the one held');
+    assert.deepEqual(s.point(win, s.row(view, 0).querySelector('.cell-text')), [s.list(view).id]);
+    s.shown.length = 0; s.fire(win, s.row(view, 0).querySelector('.cell-icon'), 'click', {button: 0});
+    assert.deepEqual(s.shown.map(([where, tab, kind]) => [where === win, tab, kind]), [[true, 'explore', type]], 'pressed once, opened once, in its own window');
+  }
+  const four = library(b, [1]); await s.settle();
+  assert.ok(s.plugin.windows.get(b).library === b.ZoteroPane.getLibraryView(four), 'one opened later as well');
+  for (const win of [a, b]) { await s.plugin.windows.get(win).poll(); assert.equal(win.document.querySelectorAll('#style-custom-cells').length, 1); }
+  assert.deepEqual(s.errors, []);
 });
 
 test('two windows each have their own library', async () => {

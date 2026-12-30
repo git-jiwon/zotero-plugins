@@ -142,6 +142,19 @@ test("every library tab has the two buttons, whenever it is opened, and they go 
 	assert.deepEqual(s.errors, []);
 });
 
+test("installed into a running Zotero 11: every library that is open gets the two buttons, each once", async () => {
+	const s = scene(), a = s.openWindow({ tabs: ["library", "library", 11] }), b = s.openWindow({ tabs: ["library", 11] }); await s.settle();
+	const libraries = [a, b].flatMap(win => win.ZoteroPane.libraryViews); assert.equal(libraries.length, 3);
+	for (const view of libraries) assert.equal(view.querySelectorAll("." + BUTTONS[0]).length, 0);
+	// As bootstrap.js does at its start.
+	for (const win of s.Zotero.getMainWindows()) s.plugin.addToWindow(win);
+	await s.settle();
+	for (const view of libraries) assert.deepEqual(inToolbar(view).slice(3), ["zotero-tb-note-add", ...BUTTONS, "zotero-tb-search"]);
+	for (const win of [a, b]) { s.plugin.addToWindow(win); for (const name of BUTTONS) assert.equal(win.document.querySelectorAll("#" + name).length, 1); }
+	for (const view of libraries) assert.equal(view.querySelectorAll("." + BUTTONS[0]).length, 1);
+	assert.deepEqual(s.errors, []);
+});
+
 test("the window of Zotero 9 and 10 is its library", () => {
 	const s = scene(), { document } = parseHTML('<html><body><toolbar id="zotero-items-toolbar"><toolbarbutton id="zotero-tb-lookup"></toolbarbutton><toolbarbutton id="zotero-tb-note-add"></toolbarbutton></toolbar></body></html>');
 	document.createXULElement = tag => document.createElement(tag);
