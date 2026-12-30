@@ -210,9 +210,10 @@
 		$("pl-check").disabled = true;
 		say("", t("loginChecking"));
 		try {
-			let xhr = await Zotero.HTTP.request("GET", "https://scholar.google.com/scholar?hl=en&q=zotero", { responseType: "text", timeout: 45000, errorDelayMax: 0, successCodes: false });
+			let xhr = await askPage("https://scholar.google.com/scholar?hl=en&q=zotero", 45000);
 			let html = xhr.responseText || "";
 			let walled = xhr.status === 429 || /gs_captcha|recaptcha|unusual traffic|accounts\.google\.com\/(?:v3\/)?signin/i.test(html);
+			if (!walled && !(xhr.status >= 200 && xhr.status < 300)) throw new Error(xhr.status ? "HTTP " + xhr.status : t("reactNoAnswer"));
 			say(walled ? "warn" : "ok", walled ? t("scholarSessionNotYet") : t("scholarSessionOk"));
 		}
 		catch (e) {
@@ -221,10 +222,18 @@
 		finally { $("pl-check").disabled = false; }
 	}
 
+	// A page as it comes, whatever its status. When none came because of the server's certificate,
+	// Zotero says so in words of its own, and those are what the window shows.
+	async function askPage(url, timeout) {
+		let xhr = await Zotero.HTTP.request("GET", url, { responseType: "text", timeout, errorDelayMax: 0, successCodes: false });
+		if (!xhr.status) Zotero.HTTP.checkSecurity?.(xhr.channel);
+		return xhr;
+	}
+
 	// One page of the session check. The proxy's own pages are a few hundred bytes, so twenty
 	// seconds is a proxy that is not answering; the button is not held longer than that.
 	async function getPage(url) {
-		let xhr = await Zotero.HTTP.request("GET", url, { responseType: "text", timeout: 20000, errorDelayMax: 0, successCodes: false });
+		let xhr = await askPage(url, 20000);
 		return { text: xhr.responseText || "", status: xhr.status, url: xhr.responseURL || url };
 	}
 
@@ -234,7 +243,7 @@
 	// proxy host; a sign-in page keeps the request on it.
 	async function askLinkProxy(prefix) {
 		let target = prefix.includes("%URL%") ? prefix.replace("%URL%", encodeURIComponent(LINK_PROBE)) : prefix + LINK_PROBE;
-		let xhr = await Zotero.HTTP.request("GET", target, { responseType: "text", timeout: 45000, errorDelayMax: 0, successCodes: false });
+		let xhr = await askPage(target, 45000);
 		if (!(xhr.status >= 200 && xhr.status < 300)) throw new Error(xhr.status ? "HTTP " + xhr.status : "no answer from the proxy");
 		let html = xhr.responseText || "", ended = xhr.responseURL || target;
 		let proxyHost = hostOf(prefix);

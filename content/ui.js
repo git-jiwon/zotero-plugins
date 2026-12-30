@@ -237,7 +237,8 @@
 		let err = new Error(msg + " · " + host);
 		err.url = url.split("?")[0];
 		err.status = status;
-		if (status == null || status === 0) { networkFailures++; err.offline = true; }
+		// A server whose certificate is refused (`untrusted`) was reached: that is no want of a connection.
+		if ((status == null || status === 0) && !e?.untrusted) { networkFailures++; err.offline = true; }
 		// The server's own wait, so the retry waits that long instead of 1.5 s and failing as a bare 429.
 		try { let after = e?.xmlhttp?.getResponseHeader?.("Retry-After"); if (after != null && after !== "") err.retryAfter = after; } catch (ignored) {}
 		// sources.js distinguishes an exhausted OpenAlex budget from a transient 429
@@ -251,7 +252,7 @@
 		let xhr = await Zotero.HTTP.request(method, url, { errorDelayMax: 0, successCodes: false, ...options });
 		if (xhr.status >= 200 && xhr.status < 300) return xhr;
 		// No answer because of the server's certificate: Zotero says so itself, and it is nothing to ask for again.
-		if (!xhr.status) Zotero.HTTP.checkSecurity?.(xhr.channel);
+		if (!xhr.status) try { Zotero.HTTP.checkSecurity?.(xhr.channel); } catch (e) { throw Object.assign(e, { untrusted: true }); }
 		throw Object.assign(new Error(xhr.status ? "HTTP " + xhr.status : "No connection"), { status: xhr.status, xmlhttp: xhr });
 	}
 	async function requestHTTP(url, headers, responseType, signal) {

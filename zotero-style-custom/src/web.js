@@ -137,7 +137,11 @@
           throw error;
         }
         const status = response ? Number(response.status ?? 200) : 0;
-        if (!status) throw Object.assign(new Error('NetworkError: ' + host), {status: 0, url: bare(url)});
+        if (!status) {
+          // No answer because of the server's certificate: Zotero says so in words of its own (thrown here).
+          http().checkSecurity?.(response?.channel);
+          throw Object.assign(new Error('NetworkError: ' + host), {status: 0, url: bare(url)});
+        }
         // The one that answered: Zotero follows an address to where it leads.
         const from = hostOf(response.responseURL) || host;
         if (status !== 429 && status < 500) { trouble.delete(host); trouble.delete(from); return response; }

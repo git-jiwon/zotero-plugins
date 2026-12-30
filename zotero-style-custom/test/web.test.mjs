@@ -211,6 +211,17 @@ test('a request Zotero throws with a status is read like one it hands over', asy
   assert.equal(w.web.refusal().status, 429, 'and is remembered for the run that stopped at it');
 });
 
+test('a server whose certificate Zotero does not trust is said in the words Zotero has for it; any other want of an answer is the network', async () => {
+  const said = 'Zotero could not make a secure connection to api.crossref.org.', looked = [];
+  for (const broken of [true, false]) {
+    const http = {request: async () => ({status: 0, channel: 'its channel'}), checkSecurity: channel => { looked.push(channel); if (broken) throw new Error(said); }};
+    const web = Web.create({http: () => http, sleep: async () => {}});
+    const error = await web.read(CROSSREF).catch(e => e);
+    assert.equal(failures.describe(error), broken ? said : failures.describe(new Error('NetworkError')));
+  }
+  assert.deepEqual(looked, ['its channel', 'its channel']);
+});
+
 test('one plugin has one memory of refusals, whoever asks', () => {
   const runtime = {Z: {HTTP: {}}}, other = {Z: {HTTP: {}}};
   assert.equal(Web.of(runtime), Web.of(runtime)); assert.notEqual(Web.of(runtime), Web.of(other));

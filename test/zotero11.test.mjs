@@ -188,6 +188,16 @@ test("a server whose certificate is not trusted: said as Zotero says it, and not
 	delete own.checkSecurity; await assert.rejects(ui.http.getJSON("https://example.org/works"), { status: 0 });
 });
 
+test("a search of one source whose certificate is not trusted says that, and not that there is no connection", async () => {
+	for (const broken of [true, false]) {
+		const ui = uiHarness({ request: async () => ({ status: 0, channel: "its channel", response: null }), search: async () => ui.http.getJSON("https://example.org/works") });
+		ui.Z.HTTP.checkSecurity = () => { if (broken) throw new Error("The connection to example.org is not secure."); };
+		ui.get("keywords").value = "made-up words"; await ui.runSearch();
+		const said = ui.get("status").textContent;
+		if (broken) { assert.match(said, /The connection to example\.org is not secure/); assert.doesNotMatch(said, /searchOffline/); } else assert.match(said, /searchOffline/);
+	}
+});
+
 test("the filter has one cross: its own button, and not a second one from Zotero 11", () => {
 	const page = read("content/search.xhtml"), css = read("content/search.css");
 	assert.match(page, /<input id="filter" type="search"/); assert.match(page, /class="[^"]*\bfilter-clear\b/); assert.match(css, /#filter::-moz-search-clear-button \{ display: none; \}/);

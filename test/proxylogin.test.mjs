@@ -30,7 +30,7 @@ const CARRY = "https://lib.gnu.ac.kr/#/proxy";
 const REFUSED = "<html><head><META HTTP-EQUIV=Refresh CONTENT=\"0; URL='http://www.remotecheck.co.kr/proxy/gnu/proxy_check.asp?off_campus=y?off_campus_url=http://lps3.www.sciencedirect.com.libproxy.gnu.ac.kr/'\"></head></html>";
 const ko = I18N.make("ko");
 
-function world({ version = "10.0.11", prefix = GNU, library = false, proxy = false, mode, blank = false, offline = false, refuses = false, own = "", cookies = [], trail = [], page = null, plugin } = {}) {
+function world({ version = "10.0.11", prefix = GNU, library = false, proxy = false, mode, blank = false, offline = false, distrusted = "", refuses = false, own = "", cookies = [], trail = [], page = null, plugin } = {}) {
 	// A clock the test moves: the window's timers and its Date.now() both run on it.
 	let now = 0, seq = 0, timers = [];
 	const setTimeout = (fn, ms = 0) => { timers.push({ at: now + ms, id: ++seq, fn }); return seq; };
@@ -89,9 +89,11 @@ function world({ version = "10.0.11", prefix = GNU, library = false, proxy = fal
 		locale: "ko-KR", version, isWin: true,
 		Prefs: { get: key => prefs[key] },
 		HTTP: {
+			// What Zotero says of a server whose certificate it does not trust; for any other want of an answer, nothing.
+			checkSecurity(channel) { if (channel?.broken) throw new Error(distrusted); },
 			async request(method, url) {
 				asked.push(url);
-				if (offline) return { status: 0, responseText: "", responseURL: url };
+				if (offline || distrusted) return { status: 0, responseText: "", responseURL: url, channel: { broken: Boolean(distrusted) } };
 				if (url === START) return { status: 200, responseText: "<script>\nwindow.location='" + DIRECT + "';\n</script>", responseURL: url };
 				if (url === DIRECT) return { status: 200, responseText: site.proxy ? "<html>" + "journals and books ".repeat(400) + "</html>" : REFUSED, responseURL: url };
 				if (url.startsWith(YONSEI)) return { status: 200, responseText: "<html><title>Science</title></html>", responseURL: "https://www.science.org/doi/10.1126/science.aaf5573" };
@@ -249,6 +251,18 @@ test("no answer from the proxy is never read as signed in", async () => {
 	await w.run(10000);
 	assert.notEqual(w.status()[1], "var(--ok)");
 	assert.deepEqual(w.loads, [START], "and nothing is passed on while the proxy cannot be asked");
+});
+
+test("a server whose certificate Zotero does not trust: the window says so in Zotero's words, and Scholar is not said to answer", async () => {
+	const distrusted = "Zotero could not make a secure connection to the server.";
+	for (const kind of [{ prefix: GNU }, { prefix: YONSEI }, { mode: "scholar" }]) for (const why of ["distrusted", "offline"]) {
+		const w = world({ ...kind, [why]: why === "offline" || distrusted });
+		await w.run(400);
+		w.element("pl-check").press();
+		await w.run(2000);
+		const words = why === "distrusted" ? distrusted : kind.mode ? ko("reactNoAnswer") : "no answer from the proxy";
+		assert.deepEqual(w.status(), [ko("loginCheckFailed", words), "var(--err)"], JSON.stringify([kind, why]));
+	}
 });
 
 test("a hand-over that does not help is made once by the window, and again only when the button is pressed", async () => {
