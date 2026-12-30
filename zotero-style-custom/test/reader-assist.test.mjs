@@ -8931,11 +8931,11 @@ test('a summary the reader put right by hand is not lost to one the AI made whil
  }
 });
 
-/* A browser's layout of the conversation: `over` px of the tab stand over it, each message takes `tall` and the box of a question
-   `box`, and the panel shows `view`. The scroller never stands past the end of the tab. */
+/* A browser's layout of the conversation: `over` px of the tab stand over it, each message takes `tall`, an answer with nothing in it
+   yet 100 and the box of a question `box`, and the panel shows `view`. The scroller never stands past the end of the tab. */
 function talkLaidOut(f,{view=500,over=600,tall=400,box=tall}={}){
  const body=f.panel().querySelector('.sc-ra-body'),room=f.panel().querySelector('.sc-ra-chat-room');let place=0;
- const parts=()=>[...talkList(f).querySelectorAll('.sc-ra-msg,.sc-ra-edit')],high=n=>n.classList.contains('sc-ra-edit')?box:tall,sum=list=>list.reduce((h,n)=>h+high(n),0);
+ const parts=()=>[...talkList(f).querySelectorAll('.sc-ra-msg,.sc-ra-edit')],high=n=>n.classList.contains('sc-ra-edit')?box:n.textContent==='…'?100:tall,sum=list=>list.reduce((h,n)=>h+high(n),0);
  const total=()=>over+sum(parts())+(room.hidden?0:Number.parseFloat(room.style.height)||0),stands=()=>place=Math.max(0,Math.min(place,total()-view));
  Object.defineProperties(body,{scrollHeight:{get:total,configurable:true},clientHeight:{get:()=>view,configurable:true},scrollTop:{get:stands,set(v){place=v;stands();},configurable:true}});
  const proto=f.win.HTMLElement.prototype,own=Object.prototype.hasOwnProperty.call(proto,'getBoundingClientRect'),real=proto.getBoundingClientRect,rect=(top,height)=>({top,bottom:top+height,left:0,right:300,width:300,height});
@@ -8958,6 +8958,23 @@ test('the answer being read stays where it is in the panel as what was said befo
   await dropIt(g,'New?');await both();assert.equal(count(),6);assert.equal(at('Fifth?'),68);
   // At the top of the tab, over the conversation, nothing moves.
   body.scrollTop=0;await dropIt(g,'Second?');await both();assert.equal(count(),4);assert.equal(body.scrollTop,0);
+  // The oldest of a long conversation goes as an answer ends: the question it is under stays at the top.
+  const chat=f.sessionOf().data.chat;for(let i=0;chat.length<200;i++)chat.unshift({role:'user',content:'Old '+i+'?',at:1},{role:'assistant',content:'Old.',at:2});
+  await talk(f,['Last?','Here.']);assert.equal(f.sessionOf().data.chat.length,200,'the oldest went');assert.equal(at('Last?'),8);
+ }finally{L.off();}
+ f.stop();
+});
+
+test('a question put right that gets no answer gives its place back to what stood there, in both windows of the paper',async()=>{
+ const f=fixture();await f.open();await talk(f,...THREE);const L=talkLaidOut(f,{view:900}),{body,at}=L;const {g,both}=await openTwice(f);
+ try{
+  for(const [x,y] of [[f,f],[g,f]]){
+   const box=await putRight(x,'Second?');typed(x,box,'Second, put right?');const hold=later(x);x.press(x.byText('Send',fixCard(x)));await settle(20);await both();
+   body.scrollTop=1392;assert.equal(at('Second, put right?'),8);hold.fail();await settle(20);await both();
+   assert.equal(talked(f).length,6);assert.equal(at(x===f?'Second, put right?':'Second?'),8,x===f?'here':'in the other window');
+   // Its words are in its box again, where it was asked from.
+   assert.equal(fixCard(x).querySelector('.sc-ra-edit-box').textContent,'Second, put right?');x.press(x.byText('Cancel',talkList(x)));await settle(6);await both();
+  }
  }finally{L.off();}
  f.stop();
 });

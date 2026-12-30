@@ -1923,8 +1923,8 @@
   }
   /* What the reader is at stays where it is in the panel as messages come or go above it that no press here was about: in
      another reader of the paper, out of its file (takeBack), or the oldest of a long conversation (trimChat). That is the
-     box being typed in, or the first message in sight of a conversation that fills half the panel or more; when that one
-     itself goes, the next one in sight. */
+     box being typed in, or the first message in sight of a conversation that fills half the panel or more. When that one
+     goes itself, what comes in its place stands where it began; begun out of sight, the next one in sight stays. */
   function keepingSight(session,draw){
    const {body,chatList}=session.ui,rect=n=>n.getBoundingClientRect(),down=n=>rect(n).top-rect(body).top;let marks=[];
    try{
@@ -1936,7 +1936,7 @@
    }catch(_){}
    draw();
    try{
-    const mark=marks.find(x=>x.find()),moved=mark?down(mark.find())-mark.at:0;
+    const mark=marks.length&&marks[0].at>=0?marks[0]:marks.find(x=>x.find()),n=mark&&mark.find(),moved=n?down(n)-mark.at:0;
     if(Math.abs(moved)>=1)body.scrollTop=(Number(body.scrollTop)||0)+moved;
    }catch(_){}
   }
@@ -2083,7 +2083,7 @@
   const answering=session=>!!session.chatBusy||sharers(session).some(s=>s.chatBusy);
   /* What is kept of the conversation, once no answer is being written into it. It stays the array it is, for an answer
      that is being written holds on to it, and a message stays the object it is: an open edit, a question waiting to take
-     its place and the question the panel is scrolled to all hold on to that. */
+     its place and the question the panel is scrolled to all hold on to that. True when the oldest of it went. */
   function trimChat(session){
    const chat=session.data.chat,kept=chat.filter(m=>!m.streaming).slice(-MAX_CHAT);
    for(const m of kept){
@@ -2092,7 +2092,7 @@
     for(const k of Object.keys(m))if(!(k in next))delete m[k];
     Object.assign(m,next);
    }
-   chat.splice(0,chat.length,...kept);
+   const cut=kept.length<chat.length;chat.splice(0,chat.length,...kept);return cut;
   }
   /* What a question went with, kept with it for when it is put right and asked again: its own words where the bubble
      shows more or less than those (`asked`), the words it is about, the page it was asked from, and what a quick question
@@ -2306,8 +2306,8 @@
     }
    }
    // Another answer may be under way in the place of one that was ended: it trims when it is done.
-   if(thread===session.data.chat&&!answering(session))trimChat(session);
-   saveSoon(session,{drawn:'chat'});if(!session.destroyed)keepingSight(session,()=>renderChat(session));
+   const cut=thread===session.data.chat&&!answering(session)&&trimChat(session),show=()=>renderChat(session);
+   saveSoon(session,{drawn:'chat'});if(!session.destroyed){if(cut)keepingSight(session,show);else show();}
    if(again&&!session.destroyed){
     if(!fixing(session))editQuestion(session,was[0],again);
     // Another question is being put right: the words wait in the question box, or over it.
