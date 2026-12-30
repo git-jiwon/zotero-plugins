@@ -2845,6 +2845,7 @@
  "저장된 값을 다시 읽어 열을 새로 그립니다. 네트워크는 쓰지 않습니다.": "Redraws the columns from what is already saved. Nothing is fetched.",
  "저장된 경로: {0} · Zotero에서 첨부파일을 열어 「파일 찾기」로 다시 연결하세요 (PDF 찾기는 해결책이 아닙니다)": "Saved path: {0} · Open the attachment in Zotero and relink it with “Locate File” (Find PDF will not fix this)",
  "저장된 날짜": "Stored date",
+ "저장된 대화와 노트를 읽지 못했습니다. 파일은 Zotero 데이터 폴더의 style-custom-reader에 따로 남겨 둡니다.": "The saved conversation and note could not be read. The file is kept apart in style-custom-reader, in the Zotero data folder.",
  "저장된 메모": "Saved memo",
  "저장된 메모 쓰기": "Keep the saved memo",
  "저장된 메모 아래에 이 편집 내용을 이어 붙입니다": "Adds this edit below the saved memo",

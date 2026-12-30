@@ -788,13 +788,15 @@ test('the cache keeps extracted text for at most N papers, least recently used f
  const times={};io.stat=async p=>({size:10,lastModified:times[p]||1});
  const add=(name,t)=>{for(const k of ['struct','state']){const p=f.folder+name+'.'+k+'.json';io.files.set(p,'{}');times[p]=t;}};
  add('1-AAAAAAAA',5);add('1-BBBBBBBB',9);add('1-GONEGONE',7);
+ // One that could not be read was put aside.
+ for(const name of ['1-AAAAAAAA','1-GONEGONE'])io.files.set(f.folder+name+'.unread-1700000000000.state.json','{}');
  f.Z.Items.getByLibraryAndKey=(lib,key)=>key==='GONEGONE'?false:{id:1};
  await f.service.pruneCache({maxPapers:2});
  const left=[...io.files.keys()].map(p=>p.replace(f.folder,''));
  assert.ok(!left.some(p=>p.startsWith('1-GONEGONE')),'deleted item');
  assert.ok(left.some(p=>p.startsWith('1-ATT')),'the open paper stays');
  assert.ok(left.some(p=>p.startsWith('1-BBBBBBBB')));assert.ok(!left.includes('1-AAAAAAAA.struct.json'),'the least recently used extraction goes');
- assert.ok(left.includes('1-AAAAAAAA.state.json'),'its summary, conversation, translations and listening position stay');
+ for(const name of ['1-AAAAAAAA','1-AAAAAAAA.unread-1700000000000'])assert.ok(left.includes(name+'.state.json'),'its summary, conversation, translations and listening position stay');
  await f.service.pruneCache({maxPapers:2,maxStates:1});
  assert.ok(![...io.files.keys()].includes(f.folder+'1-AAAAAAAA.state.json'),'saved work has its own (much larger) bound, least recently used first');
  assert.ok([...io.files.keys()].includes(f.folder+'1-BBBBBBBB.state.json'));
@@ -5972,7 +5974,7 @@ test('a reader closed before the reloaded file\'s length is known lets the place
  assert.equal(s.data.ex[0].page,4);assert.ok(s.data.ex[0].position);
  // Zotero takes a page out: a new view at once, without its page frame yet. The panel looks once; the tab is closed.
  rewriteFile(f,io);f.core._primaryView={};await f.sync();await settle(20);
- assert.deepEqual(s.placesPending,{pages:10},'not known yet');
+ assert.equal(s.placesPending.pages,10,'not known yet');
  f.stop();await settle(20);
  const saved=JSON.parse(io.files.get(f.folder+'1-ATT.state.json'));
  assert.equal(saved.ex[0].page,null);assert.equal(saved.ex[0].position,null);
@@ -6060,10 +6062,10 @@ test('a deletion looked at while the new view has its page frame but not yet pdf
  assert.ok(save());
  // reload() puts new views in and keeps Zotero's count (ten pages) until the new view reports.
  const w={document:emptyViewDoc().doc},view=frameFirst?{_iframeWindow:w}:{};f.core._primaryView=view;await f.sync();
- assert.deepEqual(s.placesPending,{pages:10});
+ assert.equal(s.placesPending.pages,10);
  // The split's other view sets this view's page frame before this view's pdf.js has run.
  view._iframeWindow=w;await f.sync();
- assert.deepEqual(s.placesPending,{pages:10},'still not known');assert.equal(s.placesGone||0,0);
+ assert.equal(s.placesPending.pages,10,'still not known');assert.equal(s.placesGone||0,0);
  w.PDFViewerApplication={pdfDocument:pdfOf(9)};await f.sync();
  assert.equal(s.placesPending,null);assert.equal(s.placesGone,1,'pages taken out');
  const left=save();if(left&&!left.disabled){f.press(left);await settle(40);}
@@ -8532,6 +8534,227 @@ test('a panel that is closed, or behind another tab, draws what was done in the 
  await look('another');await talk(f,THREE[1]);await look('another');assert.deepEqual(ofThem(g),[['First?','One.']]);
  await look('t2');assert.deepEqual(ofThem(g),[SAID.slice(0,4)]);
  f.stop();
+});
+
+const THOUGHT='A question thought about for a while';
+// Where words are now, in either window: in the conversation, in a question box, on a line over it, or in the box of a question being put right.
+const whereIs=(text,...xs)=>[...(xs[0].sessionOf().data.chat.some(m=>m.content===text)?['said']:[]),...xs.flatMap((x,i)=>{
+ const box=fixCard(x),at=[[inputOf(x).textContent===text,'box'],[(x.sessionOf().queued||[]).some(w=>w.question===text),'line'],[!!box&&box.querySelector('.sc-ra-edit-box').textContent===text,'edit']];
+ return at.filter(([is])=>is).map(([,name])=>'fg'[i]+' '+name);})];
+const askHere=async(x,text)=>{typeText(x,text);x.press(x.byText('Send',askBar(x)));await settle(30);};
+const inPane=(x,id,re)=>[...paneOf(x,id).querySelectorAll('button')].find(b=>re.test(b.getAttribute('aria-label')||b.textContent)&&!b.hidden);
+
+test('what is being read in one window stays as it is through what is done in the other: the newest answer stays open under the next one, and an explanation is drawn again only for another explanation, open as it stood',async()=>{
+ const f=fixture();await f.open();const {g,both}=await openTwice(f),long='A long paragraph of the answer. '.repeat(60);
+ const folded=(x,i)=>[...talkList(x).querySelectorAll('.sc-ra-msg-assistant')][i].getAttribute('data-folded');
+ await talk(f,['Tell me all.',long]);await both();assert.equal(folded(g,0),'false');
+ const hold=later(f);await askHere(f,'And more?');await both();assert.equal(folded(g,0),'false','as it is asked');
+ hold.answer(long);await settle(30);await both();assert.deepEqual([folded(g,0),folded(g,1),folded(f,0)],['false','false','true'],'as it comes; where it was asked, the older one folds');
+ // Folded by the reader, it stays folded.
+ g.press([...talkList(g).querySelectorAll('.sc-ra-fold')][1]);await settle();await talk(f,['Third?','Three.']);await both();assert.deepEqual([folded(g,0),folded(g,1)],['false','true']);
+ const list=()=>[...paneOf(g,'explain').querySelectorAll('.sc-st-ex')],open=()=>list().map(n=>n.querySelector('.sc-st-fold').getAttribute('data-folded')==='false');
+ const explain=async text=>{f.aiReplies.push('A long one. '.repeat(120));doKind(f,popupFor(f,{...M7,text}),'explain');await settle(40);await both();};
+ await explain('First words');await goTab(g,'explain');g.press(list()[0].querySelector('.sc-ra-fold'));await settle();assert.deepEqual(open(),[true]);
+ const card=list()[0];await talk(f,['Fourth?','Four.']);await both();assert.ok(list()[0]===card,'words selected in it stay selected');
+ await explain('Second words');assert.deepEqual(open(),[false,true]);assert.equal(list()[1].querySelector('.sc-ra-fold').getAttribute('aria-expanded'),'true');
+ f.stop();
+});
+
+test('words being dragged over in one window are not drawn again under the pointer for what is done in the other: that waits until the button is let go',async()=>{
+ const f=fixture();await f.open();const {g,both}=await openTwice(f);await talk(f,THREE[0]);await both();
+ const said=()=>talkList(g).querySelector('.sc-ra-msg-assistant .sc-ra-md'),node=said(),fire=type=>node.dispatchEvent(Object.assign(new g.win.Event(type,{bubbles:true,cancelable:true}),{button:0,clientX:900,clientY:300}));
+ fire('pointerdown');await talk(f,THREE[1]);await both();assert.ok(said()===node);assert.deepEqual(ofThem(g),[SAID.slice(0,2)]);
+ fire('mouseup');await both();assert.deepEqual(ofThem(g),[SAID.slice(0,4)]);
+ f.stop();
+});
+
+test('what is typed in the box of a question that goes in the other window stays with the reader: in the question box with the words it is about, or on a line over it, and a question taken up from the line goes back there',async()=>{
+ const gone={
+  deleted:f=>dropIt(f,'Second?'),
+  cleared:async f=>{f.press(f.byText('Clear conversation',f.panel()));await settle(12);},
+  anew:async f=>{f.aiReplies.push('Deux.');typed(f,await putRight(f,'Second?'),'Second, better?');f.press(f.byText('Send',fixCard(f)));await settle(30);}
+ };
+ for(const [name,act] of Object.entries(gone))for(const other of ['','Something else typed']){
+  const f=fixture();await f.open();const {g,both}=await openTwice(f);await talk(f,...THREE);await both();
+  typeText(g,other);typed(g,await putRight(g,'Second?'),THOUGHT);await act(f);await both();
+  assert.equal(fixCard(g),null,name);assert.deepEqual(whereIs(THOUGHT,f,g),[other?'g line':'g box'],name);
+  if(other){assert.match(askBar(g).textContent,/Not sent: A question thought about for a while/);assert.equal(inputOf(g).textContent,other);}
+  f.stop();
+ }
+ // As it was opened, there is nothing of the reader's in it.
+ const f=fixture();await f.open();const {g,both}=await openTwice(f);await talk(f,...THREE);await both();
+ await putRight(g,'Second?');await dropIt(f,'Second?');await both();assert.deepEqual(whereIs('Second?',f,g),[]);
+ // The answer from before brought back there.
+ const hold={};f.aiReplies.push(sse(['Half of ','it.'],{hold}));typed(f,await putRight(f,'Third?'),'Third, better?');f.press(f.byText('Send',fixCard(f)));await settle(30);f.press(chatStop(f));await settle(30);await both();
+ typed(g,await putRight(g,'Third, better?'),THOUGHT);f.press(f.byText(RESTORE,talkList(f)));await settle(20);await both();
+ assert.deepEqual(talked(f),['First?','One.','Third?','Three.']);assert.deepEqual(whereIs(THOUGHT,f,g),['g box']);typeText(g,'');
+ // A question of the other conversation waits on a line, and goes as what it was.
+ f.press(paperOnly(f));await settle();await talk(f,['In general?','Generally.']);f.press(paperOnly(f));await settle();await both();
+ typed(g,await putRight(g,'In general?'),THOUGHT);await dropIt(f,'In general?');await both();assert.deepEqual(whereIs(THOUGHT,f,g),['g line']);
+ f.aiReplies.push('Thought through.');g.press(g.byText('Send now',askBar(g)));await settle(30);await both();
+ assert.deepEqual(f.sessionOf().data.chat.slice(-2).map(m=>m.mode+' '+m.content),['general '+THOUGHT,'general Thought through.']);
+ f.stop();
+ // About words of the paper: they stand over the question box again.
+ const p=fixture();await p.open();const two=await openTwice(p),h=two.g,said=PC.quickPrompt('passage',I18N.t).question;
+ p.aiReplies.push('It is the headline result.');doKind(p,popupFor(p),'ask');await settle();
+ const box=cardOf(p).querySelector('.sc-ra-input');box.textContent=said;box.dispatchEvent(new p.win.Event('input',{bubbles:true}));p.press(cardOf(p).querySelector('.sc-ra-send'));await settle(40);
+ p.press([...cardOf(p).querySelectorAll('button')].find(b=>/conversation/i.test(b.title)));await settle(20);await two.both();
+ const asked=[...talkList(h).querySelectorAll('.sc-ra-msg-user .sc-ra-md')].at(-1).textContent;assert.match(asked,/80 percent activity”/);
+ typed(h,await putRight(h,asked),THOUGHT);await dropIt(p,asked);await two.both();
+ assert.deepEqual(whereIs(THOUGHT,p,h),['g box']);assert.match(askBar(h).querySelector('.sc-ra-quote').textContent,/80 percent activity/);assert.equal(askBar(h).querySelector('.sc-ra-quote').hidden,false);
+ p.stop();
+});
+
+test('a waiting question taken up with its pencil goes back to its line when the one it was to replace is deleted in the other window, and is sent when the reader says so',async()=>{
+ for(const changed of [false,true]){
+  const f=fixture();await f.open();const {g,both}=await openTwice(f);await talk(f,...THREE);await both();
+  const own=later(f);await askHere(g,'Own?');typed(g,await putRight(g,'Second?'),THOUGHT);g.press(g.byText('Send',fixCard(g)));await settle(20);assert.deepEqual(whereIs(THOUGHT,f,g),['g line']);
+  const words=changed?THOUGHT+', and more':THOUGHT,box=await putRight(g,'Second?');assert.equal(box.textContent,THOUGHT);if(changed)typed(g,box,words);
+  await both();await dropIt(f,'Second?');await both();own.answer('Owned.');await settle(30);await both();
+  assert.deepEqual(whereIs(words,f,g),['g line']);assert.match(askBar(g).textContent,/Not sent: A question thought about/);
+  f.aiReplies.push('Thought through.');g.press(g.byText('Send now',askBar(g)));await settle(30);assert.deepEqual(talked(f).slice(-2),[words,'Thought through.']);
+  f.stop();
+ }
+});
+
+test('a question whose request fails while it is put right in the other window stays, with what went wrong under it, and so do the words typed there',async()=>{
+ const f=fixture();await f.open();const {g,both}=await openTwice(f);await talk(f,THREE[0]);
+ const hold=later(f);await askHere(f,'Second?');await both();typed(g,await putRight(g,'Second?'),THOUGHT);
+ hold.fail();await settle(30);await both();
+ assert.deepEqual(whereIs(THOUGHT,f,g),['g edit']);assert.equal(inputOf(f).textContent,'');assert.deepEqual(talked(f),['First?','One.','Second?','']);
+ f.aiReplies.push('Two.');g.press(g.byText('Send',fixCard(g)));await settle(30);assert.deepEqual(talked(f),['First?','One.',THOUGHT,'Two.']);
+ f.stop();
+});
+
+test('a question that one window is asking, put right in the other while that one answers, keeps its place until the corrected one goes, and its old words come back nowhere',async()=>{
+ for(const sent of [true,false]){
+  const f=fixture();await f.open();const {g,both}=await openTwice(f);await talk(f,THREE[0]);await both();
+  later(f);await askHere(f,'Second?');const own=later(f);await askHere(g,'Own?');await both();
+  typed(g,await putRight(g,'Second?'),'Second, better?');g.press(g.byText('Send',fixCard(g)));await settle(30);await both();
+  assert.equal(inputOf(f).textContent,'');assert.deepEqual(whereIs('Second?',f,g),['said']);assert.equal(f.sessionOf().chatBusy,false);
+  if(!sent){g.press(askBar(g).querySelector('.sc-ra-queued .sc-ra-icon'));await settle();}else f.aiReplies.push('Deux.');
+  own.answer('Owned.');await settle(40);await both();
+  assert.deepEqual(talked(f),sent?['First?','One.','Second, better?','Deux.','Own?','Owned.']:['First?','One.','Second?','','Own?','Owned.']);
+  f.stop();
+ }
+});
+
+test('an answer that comes in a tab that is not in front goes into its own bubble, also after something was done in the other window',async()=>{
+ const f=fixture();await f.open();const {g,both}=await openTwice(f);await talk(f,...THREE);await both();
+ const look=async()=>{f.service.sync(g.reader._window,[g.reader],'another');await settle(4);};
+ let feed=null,end=null;
+ f.aiReplies.push(options=>{
+  const heard=[],xhr={readyState:3,responseText:'',getResponseHeader:()=>'text/event-stream',addEventListener:(name,fn)=>{if(name==='progress')heard.push(fn);}};options.requestObserver(xhr);
+  feed=text=>{xhr.responseText+='data: '+JSON.stringify({choices:[{delta:{content:text}}]})+'\n\n';for(const fn of heard)fn();};feed('Start ');
+  return new Promise(done=>{end=()=>{xhr.responseText+='data: [DONE]\n\n';done({status:200,responseText:xhr.responseText,getResponseHeader:()=>'text/event-stream'});};});
+ });
+ await askHere(g,'Long?');await look();const list=talkList(g),real=list.replaceChildren.bind(list);let whole=0;list.replaceChildren=(...a)=>{whole++;return real(...a);};
+ const pieces=async n=>{whole=0;for(let i=0;i<n;i++){feed('word ');await wait(100);await look();}return whole;};
+ assert.equal(await pieces(3),0);f.press(paperOnly(f));await settle(10);assert.equal(await pieces(4),1,'drawn whole once, for what was changed there');
+ end();await settle(30);await both();assert.deepEqual(ofThem(g)[0].slice(-2),['Long?','Start '+'word '.repeat(7).trim()]);f.stop();
+});
+
+test('a note just written in one window is not taken back by what is pressed or dropped in the other before its next look',async()=>{
+ const box=x=>paneOf(x,'note').querySelector('.sc-st-note'),write=(x,text)=>{box(x).textContent=text;for(const type of ['input','blur'])box(x).dispatchEvent(new x.win.Event(type,{bubbles:true}));};
+ const presses={saved:g=>g.press(inPane(g,'note',/Zotero note/)),'highlights added':g=>g.press(inPane(g,'note',/highlights/i)),
+  dropped:g=>box(g).dispatchEvent(Object.assign(new g.win.Event('drop',{bubbles:true,cancelable:true}),{dataTransfer:{getData:()=>' And a dropped word.'}}))};
+ for(const [name,press] of Object.entries(presses)){
+  const f=fixture();withAnnotations(f,[mark('H1','highlight','A marked sentence.','','#ffd400',1,100,'2026-01-01 00:00:00')]);
+  await f.open();const {g,both}=await openTwice(f);await goTab(f,'note');await goTab(g,'note');
+  write(g,'Old words.');await both();write(f,'Old words. And a page of new ones.');press(g);await wait(560);await settle(20);await both();
+  for(const text of [f.sessionOf().data.note.text,box(f).textContent,box(g).textContent])assert.match(text,/^Old words\. And a page of new ones\./,name);
+  if(name==='saved')assert.match(f.notes.at(-1).html,/And a page of new ones/);else assert.match(box(f).textContent,name==='dropped'?/And a dropped word\.$/:/A marked sentence\./);
+  f.stop();
+ }
+});
+
+test('one kept explanation gone on with in two windows is kept as two, each with what was asked there',async()=>{
+ const f=fixture();await f.open();const {g,both}=await openTwice(f);
+ f.aiReplies.push('It is the headline result.');doKind(f,popupFor(f),'explain');await settle(40);await both();await goTab(g,'explain');g.press(inPane(g,'explain',/^Ask a follow-up$/));await settle(20);
+ const go=async(x,q,a)=>{const box=cardOf(x).querySelector('.sc-ra-input');box.textContent=q;box.dispatchEvent(new x.win.Event('input',{bubbles:true}));f.aiReplies.push(a);x.press(cardOf(x).querySelector('.sc-ra-send'));await settle(60);await wait(3);};
+ await go(f,'More of it?','More there.');await both();await go(g,'Why so?','For this reason.');await go(g,'And then?','That is all.');await both();
+ assert.deepEqual(f.sessionOf().data.ex.map(r=>r.thread.filter(m=>m.role==='assistant').map(m=>m.content)),[['It is the headline result.','For this reason.','That is all.'],['It is the headline result.','More there.']]);
+ assert.equal(new Set(f.sessionOf().data.ex.map(r=>r.id)).size,2);f.stop();
+});
+
+test('words put right by hand in one window while the other makes them anew stand when the new ones come: the summary, also one of an earlier version, and the three lines',async()=>{
+ const summary=x=>x.panel().querySelector('.sc-ra-summary'),lines=x=>x.panel().querySelector('[data-brief="tldr"]');
+ const by=(root,re)=>[...root.querySelectorAll('button')].find(b=>re.test(b.getAttribute('aria-label')||b.textContent)&&!b.hidden);
+ for(const [card,first,next,own] of [[summary,'## Summary\nThe first words.','## Summary\nOther words.','My own words.'],[lines,'1. One.\n2. Two.\n3. Three.','1. Eins.\n2. Zwei.\n3. Drei.','1. My own words.\n2. Two.\n3. Three.']]){
+  const f=fixture();await f.open();const {g,both}=await openTwice(f);
+  f.aiReplies.push(first);f.press(by(card(f),/^Make/));await settle(60);await both();
+  const hold=later(f);g.press(by(card(g),/^(Regenerate|Redo|Make .* again)/));await settle(40);await both();
+  f.press(by(card(f),/^Edit/));await settle();typed(f,card(f).querySelector('.sc-ra-edit-box'),own);f.press(f.byText('Save',card(f)));await settle();
+  hold.answer(next);await settle(60);await both();for(const x of [f,g]){assert.match(card(x).textContent,/My own words\./);assert.doesNotMatch(card(x).textContent,/Other|Zwei/);}
+  // Asked for after that, they are made anew.
+  f.aiReplies.push(next);for(let i=0;i<2;i++){g.press(by(card(g),/^(Regenerate|Redo|Make .* again)/));await settle(40);}await both();assert.match(card(f).textContent,/Other|Zwei/);
+  f.stop();
+ }
+ const f=fixture();await f.open();const {g,both}=await openTwice(f);f.aiReplies.push('## Summary\nThe first words.');f.press(by(summary(f),/^Make/));await settle(40);
+ // As an earlier version kept it: under the model and the language alone.
+ const all=f.sessionOf().data.summary,[key]=Object.keys(all),entry=all[key];delete all[key];delete entry.rev;all[key.split('|').slice(0,2).join('|')]=entry;await both();
+ f.press(by(summary(f),/^Edit/));await settle();typed(f,summary(f).querySelector('.sc-ra-edit-box'),'My own words.');
+ f.aiReplies.push('## Summary\nOther words.');g.press(by(summary(g),/^Regenerate/));await settle(40);await both();assert.match(summary(g).textContent,/Other words/);
+ f.press(f.byText('Save',summary(f)));await settle();await both();for(const x of [f,g])assert.match(summary(x).textContent,/My own words\./);
+ f.stop();
+});
+
+test('자동 하이라이트 지우기 in one window while the other draws: every highlight left can still be taken back',async()=>{
+ const f=fixture({structured:longPaper()}),{store}=withAnnotations(f);await f.open();const {g,both}=await openTwice(f);await goTab(f,'marks');await goTab(g,'marks');
+ const draw=async reply=>{f.aiReplies.push(reply);f.press(inPane(f,'marks',/^Highlight key sentences/));await settle(80);await both();};
+ await draw('1 method');
+ const save=f.Z.Annotations.saveFromJSON;let n=0,go=null;f.Z.Annotations.saveFromJSON=async(...a)=>{if(++n===2)await new Promise(done=>{go=done;});return save(...a);};
+ await draw('2 method\n4 method\n5 result');assert.equal(store.length,2,'the third is being written');
+ for(let i=0;i<2;i++){g.press(inPane(g,'marks',/clear/i));await settle(20);}
+ go();await settle(80);await both();
+ const left=()=>store.filter(a=>!a.deleted).map(a=>a.key);assert.equal(left().length,2);assert.deepEqual(Object.keys(f.sessionOf().data.hl.keys),left());
+ for(let i=0;i<2;i++){g.press(inPane(g,'marks',/clear/i));await settle(40);}assert.deepEqual(left(),[]);f.stop();
+});
+
+test('a quiz made in one window starts in the other with its hints closed',async()=>{
+ const f=fixture({structured:longPaper()});await f.open();const {g,both}=await openTwice(f);await goTab(f,'quiz');await goTab(g,'quiz');
+ const quiz=n=>JSON.stringify({questions:[1,2].map(i=>({q:'What '+n+'-'+i+'?',choices:['a','b','c','d'],answer:0,why:'Because.',hint:'Hint '+n+'-'+i}))}),make=async n=>{f.aiReplies.push(quiz(n));f.press(inPane(f,'quiz',/quiz/i));await settle(60);await both();};
+ await make(1);g.press(inPane(g,'quiz',/hint/i));await settle();assert.match(paneOf(g,'quiz').textContent,/Hint 1-1/);
+ await make(2);assert.match(paneOf(g,'quiz').textContent,/What 2-1/);assert.doesNotMatch(paneOf(g,'quiz').textContent,/Hint 2-1/);f.stop();
+});
+
+test('pages taken out in one window: what is made there on the new file stays when the other window, which showed the old one, has its file read again; what that one has open is of the old file',async()=>{
+ const f=fixture();await f.open();const {g,both}=await openTwice(f);await talk(f,THREE[0]);await both();
+ const reload=async(x,pages)=>{const core=x.reader._internalReader;core._state.primaryViewStats.pagesCount=pages;core._primaryView={_iframeWindow:{document:emptyViewDoc().doc}};await both();await both();};
+ await reload(f,9);await talk(f,['On the new file?','Yes, p. 4.']);
+ await reload(g,9);assert.deepEqual([f,g].map(x=>x.sessionOf().placesGone||0),[1,1]);assert.deepEqual(f.sessionOf().data.chat.map(m=>!!m.prior),[true,true,false,false]);
+ // Taken out in this one too: then it is of the file before as well.
+ await reload(g,8);assert.deepEqual(f.sessionOf().data.chat.map(m=>!!m.prior),[true,true,true,true]);await talk(g,['On the newest?','Yes, p. 3.']);
+ f.stop();await settle(30);const h=fixture({io:f.fileIO});await h.open();await settle(20);assert.deepEqual(talked(h),['On the newest?','Yes, p. 3.']);h.stop();
+});
+
+test('a question asked in a window that is closed while it still waits for the file’s size is in the file',async()=>{
+ const f=fixture();await f.open();await talk(f,THREE[0]);await wait(900);
+ const stat=f.fileIO.stat;let go=null;const slow=new Promise(done=>{go=done;});f.fileIO.stat=async p=>{if(!/\.json/.test(String(p)))await slow;return stat(p);};
+ const {g,leave}=await openTwice(f);assert.ok(!g.sessionOf().loaded);later(f);await askHere(g,'Asked early?');
+ await leave(g);go();await settle(20);f.stop();await settle(30);assert.ok(inTheFile(f).includes('Asked early?'));
+});
+
+test('a paper’s saved work that cannot be read is not written over: tried again when another program has the file for a moment, and else put aside whole at the next save, which the panel says',async()=>{
+ const FAIL=/could not be read/,file=f=>f.folder+'1-ATT.state.json',aside=f=>[...f.fileIO.files].filter(([k])=>/1-ATT\.unread-\d+\.state\.json$/.test(k)).map(([,v])=>v);
+ const saved=async()=>{const f=fixture();await f.open();await talk(f,...THREE);f.stop();await settle(12);return f.fileIO.files;};
+ const files=await saved();
+ for(const [name,held,moves] of [['for a moment',1,true],['all along',99,true],['and cannot be moved',99,false]]){
+  const io=memoryIO();for(const [k,v] of files)io.files.set(k,v);
+  const read=io.readUTF8;let tries=0;io.readUTF8=async p=>{if(/\.state\.json$/.test(p)&&tries++<held)throw Error('the file is held by another program');return read(p);};
+  io.move=async(from,to)=>{if(!moves)throw Error('held');io.files.set(to,io.files.get(from));io.files.delete(from);};
+  const f=fixture({io});f.Z.Promise={delay:async()=>{}};await f.open();await settle(20);const was=io.files.get(file(f));
+  assert.equal(f.sessionOf().loaded,true,name);assert.equal(tries,held===1?2:3,name);
+  if(held===1){assert.deepEqual(talked(f),SAID);assert.doesNotMatch(f.panel().textContent,FAIL);f.stop();continue;}
+  assert.deepEqual(talked(f),[]);for(const at of ['.sc-ra-status','.sc-ra-askbar > .sc-ra-note'])assert.match(f.panel().querySelector(at).textContent,FAIL,at);assert.deepEqual(aside(f),[],'nothing is done to it before there is something to save');
+  await talk(f,['New?','Yes.']);await wait(900);f.stop();await settle(12);
+  if(moves){assert.deepEqual(aside(f),[was]);assert.deepEqual(inTheFile(f),['New?','Yes.']);}
+  else{assert.equal(io.files.get(file(f)),was,'left as it is');assert.deepEqual(aside(f),[]);}
+ }
+ // Damaged, it is not text of ours at all. What was put aside before stays beside it.
+ const io=memoryIO();for(const [k,v] of files)io.files.set(k,v);io.move=async(from,to)=>{io.files.set(to,io.files.get(from));io.files.delete(from);};
+ const f=fixture({io});f.Z.Promise={delay:async()=>{}};const cut='{"v":1,"chat":[{"role":"us';io.files.set(f.folder+'1-ATT.unread-1700000000000.state.json','before');io.files.set(file(f),cut);await f.open();await settle(20);await talk(f,['New?','Yes.'],['And?','Also.']);f.stop();await settle(12);
+ assert.deepEqual(aside(f),['before',cut]);assert.deepEqual(inTheFile(f),['New?','Yes.','And?','Also.']);
 });
 
 test('a tab closed while its work is being written writes it once more: that write may still fail',async()=>{

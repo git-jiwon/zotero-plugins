@@ -146,7 +146,7 @@ Use ONLY what is supplied. No heading, no preamble.`;
   const citeData=session=>{const d=session.data||(session.data={});return d.cite&&typeof d.cite==='object'&&!Array.isArray(d.cite)?d.cite:(d.cite={});};
   const entryOf=(session,ref)=>{const e=ref&&citeData(session)[ref.id];return e&&typeof e==='object'?e:{};};
   const pinsOf=session=>{const d=session.data||(session.data={});return Array.isArray(d.pins)?d.pins:(d.pins=[]);};
-  const save=(session,id,patch)=>{const data=citeData(session);data[id]={...(data[id]||{}),...patch};call('saveSoon',session);};
+  const save=(session,id,patch)=>{const data=citeData(session);data[id]={...(data[id]||{}),...patch};call('saveSoon',session,{drawn:'cites'});};
   // The 인용 카드 tab listens (watch) and so does the card: what changed for which reference.
   function notify(session,id,what){
    const S=stateOf(session);
@@ -474,7 +474,7 @@ Use ONLY what is supplied. No heading, no preamble.`;
    await loaded(session);
    const list=pinsOf(session),pinned=list.includes(ref.id);
    session.data.pins=pinned?list.filter(id=>id!==ref.id):[...list,ref.id].slice(-PINS_MAX);
-   call('saveSoon',session);
+   call('saveSoon',session,{drawn:'cites'});
    notify(session,ref.id,'pin');
   }
   async function addToLibrary(session,ref,work,doi){

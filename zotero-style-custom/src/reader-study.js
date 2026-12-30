@@ -95,16 +95,17 @@
    }catch(error){log(error);}
    if(Number.isInteger(row.pageIndex))jumpWithReturn(session,row.pageIndex+1);
   }
-  /* Text that may be long: folded to a few lines with a button that unfolds it. */
-  function foldable(session,parent,render,length){
+  /* Text that may be long: folded to a few lines with a button that unfolds it. The list keeps which of them (`key`) stand
+     open, in `open`, for when it is drawn again. */
+  function foldable(session,parent,render,length,open,key){
    const doc=session.doc,box=el(doc,'div',{'class':'sc-st-fold'},parent);render(box);
    if(length<=FOLD_AT)return box;
-   box.setAttribute('data-folded','true');
-   const b=button(session,parent,{label:'더 보기',cls:'sc-ra-link sc-ra-fold',mark:'view',onClick:()=>{
-    const next=box.getAttribute('data-folded')!=='true';box.setAttribute('data-folded',String(next));
-    const text=b.querySelector('.sc-ra-btn-text');if(text)text.textContent=t(next?'더 보기':'줄여 보기');b.setAttribute('aria-label',t(next?'더 보기':'줄여 보기'));b.setAttribute('aria-expanded',String(!next));
-   }});
-   b.setAttribute('aria-expanded','false');
+   const b=button(session,parent,{label:'더 보기',cls:'sc-ra-link sc-ra-fold',mark:'view',onClick:()=>{if(!open.delete(key))open.add(key);paint();}});
+   const paint=()=>{
+    const on=open.has(key),word=t(on?'줄여 보기':'더 보기'),text=b.querySelector('.sc-ra-btn-text');
+    box.setAttribute('data-folded',String(!on));if(text)text.textContent=word;b.setAttribute('aria-label',word);b.setAttribute('aria-expanded',String(on));
+   };
+   paint();
    return box;
   }
   const emptyLine=(session,parent,text)=>el(session.doc,'p',{'class':'sc-ra-muted sc-st-empty',text},parent);
@@ -235,14 +236,17 @@
      const cat=PS.categoryOf(pick.cat),key=newKey();if(!key)throw own('이 Zotero에서는 주석을 만들 수 없습니다.');
      const comment=t(cat.label)+' · '+t('자동 하이라이트');
      // Written down before it is drawn: when the reader is closed meanwhile, it can still be taken back on the next opening.
-     keys[key]={cat:cat.id,comment,at:Date.now()};saveSoon(session,{drawn:''});
+     const mine={cat:cat.id,comment,at:Date.now()};
+     keys[key]=mine;saveSoon(session,{drawn:''});
      try{await api.saveFromJSON(attachment,{key,type:'highlight',color:cat.color,comment,text,pageLabel:pageLabelOf(session,place.pageIndex),sortIndex:place.sortIndex,position:{pageIndex:place.pageIndex,rects:place.rects}});}
      catch(error){delete keys[key];saveSoon(session,{drawn:''});throw error;}
+     // 지우기 in another reader of the paper found nothing of it yet and struck it off: it is there now, to be taken back by the next.
+     if(!keys[key]){keys[key]=mine;saveSoon(session,{drawn:''});}
      have.add(place.pageIndex+'|'+text);made++;counts[cat.id]=(counts[cat.id]||0)+1;
      if(made%4===0)autoSay(session,T('하이라이트를 표시하는 중… {0}/{1}',made,picks.length));
     }
     session.data.hl.last={at:Date.now(),made,by:answeredBy()||undefined,model:frozen.model,truncated:input.truncated||undefined};
-    saveSoon(session);
+    saveSoon(session,{drawn:'marks'});
     const parts=PS.CATEGORIES.filter(c=>counts[c.id]).map(c=>t(c.label)+' '+counts[c.id]).join(' · ');
     autoSay(session,(made?T('하이라이트 {0}개를 표시했습니다.',made)+(parts?' ('+parts+')':''):t('새로 표시한 문장이 없습니다.'))+(skipped?' '+T('이미 표시돼 있거나 위치를 알 수 없는 {0}개는 건너뛰었습니다.',skipped):'')+(input.truncated?' '+t('긴 논문이라 일부 문장만 보냈습니다.'):'')+(token.cancelled?' '+t('중간에 중지했습니다.'):''));
    }catch(error){
@@ -276,9 +280,9 @@
      await item.eraseTx();delete keys[key];removed++;
     }
     if(!Object.keys(keys).length&&session.data.hl)delete session.data.hl.last;
-    saveSoon(session);
+    saveSoon(session,{drawn:'marks'});
     autoSay(session,T('자동 하이라이트 {0}개를 지웠습니다.',removed)+(kept?' '+T('코멘트를 고쳤거나 지울 수 없는 {0}개는 남겼습니다.',kept):''));
-   }catch(error){log(error);saveSoon(session);autoSay(session,describe(error),true);}
+   }catch(error){log(error);saveSoon(session,{drawn:'marks'});autoSay(session,describe(error),true);}
    ui.busy=false;
    if(!session.destroyed){paintAuto(session);renderMarks(session);}
   }
@@ -400,7 +404,7 @@
   const explanations=session=>Array.isArray(session.data.ex)?session.data.ex:(session.data.ex=[]);
   const KIND_LABEL={explain:'설명',infographic:'인포그래픽',translate:'번역',ask:'질문',region:'영역 설명',figure:'그림 설명',dict:'사전'};
   function buildExplain(session,pane){
-   const doc=session.doc,ui=state(session).explain={query:'',kind:'all',limit:20,armed:null};
+   const doc=session.doc,ui=state(session).explain={query:'',kind:'all',limit:20,armed:null,open:new Set()};
    const c=card(session,pane,{title:'설명',cls:'sc-st-listcard',main:true});ui.title=c.title;
    button(session,c.actions,{title:'Markdown으로 복사',iconName:'copy',cls:'sc-ra-icon',mark:'view',onClick:()=>{const rows=shownExplanations(session);return rows.length?copyText(session,PS.explanationsMarkdown(rows,{title:paperTitle(session),region:t('고른 영역')})):say(session,t('복사할 설명이 없습니다.'));}});
    ui.clear=button(session,c.actions,{title:'설명 모두 지우기',iconName:'trash',cls:'sc-ra-icon',mark:'cache',onClick:()=>clearExplanations(session)});
@@ -432,7 +436,7 @@
     button(session,actions,{title:'하위 노트로 저장',iconName:'noteAdd',cls:'sc-ra-icon',mark:'note',onClick:()=>toNote(session,{heading:t(KIND_LABEL[record.kind]||'설명'),question:record.text?'“'+clean(record.text).slice(0,400)+'”':record.label?(record.page?T('{0}쪽의 {1}',record.page,record.label):record.label):record.page?T('{0}쪽에서 고른 영역',record.page):t('고른 영역'),text:PS.threadText(record.thread),by:last&&last.by,model:last&&(last.source||last.model),
      // An infographic's note has its picture.
      graphic:(answers.filter(m=>m.graphic).pop()||{}).graphic||null,page:record.page||0})});
-    button(session,actions,{title:'이 설명 지우기',iconName:'close',cls:'sc-ra-icon',mark:'cache',onClick:()=>{session.data.ex=explanations(session).filter(r=>r.id!==record.id);saveSoon(session);renderExplain(session);}});
+    button(session,actions,{title:'이 설명 지우기',iconName:'close',cls:'sc-ra-icon',mark:'cache',onClick:()=>{session.data.ex=explanations(session).filter(r=>r.id!==record.id);saveSoon(session,{drawn:'ex'});renderExplain(session);}});
     if(record.text)el(doc,'blockquote',{'class':'sc-st-quote-text',text:clean(record.text).slice(0,600)+(record.text.length>600?'…':'')},item);
     else if(record.label)el(doc,'blockquote',{'class':'sc-st-quote-text',text:record.label},item);
     const length=(record.thread||[]).reduce((n,m)=>n+String(m.content||'').length,0);
@@ -442,7 +446,7 @@
       const body=el(doc,'div',{'class':'sc-ra-md'},box);
       if(m.kind==='translation')body.textContent=m.content;else renderMarkdown(doc,body,m.content,{pages:pageCount(session.reader),onPage:page=>goToPage(session,page)});
      }
-    },length);
+    },length,ui.open,record.id);
     const who=last?(last.kind==='translation'?(last.source?T('번역기: {0}',last.source):''):whoOf(last)):'';
     el(doc,'p',{'class':'sc-ra-note',text:[who,dayOf(record.at)].filter(Boolean).join(' · ')},item);
    }
@@ -454,11 +458,14 @@
    const ui=state(session).explain;if(!ui||!explanations(session).length)return;
    if(!ui.armed){ui.armed=later(session,()=>{ui.armed=null;},7000)||true;say(session,T('한 번 더 누르면 보관한 설명 {0}개를 모두 지웁니다.',explanations(session).length));return;}
    cancel(session,ui.armed===true?null:ui.armed);ui.armed=null;
-   session.data.ex=[];saveSoon(session);renderExplain(session);say(session,t('설명을 모두 지웠습니다.'));
+   session.data.ex=[];saveSoon(session,{drawn:'ex'});renderExplain(session);say(session,t('설명을 모두 지웠습니다.'));
   }
   /* Called by the answer card when an answer has landed: the card's thread as one record, the newest first. */
   function keepExplanation(session,card){
    if(!card||card.kind==='comment')return null;
+   // Gone on with in another reader of the paper since this card took it up (`recordAt`): that one stays, and this thread is a record beside it.
+   const kept=card.recordId&&explanations(session).find(r=>r.id===card.recordId);
+   if(kept&&card.recordAt&&kept.at!==card.recordAt)card.recordId=null;
    const id=card.recordId||(card.recordId=newId());
    const record=PS.explanationOf({id,kind:card.kind,passage:card.passage,image:card.image,figure:card.figure,thread:card.thread,at:Date.now()});
    if(!record)return null;
@@ -467,7 +474,7 @@
    // A card whose place a reload took (placeGone) does not get the old place back from the record.
    if(before){if(!record.text&&before.text)record.text=before.text;if(!record.page)record.page=before.page;if(!record.position&&!card.placeGone)record.position=before.position;
     if(!record.label&&before.label)record.label=before.label;if(!record.figureKind&&before.figureKind)record.figureKind=before.figureKind;}
-   session.data.ex=PS.keepExplanation(explanations(session),record);saveSoon(session);
+   session.data.ex=PS.keepExplanation(explanations(session),record);card.recordAt=record.at;saveSoon(session,{drawn:'ex'});
    if(state(session).explain)renderExplain(session);
    return record;
   }
@@ -545,9 +552,9 @@
      el(doc,'strong',{'class':'sc-st-cite-title',text:work.title},main);
      el(doc,'p',{'class':'sc-st-cite-meta',text:[PS.authorLine(work.authors,{more:n=>T('외 {0}명',n)}),work.year,work.venue,work.cited!==null&&work.cited!==undefined?T('피인용 {0}',work.cited):''].filter(Boolean).join(' · ')},main);
     }else el(doc,'p',{'class':'sc-st-cite-raw',text:ref.text},main);
-    const pin=button(session,head,{title:pinned?'고정 해제':'고정하기',iconName:'pin',cls:'sc-ra-icon sc-st-pin',mark:'cache',onClick:()=>{const list=pinsOf(session);session.data.pins=pinned?list.filter(id=>id!==ref.id):[...list,ref.id].slice(-200);saveSoon(session);renderCites(session);try{sc&&sc.refresh&&sc.refresh(session);}catch(error){log(error);}}});
+    const pin=button(session,head,{title:pinned?'고정 해제':'고정하기',iconName:'pin',cls:'sc-ra-icon sc-st-pin',mark:'cache',onClick:()=>{const list=pinsOf(session);session.data.pins=pinned?list.filter(id=>id!==ref.id):[...list,ref.id].slice(-200);saveSoon(session,{drawn:'cites'});renderCites(session);try{sc&&sc.refresh&&sc.refresh(session);}catch(error){log(error);}}});
     pin.setAttribute('aria-pressed',String(pinned));
-    if(work&&work.abstract)foldable(session,item,box=>{el(doc,'p',{'class':'sc-st-abstract',text:work.abstract},box);},work.abstract.length+400);
+    if(work&&work.abstract)foldable(session,item,box=>{el(doc,'p',{'class':'sc-st-abstract',text:work.abstract},box);},work.abstract.length+400,ui.open,ref.id);
     const foot=el(doc,'div',{'class':'sc-ref-foot'},item);
     const pages=Array.isArray(ref.citedPages)?ref.citedPages:[];
     if(pages.length){
@@ -622,6 +629,7 @@
    const plain=(event,data)=>{
     const text=data&&typeof data.getData==='function'?String(data.getData('text/plain')||''):'';
     event.preventDefault();if(!text)return;
+    followNote(session);
     let done=false;try{done=!!doc.execCommand('insertText',false,text);}catch(_){}
     if(!done)ui.input.appendChild(doc.createTextNode(text));
     noteChanged(session);
@@ -635,6 +643,7 @@
    ui.save=button(session,row,{label:'Zotero 노트로 저장',iconName:'noteAdd',cls:'sc-ra-primary',mark:'note',onClick:()=>saveNote(session)});
    button(session,row,{label:'하이라이트 붙이기',title:'이 PDF의 하이라이트를 노트 끝에 붙입니다',iconName:'highlight',cls:'sc-ra-secondary',mark:'cache',onClick:()=>{
     const rows=PS.sortMarks(marksOf(session).filter(r=>TEXT_MARKS.includes(r.type)),'doc');if(!rows.length){say(session,t('붙일 하이라이트가 없습니다.'));return;}
+    followNote(session);
     const now=noteText(session).replace(/\s+$/,'');setNoteText(session,(now?now+'\n\n':'')+PS.marksList(rows,{label:labelOfMark}));noteChanged(session,{now:true});
    }});
    ui.line=el(doc,'p',{'class':'sc-ra-note',role:'status','aria-live':'polite'},c.root);
@@ -675,7 +684,7 @@
   /* The draft as a child note of the paper. The same note is written again only while it still holds exactly
      what was written last time: a note the reader has since edited in Zotero is theirs, and a new one is made. */
   async function saveNote(session){
-   noteChanged(session,{now:true});
+   followNote(session);noteChanged(session,{now:true});
    const data=noteData(session),text=String(data.text||'');
    if(!clean(text)){say(session,t('노트가 비어 있습니다.'));return;}
    const item=itemOf(session.reader),library=runtime.libraryService;
@@ -727,7 +736,7 @@
     const questions=PS.parseQuiz(reply,{count,shuffle:shuffled});
     if(!questions.length)throw own('AI의 답에서 문제를 읽지 못했습니다. 다시 만들어 보세요.');
     session.data.quiz={questions,picked:[],at:Date.now(),prior:old()||undefined,level,language:frozen.language,by:answeredBy()||undefined,model:frozen.model,truncated:input.truncated||undefined};
-    ui.at=0;ui.hint=false;ui.line=questions.length<count?T('{0}문제만 만들어졌습니다.',questions.length):'';saveSoon(session);
+    ui.at=0;ui.hint=false;ui.line=questions.length<count?T('{0}문제만 만들어졌습니다.',questions.length):'';saveSoon(session,{drawn:'quiz'});
    }catch(error){
     if(isCancel(error,token))ui.line=t('중지했습니다.');else{log(error);ui.line=describe(error);ui.error=true;}
    }
@@ -759,7 +768,7 @@
     const c=group(el(doc,'section',{'class':'sc-ra-card sc-st-result','aria-label':t('퀴즈 결과')},ui.body));
     el(doc,'strong',{'class':'sc-st-score',text:T('{0}문제 중 {1}문제 정답 · {2}%',score.total,score.right,score.percent)},c);
     const row=el(doc,'div',{'class':'sc-ra-row sc-ra-wrap'},c);
-    button(session,row,{label:'다시 풀기',iconName:'refresh',cls:'sc-ra-secondary',mark:'cache',onClick:()=>{quiz.picked=[];ui.at=0;ui.hint=false;saveSoon(session);renderQuiz(session);}});
+    button(session,row,{label:'다시 풀기',iconName:'refresh',cls:'sc-ra-secondary',mark:'cache',onClick:()=>{quiz.picked=[];ui.at=0;ui.hint=false;saveSoon(session,{drawn:'quiz'});renderQuiz(session);}});
     button(session,row,{label:'결과 복사',iconName:'copy',cls:'sc-ra-secondary',mark:'view',onClick:()=>copyText(session,quiz.questions.map((q,i)=>(i+1)+'. '+q.q+'\n'+q.choices.map((ch,j)=>'   '+(j===q.answer?'✓':j===picked[i]?'✗':'·')+' '+ch).join('\n')+(q.why?'\n   '+q.why:'')).join('\n\n'))});
     quiz.questions.forEach((q,i)=>questionCard(session,ui.body,quiz,i,{review:true}));
    }else questionCard(session,ui.body,quiz,at,{review:false});
@@ -780,7 +789,7 @@
     el(doc,'span',{'class':'sc-st-choice-mark',text:answered?(j===q.answer?'✓':j===picked?'✗':String.fromCharCode(65+j)):String.fromCharCode(65+j)},b);
     el(doc,'span',{'class':'sc-st-choice-text',text:choice},b);
     if(answered){b.disabled=true;b.setAttribute('data-state',j===q.answer?'right':j===picked?'wrong':'rest');if(j===q.answer)b.setAttribute('aria-label',T('{0} (정답)',choice));else if(j===picked)b.setAttribute('aria-label',T('{0} (고른 답, 오답)',choice));}
-    else b.addEventListener('click',event=>{event.stopPropagation();quiz.picked[index]=j;ui.hint=false;ui.review=false;saveSoon(session);renderQuiz(session);});
+    else b.addEventListener('click',event=>{event.stopPropagation();quiz.picked[index]=j;ui.hint=false;ui.review=false;saveSoon(session,{drawn:'quiz'});renderQuiz(session);});
    });
    if(!answered&&q.hint){
     if(ui.hint)el(doc,'p',{'class':'sc-st-hint',text:T('힌트: {0}',q.hint)},c);
@@ -860,7 +869,7 @@
   async function runBrief(session,kind,{force=false}={}){
    const ui=state(session).brief,u=ui&&ui[kind];if(!u||u.state==='loading')return;
    if(!force&&briefEntry(session,kind)){renderBrief(session);return;}
-   const token=u.token=newToken();u.state='loading';u.error='';u.draft='';renderBrief(session);
+   const token=u.token=newToken(),began=Date.now();u.state='loading';u.error='';u.draft='';renderBrief(session);
    let timer=null;
    try{
     if(!aiReady())throw own(noAI());
@@ -870,8 +879,10 @@
     if(session.destroyed)return;
     if(token.cancelled)throw Object.assign(own('중지했습니다.'),{code:'cancelled'});
     if(!clean(text))throw own('AI의 답이 비어 있습니다. 다시 해 보세요.');
-    const all=briefData(session);(all[kind]||(all[kind]={}))[frozen.language]={text:String(text).trim().slice(0,6000),at:Date.now(),prior:old()||undefined,by:answeredBy()||undefined,model:frozen.model,truncated:input.truncated||undefined};
-    u.state='done';saveSoon(session);
+    // Words put right by hand in another reader of the paper since this was asked for stand.
+    const data=briefData(session),all=data[kind]||(data[kind]={}),there=all[frozen.language];
+    if(!(there&&there.editedAt>began))all[frozen.language]={text:String(text).trim().slice(0,6000),at:Date.now(),prior:old()||undefined,by:answeredBy()||undefined,model:frozen.model,truncated:input.truncated||undefined};
+    u.state='done';saveSoon(session,{drawn:'brief'});
    }catch(error){
     if(isCancel(error,token))u.state='idle';else{log(error);u.state='error';u.error=describe(error);}
    }
@@ -905,18 +916,19 @@
     try{draw();}catch(error){log(error);}
    }
   }
-  /* Something was made or changed in another reader of the paper: what these tabs hold is drawn again. The lists of
+  /* Something was made or changed in another reader of the paper: the tabs that hold it (`parts`) are drawn again. The lists of
      highlights and comments follow the PDF's own annotations (tick). The quiz stays at its question, unless it is a new one. */
-  function follow(session,{noteOnly=false}={}){
+  function follow(session,parts){
    const st=session.study;if(!st)return;
-   const draws=noteOnly?[]:[()=>st.brief&&renderBrief(session),()=>st.marks&&paintAuto(session),()=>st.explain&&renderExplain(session),()=>st.cites&&renderCites(session),()=>{if(st.quiz){if(st.quiz.drawn!==quizData(session))st.quiz.at=null;renderQuiz(session);}}];
-   for(const draw of [...draws,()=>followNote(session)])try{draw();}catch(error){log(error);}
+   const draws={brief:()=>st.brief&&renderBrief(session),marks:()=>st.marks&&paintAuto(session),ex:()=>st.explain&&renderExplain(session),cites:()=>st.cites&&renderCites(session),note:()=>followNote(session),
+    quiz:()=>{const ui=st.quiz;if(!ui)return;if(ui.drawn!==quizData(session)){ui.at=null;ui.hint=false;}renderQuiz(session);}};
+   for(const part of parts)try{if(draws[part])draws[part]();}catch(error){log(error);}
   }
   /* The AI tab's language was switched: the short cards show that language's text. */
   function languageChanged(session){try{if(session.study&&session.study.brief)renderBrief(session);}catch(error){log(error);}}
   function destroy(session){
    const st=session.study;if(!st)return;
-   try{if(st.note&&st.note.timer!==null){cancel(session,st.note.timer);st.note.timer=null;const data=noteData(session),text=noteText(session).slice(0,NOTE_LIMIT);if(session.loaded&&text!==String(data.text||'')){data.text=text;data.at=Date.now();saveSoon(session);}}}catch(_){}
+   try{if(st.note&&st.note.timer!==null){cancel(session,st.note.timer);st.note.timer=null;const data=noteData(session),text=noteText(session).slice(0,NOTE_LIMIT);if(session.loaded&&text!==String(data.text||'')){data.text=text;data.at=Date.now();saveSoon(session,{drawn:'note'});}}}catch(_){}
    for(const part of [st.marks,st.quiz,st.brief&&st.brief.tldr,st.brief&&st.brief.keys])try{part&&part.token&&part.token.cancel();}catch(_){}
   }
   // A row of the AI tab opened with nothing in it (reader-assist.js pressRow): made now. True when it was started.
