@@ -6,8 +6,8 @@ Two plugins for Zotero on Windows and macOS, kept in one repository and used ind
 
 | Plugin | What it does | Latest |
 |---|---|---|
-| **Zotelier** (Zotero 9 and 10) | A research workbench inside Zotero: impact factor, institution, citation and reading-time columns in the item list; your library, related papers, author tracking, journal metrics, annotations and a citation graph in one panel; and an assistant beside the PDF for figures, translation, words and questions. | [zotelier-0.61.4.xpi](https://github.com/git-jiwon/zotero-plugins/releases/download/zotelier-v0.61.4/zotelier-0.61.4.xpi) |
-| **ZotPoP** (Zotero 7 to 10), a modified build | Search and import. Find papers by author, journal, title, keywords and years across several indexes, read citation counts and h-index-style metrics while you choose, and add the papers to your library. | [zotpop-0.58.6.xpi](https://github.com/git-jiwon/zotero-plugins/releases/download/zotpop-v0.58.6/zotpop-0.58.6.xpi) |
+| **Zotelier** (Zotero 9 to 11) | A research workbench inside Zotero: impact factor, institution, citation and reading-time columns in the item list; your library, related papers, author tracking, journal metrics, annotations and a citation graph in one panel; and an assistant beside the PDF for figures, translation, words and questions. | [zotelier-0.61.4.xpi](https://github.com/git-jiwon/zotero-plugins/releases/download/zotelier-v0.61.4/zotelier-0.61.4.xpi) |
+| **ZotPoP** (Zotero 7 to 11), a modified build | Search and import. Find papers by author, journal, title, keywords and years across several indexes, read citation counts and h-index-style metrics while you choose, and add the papers to your library. | [zotpop-0.58.6.xpi](https://github.com/git-jiwon/zotero-plugins/releases/download/zotpop-v0.58.6/zotpop-0.58.6.xpi) |
 
 ## Where they come from
 
@@ -45,7 +45,7 @@ The item list above is Zotero's own, with Zotelier's columns switched on. Every 
 3. Click the gear at the top right → **Install Plugin From File…** and choose the downloaded file.
 4. Restart Zotero. The two buttons shown above appear in the items toolbar.
 
-New versions install themselves. While Zotero is open, each plugin checks this repository's list of releases once a day, downloads a newer release, verifies it against the hash in that list and applies it without a restart; Zotero's own plugin updater reads the same list. The check can be turned off, and run by hand, in each plugin's preferences pane (ZotPoP → **Updates**; Zotelier → **Updates**). ZotPoP runs on Zotero 7 to 10; Zotelier loads on Zotero 9 and 10 (9.0–10.*). The two plugins never read the original repository's list, so a release there cannot replace what is installed from here.
+New versions install themselves. While Zotero is open, each plugin checks this repository's list of releases once a day, downloads a newer release, verifies it against the hash in that list and applies it without a restart; Zotero's own plugin updater reads the same list. The check can be turned off, and run by hand, in each plugin's preferences pane (ZotPoP → **Updates**; Zotelier → **Updates**). ZotPoP runs on Zotero 7 to 11; Zotelier loads on Zotero 9 to 11 (9.0–11.*). The two plugins never read the original repository's list, so a release there cannot replace what is installed from here.
 
 ### Worth entering at the start (all optional)
 

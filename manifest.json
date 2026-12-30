@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "ZotPoP",
-  "version": "0.58.6",
+  "version": "0.58.7",
   "description": "Publish or Perish-style literature search inside Zotero: query OpenAlex, Crossref, Semantic Scholar, PubMed, arXiv or Google Scholar, see citation metrics, and add papers (with PDFs) straight to your library. This is a modified build of Jae Yoon Sung's ZotPoP (MIT).",
   "author": "Jae Yoon Sung, changes by git-jiwon",
   "homepage_url": "https://github.com/git-jiwon/zotero-plugins",
@@ -17,7 +17,7 @@
       "id": "zotpop@sungjaeyoon.dev",
       "update_url": "https://raw.githubusercontent.com/git-jiwon/zotero-plugins/main/updates/zotpop-fork.json",
       "strict_min_version": "6.999",
-      "strict_max_version": "10.*"
+      "strict_max_version": "11.*"
     }
   }
 }
