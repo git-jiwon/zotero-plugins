@@ -777,7 +777,7 @@
    const gen=session.fileGen||0,goneAt=session.placesGone||0;
    const [saved,sig]=await Promise.all([readWork(session),fileSignature(session)]);
    const fp=fingerprintOf(sig),lost=apart.get(session.data);
-   if(lost)Object.assign(lost,{fp,cut:(session.placesGone||0)!==goneAt});
+   if(lost){lost.fp=fp;if((session.placesGone||0)!==goneAt)lost.cut=true;}
    if(saved&&saved.v===1){
     const moved=fitWork(saved,fp);Object.assign(session.data,saved);
     if(moved)saveSoon(session,{drawn:'ex'});
