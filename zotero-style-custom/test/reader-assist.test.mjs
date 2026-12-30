@@ -8401,18 +8401,137 @@ test('a Korean composition that commits after its question was refused leaves th
  f.stop();
 });
 
-test('the same paper in a second tab: one whose own changes were saved long ago writes nothing over what was done in the other since; one that could not be saved is written at closing',async()=>{
- const f=fixture();await f.open();const other=secondReader(f);other.itemID=11;f.service.sync(f.win,[f.reader,other],'t1');await settle(40);
- const file=()=>JSON.parse(f.fileIO.files.get(f.folder+'1-ATT.state.json')).chat.map(m=>m.content),chip=()=>{f.press(paperOnly(f));f.press(paperOnly(f));};
- // The second tab's own change, saved; then the first goes on.
- const second=f.service.sessions().find(s=>s!==f.sessionOf());second.data.chat.push({role:'user',content:'Asked in the other?',at:1},{role:'assistant',content:'Yes.',at:2});second.ui.input.textContent='';
- const win=second.doc.defaultView,line=second.ui.root.querySelector('.sc-ra-askbar .sc-ra-only');for(let i=0;i<2;i++)line.dispatchEvent(new win.Event('click',{bubbles:true}));
- await wait(900);assert.deepEqual(file(),['Asked in the other?','Yes.']);
- await talk(f,...THREE);await wait(900);assert.deepEqual(file(),SAID);
- f.service.sync(f.win,[f.reader],'t1');await settle(20);assert.deepEqual(file(),SAID);
- // A save that fails is no save: what was changed goes with the closing.
- const write=f.fileIO.writeUTF8;f.fileIO.writeUTF8=async()=>{throw Error('disk is full');};await talk(f,['Fourth?','Four.']);await wait(900);assert.deepEqual(file(),SAID);
- f.fileIO.writeUTF8=write;f.stop();await settle(12);assert.deepEqual(file(),[...SAID,'Fourth?','Four.']);
+/* The paper of `f` open once more, in another window. `g` is that reader, as the helpers above take it, and `both` looks at the
+   two windows, which reader-tools does every second. */
+async function openTwice(f){
+ const reader=secondReader(f);reader.itemID=11;reader._window={};
+ const both=async()=>{f.service.sync(f.win,[f.reader],'t1');f.service.sync(reader._window,[reader],'t2');await settle(40);};
+ await both();
+ const session=f.service.sessions().find(s=>s.reader===reader),doc=session.doc,win=doc.defaultView;
+ const g={...f,doc,win,reader,panel:()=>session.ui.root,sessionOf:()=>session,press:node=>{node.dispatchEvent(new win.Event('click',{bubbles:true}));}};
+ return {g,both,leave:async(...which)=>{if(which.includes(f))f.service.sync(f.win,[],null);if(which.includes(g))f.service.sync(reader._window,[],null);await settle(20);}};
+}
+const inTheFile=f=>JSON.parse(f.fileIO.files.get(f.folder+'1-ATT.state.json')).chat.map(m=>m.content);
+const ofThem=(...which)=>which.map(x=>stands(x).map(s=>s.trim()));
+
+test('a paper open in two windows has one saved work: a question in either goes on from all that was said, stands in both within a second and is in the file, whichever is closed first',async()=>{
+ for(const first of ['f','g']){
+  const f=fixture();await f.open();const {g,both,leave}=await openTwice(f),of={f,g},last=of[first==='f'?'g':'f'];
+  await talk(f,THREE[0]);await both();assert.deepEqual(ofThem(g),[['First?','One.']]);
+  await talk(g,THREE[1]);assert.deepEqual(words_(aiBodies(f).at(-1)),['u: First?','a: One.','u: Second?']);
+  await both();assert.deepEqual(ofThem(f,g),[SAID.slice(0,4),SAID.slice(0,4)]);
+  await wait(900);assert.deepEqual(inTheFile(f),SAID.slice(0,4));
+  // The mode is the paper's too.
+  g.press(paperOnly(g));await both();assert.equal(isPaper(f),false);f.press(paperOnly(f));await both();assert.equal(isPaper(g),true);
+  await leave(of[first]);assert.deepEqual(inTheFile(f),SAID.slice(0,4));
+  await talk(last,THREE[2]);await wait(900);assert.deepEqual(inTheFile(f),SAID);
+  f.stop();await settle(12);assert.deepEqual(inTheFile(f),SAID,first+' closed first');
+ }
+});
+
+test('what could not be saved from one window is saved by the other when that is closed',async()=>{
+ const f=fixture();await f.open();const {leave}=await openTwice(f);await talk(f,...THREE);await wait(900);
+ const write=f.fileIO.writeUTF8;f.fileIO.writeUTF8=async()=>{throw Error('disk is full');};
+ await talk(f,['Fourth?','Four.']);await wait(900);await leave(f);assert.deepEqual(inTheFile(f),SAID);
+ f.fileIO.writeUTF8=write;f.stop();await settle(12);assert.deepEqual(inTheFile(f),[...SAID,'Fourth?','Four.']);
+});
+
+test('two readers of a paper that open at the same moment read its saved work once, and one closed before it was read leaves it to the other',async()=>{
+ const f=fixture();await f.open();await talk(f,...THREE);f.stop();await settle(12);
+ for(const closed of [false,true]){
+  const io=memoryIO();for(const [k,v] of f.fileIO.files)io.files.set(k,v);let reads=0;
+  const read=io.readUTF8;io.readUTF8=async p=>{if(/state\.json$/.test(p))reads++;await wait(8);return read(p);};
+  const g=fixture({io}),other=secondReader(g);other.itemID=11;other._window={};
+  g.service.sync(g.win,[g.reader],'t1');g.service.sync(other._window,[other],'t2');if(closed)g.service.sync(g.win,[],null);
+  await wait(80);await settle(12);
+  const all=g.service.sessions();assert.equal(all.length,closed?1:2);assert.equal(reads,1);
+  for(const s of all){assert.ok(s.loaded&&s.data===all[0].data);assert.deepEqual(s.data.chat.map(m=>m.content),SAID);}
+  g.stop();await settle(12);assert.deepEqual(inTheFile(g),SAID);
+ }
+});
+
+test('an answer being written in one window outlives the end of one in the other and a question deleted there; its words go into its own bubble, and no question goes on from half of it',async()=>{
+ const f=fixture();await f.open();const {g,both}=await openTwice(f);await talk(f,THREE[0]);
+ const hold={};f.aiReplies.push(sse(['The first half ','and the rest.'],{hold}));typeText(f,'Long?');f.press(f.byText('Send',askBar(f)));await settle(30);await both();
+ assert.deepEqual(stands(g).slice(-2)[0],'Long?','seen from the other window as it is asked');
+ await talk(g,['Short?','Yes.']);assert.deepEqual(words_(aiBodies(f).at(-1)),['u: First?','a: One.','u: Short?']);
+ await dropIt(g,'First?');hold.release();await settle(40);await wait(120);
+ assert.deepEqual(ofThem(f),[['Long?','The first half and the rest.','Short?','Yes.']]);await both();
+ assert.deepEqual(ofThem(f,g)[1],['Long?','The first half and the rest.','Short?','Yes.']);
+ await wait(900);assert.deepEqual(inTheFile(f),['Long?','The first half and the rest.','Short?','Yes.']);assert.ok(!f.sessionOf().data.chat.some(m=>m.streaming));
+ f.stop();
+});
+
+test('a question that one window is asking can be deleted, asked anew or cleared away in the other: its answer ends there, and nothing of it comes back',async()=>{
+ const how={
+  deleted:g=>dropIt(g,'Second?'),
+  picked:async g=>{g.press(g.byText('Select and delete',g.panel()));await settle();g.press([...g.panel().querySelectorAll('.sc-ra-selmark')][1]);await settle();g.press(g.panel().querySelector('.sc-ra-seldrop'));await settle(12);},
+  cleared:async g=>{g.press(g.byText('Clear conversation',g.panel()));await settle(12);},
+  anew:async(g,f)=>{typed(g,await putRight(g,'Second?'),'Second, better?');f.aiReplies.push('Deux.');g.press(g.byText('Send',fixCard(g)));await settle(30);}
+ };
+ for(const [name,act] of Object.entries(how)){
+  const f=fixture();await f.open();const {g,both}=await openTwice(f);await talk(f,THREE[0]);
+  const hold=later(f);typeText(f,'Second?');f.press(f.byText('Send',askBar(f)));await settle(30);
+  // Another one waits behind it in that window.
+  if(name==='cleared'){typeText(f,'Third?');f.press(f.byText('Send',askBar(f)));await settle();}
+  await both();await act(g,f);assert.equal(f.sessionOf().chatBusy,false,name);
+  hold.answer('Two.');await settle(40);await both();
+  const left={deleted:SAID.slice(0,2),picked:SAID.slice(0,2),cleared:[],anew:['First?','One.','Second, better?','Deux.']}[name];
+  assert.deepEqual(f.sessionOf().data.chat.map(m=>m.content),left,name);
+  if(left.length)assert.deepEqual(ofThem(f,g),[left,left],name);else for(const x of [f,g])assert.match(talkList(x).textContent,/No conversation yet/);
+  assert.equal(inputOf(f).textContent,'',name);assert.equal(chatStop(f).hidden,true,name);
+  // What waited there was not cleared away with the conversation, and is not sent by it.
+  if(name==='cleared')assert.match(askBar(f).textContent,/Third\?/);
+  f.stop();
+ }
+});
+
+test('a window closed while it writes an answer leaves what had come to the other, said to be cut short there as on the next opening',async()=>{
+ const f=fixture();await f.open();const {g,both,leave}=await openTwice(f);await talk(f,THREE[0]);
+ const hold={};f.aiReplies.push(sse(['Half of ','the answer.'],{hold}));typeText(f,'Second?');f.press(f.byText('Send',askBar(f)));await settle(40);
+ await leave(f);hold.release();await settle(30);await both();
+ assert.deepEqual(ofThem(g),[['First?','One.','Second?','Half of']]);assert.match(talkList(g).textContent,/stopped partway/);
+ assert.deepEqual(g.sessionOf().data.chat.slice(-1).map(m=>[m.incomplete,m.error,!!m.streaming]),[['closed',undefined,false]]);
+ f.stop();await settle(12);assert.deepEqual(inTheFile(f),['First?','One.','Second?','Half of ']);
+});
+
+test('notes typed in two windows of a paper are one note: the words of the other are there before anything is typed, and nothing being typed is touched',async()=>{
+ const f=fixture();await f.open();const {g,both}=await openTwice(f);await goTab(f,'note');await goTab(g,'note');
+ const box=x=>paneOf(x,'note').querySelector('.sc-st-note'),write=(x,text)=>{box(x).textContent=text;box(x).dispatchEvent(new x.win.Event('input',{bubbles:true}));},say=(x,type)=>box(x).dispatchEvent(new x.win.Event(type));
+ write(f,'From the first.');say(f,'blur');assert.equal(box(g).textContent,'');
+ // Before the next look at the windows, the box that is gone to shows them.
+ say(g,'focus');assert.equal(box(g).textContent,'From the first.');
+ write(g,'From the first. And the second.');await wait(560);await both();assert.equal(box(f).textContent,'From the first. And the second.');
+ // An answer that comes in the other window while this one is typed in: the words and the node that holds the caret stay.
+ write(g,'From the first. And the second. Mo');await talk(f,THREE[0]);await both();assert.equal(box(g).textContent,'From the first. And the second. Mo');
+ await wait(560);const node=box(g).firstChild;await talk(f,THREE[1]);await both();assert.ok(box(g).firstChild===node);
+ assert.equal(g.sessionOf().data.note.text,'From the first. And the second. Mo');assert.equal(box(f).textContent,'From the first. And the second. Mo');
+ f.stop();
+});
+
+test('a summary made in one window is in the other, and is asked for once when a paper is summarised on opening; words put right in one stand when the other made it anew meanwhile',async()=>{
+ const f=fixture({settings:{aiSummaryOnOpen:true}});f.aiReplies.push('## Summary\nThe first words.');
+ await f.sync();const {g,both}=await openTwice(f);await both();
+ assert.equal(aiBodies(f).length,1);for(const x of [f,g])assert.match(x.panel().querySelector('.sc-ra-summary').textContent,/The first words\./);
+ const card=x=>x.panel().querySelector('.sc-ra-summary');
+ g.press(f.byText('Edit the summary',card(g)));await settle();const box=card(g).querySelector('.sc-ra-edit-box');typed(g,box,'My own words.');
+ f.aiReplies.push('## Summary\nOther words.');f.press(f.byText('Regenerate',card(f)));await settle(40);await both();
+ assert.match(card(f).textContent,/Other words\./);assert.equal(box.textContent,'My own words.');assert.ok(card(g).contains(box));
+ g.press(f.byText('Save',card(g)));await settle();await both();
+ for(const x of [f,g]){assert.match(card(x).textContent,/My own words\./);assert.doesNotMatch(card(x).textContent,/Other words/);}
+ assert.equal(Object.keys(f.sessionOf().data.summary).length,1);f.stop();
+});
+
+test('a panel that is closed, or behind another tab, draws what was done in the other window when it is seen again',async()=>{
+ const f=fixture();await f.open();const {g,both}=await openTwice(f),bar=g.doc.createElement('span');g.doc.body.appendChild(bar);f.service.mountToolbar({reader:g.reader,doc:g.doc,container:bar});
+ g.press(bar.querySelector('button[data-safe="view"]'));await settle();assert.equal(g.panel().hidden,true);
+ await talk(f,THREE[0]);await both();assert.doesNotMatch(talkList(g).textContent,/First\?/);
+ g.press(bar.querySelector('button[data-safe="view"]'));await settle();assert.deepEqual(ofThem(g),[['First?','One.']]);
+ // Behind another tab of its window: the once-a-second look draws it when the tab is in front.
+ const look=async front=>{f.service.sync(g.reader._window,[g.reader],front);await settle();};
+ await look('another');await talk(f,THREE[1]);await look('another');assert.deepEqual(ofThem(g),[['First?','One.']]);
+ await look('t2');assert.deepEqual(ofThem(g),[SAID.slice(0,4)]);
+ f.stop();
 });
 
 test('a tab closed while its work is being written writes it once more: that write may still fail',async()=>{

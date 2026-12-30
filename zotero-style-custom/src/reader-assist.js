@@ -706,8 +706,23 @@
   const tools=session=>session.fallback?RA.fallbackPaperText:paperText();
 
   /* ---- per-paper saved state -------------------------------------------- */
+  /* A paper open twice, in two windows or in a tab and a window of its own, has one saved work, and its readers hold the
+     same object (`data`): what is done in one is in the other, and a save by either is of everything. The session a
+     self-check makes for itself shares nothing. */
+  const sharers=session=>[...sessions.values()].filter(s=>s!==session&&s.data===session.data);
+  async function workInHand(session){
+   const other=session.noSave?null:[...sessions.values()].find(s=>s!==session&&s.name===session.name&&!s.noSave&&s.reading);
+   if(!other)return false;
+   try{await other.reading;}catch(_){return false;}
+   session.data=other.data;
+   // The file was replaced since that reader opened it. As after a reload (forgetText), what was made stays; the places on the file before go.
+   const fp=fingerprintOf(await fileSignature(session)),data=session.data;
+   if(fp&&data.fp&&data.fp!==fp){dropKeptPlaces(session);dropListenPage(data);data.fp=fp;saveSoon(session);}
+   return true;
+  }
   /* Summary, chat and translations belong to the file they were made from: a replaced PDF starts them over (the listening position stays; it finds its sentence by text). */
   async function loadData(session){
+   if(await workInHand(session))return session.data;
    const gen=session.fileGen||0,goneAt=session.placesGone||0;
    const [saved,sig]=await Promise.all([store.read(session.name+'.state',{touch:!session.probing}),fileSignature(session)]);
    const fp=fingerprintOf(sig);
@@ -735,7 +750,7 @@
    if((session.fileGen||0)!==gen){
     if(saved&&saved.v===1&&(session.placesGone||0)!==goneAt){dropKeptPlaces(session);markPrior(session.data);dropListenPage(session.data);}
     const now=fingerprintOf(await fileSignature(session));
-    if(now||fp){session.data.fp=now||fp;saveSoon(session);}
+    if(now||fp){session.data.fp=now||fp;saveSoon(session,{drawn:''});}
    }else if(fp)session.data.fp=fp;
    if(!session.data.summary||typeof session.data.summary!=='object')session.data.summary={};
    if(!Array.isArray(session.data.chat))session.data.chat=[];
@@ -770,24 +785,40 @@
    if(summaries&&!Object.keys(data.summary).length)data.autoSummary=false;
   }
   /* Every change of a paper's saved work comes through here. A reader closed with none since its last save (`changed`),
-     and with that save done (`writing`), writes nothing: the same paper may be open in another tab, whose work would be
-     lost under what this one holds. */
-  function saveSoon(session){
+     and with that save done (`writing`), writes nothing. `drawn`: what the paper's other readers have to draw again
+     (catchUp), 'all', the 'note' alone, or nothing. */
+  const tellSharers=(session,drawn='all')=>{for(const s of sharers(session))(s.behind||(s.behind=new Set())).add(drawn);};
+  function saveSoon(session,{drawn='all'}={}){
    session.changed=true;
+   if(drawn)tellSharers(session,drawn);
    if(session.saveTimer||session.destroyed)return;
    const win=session.doc.defaultView;
    if(session.probing)return;
    session.saveTimer=win.setTimeout(()=>{
     session.saveTimer=null;
     // The saved work is still being read: what is here now would take its place.
-    if(!session.loaded){saveSoon(session);return;}
-    session.changed=false;session.writing=(session.writing||0)+1;
-    store.write(session.name+'.state',session.data).then(ok=>{session.writing--;if(!ok)session.changed=true;});
+    if(!session.loaded){saveSoon(session,{drawn:''});return;}
+    writeWork(session);
    },800);
+  }
+  // A write that fails is left to whoever closes last: every reader of the paper has something to save then.
+  function writeWork(session){
+   session.changed=false;session.writing=(session.writing||0)+1;
+   return store.write(session.name+'.state',session.data).then(ok=>{session.writing--;if(!ok)for(const s of [session,...sharers(session)])s.changed=true;});
   }
   async function saveNow(session){
    if(session.saveTimer){try{session.doc.defaultView.clearTimeout(session.saveTimer);}catch(_){}session.saveTimer=null;}
-   if(session.data)await store.write(session.name+'.state',session.data);
+   if(session.data)await writeWork(session);
+  }
+  /* What was done in another reader of the paper is drawn here within a second (sync), and by a closed panel when it is
+     opened. The question box, the box a question is put right in and a note being typed keep their words. */
+  function catchUp(session){
+   const what=session.behind;if(!what||!session.loaded)return;
+   session.behind=null;
+   if(session.undrawn)return;
+   if(!session.open){session.undrawn=true;return;}
+   if(what.has('all')){renderSummary(session);renderChat(session);}
+   if(study)study.follow(session,{noteOnly:!what.has('all')});
   }
 
   /* ---- styles ------------------------------------------------------------ */
@@ -1632,7 +1663,7 @@
    else{node.removeAttribute('data-edited');node.removeAttribute('title');}
   }
   function editing(session,kind){return !!(session&&session.edits&&session.edits[kind]);}
-  function openEditor(session,{kind,card,before=null,entry,text,label,limit=20000,paint,back=null,ask=null,left=null,waits=null,rejoin=null,about='',focus=true}){
+  function openEditor(session,{kind,card,before=null,entry,text,label,limit=20000,paint,put=null,back=null,ask=null,left=null,waits=null,rejoin=null,about='',focus=true}){
    const doc=session.doc,edits=session.edits||(session.edits={});
    if(!entry||!card||edits[kind])return;
    const root=el(doc,'div',{'class':'sc-ra-edit','data-edit':kind});
@@ -1675,7 +1706,8 @@
     if(edits[kind]!==rec)return;
     const next=keep?read().trim():'';if(keep&&!clean(next))return;
     // Saved as it was opened: nothing was changed, so nothing says it was.
-    if(keep&&!ask&&next!==String(text).trim()){entry.text=next.slice(0,limit);entry.editedAt=Date.now();saveSoon(session);}
+    // `put`: made anew meanwhile in another reader of the paper, the entry stands again in its place with these words.
+    if(keep&&!ask&&next!==String(text).trim()){entry.text=next.slice(0,limit);entry.editedAt=Date.now();if(put)put();saveSoon(session);}
     delete edits[kind];try{root.remove();}catch(_){}
     if(session.destroyed)return;
     if(keep&&ask)return ask(next,{composing});
@@ -1687,8 +1719,12 @@
    }
    edits[kind]=rec;sync();
    try{paint(session);}catch(error){log(error);}
-   if(focus)try{
-    box.focus();
+   if(focus)try{box.focus();caretAtEnd(box);}catch(_){}
+  }
+  // The caret goes after the last word of an editable box.
+  function caretAtEnd(box){
+   const doc=box.ownerDocument;
+   try{
     const range=doc.createRange(),selection=doc.getSelection?doc.getSelection():doc.defaultView.getSelection();
     range.selectNodeContents(box);range.collapse(false);selection.removeAllRanges();selection.addRange(range);
    }catch(_){}
@@ -1704,7 +1740,8 @@
   function editSummary(session){
    const ui=session.ui,entry=summaryEntry(session);
    if(!entry||session.summaryState==='loading')return;
-   openEditor(session,{kind:'summary',card:ui.summaryCard,before:ui.summaryStart,entry,text:String(entry.text||''),label:'요약 고치기',limit:20000,paint:renderSummary,back:ui.summaryEdit});
+   const all=session.data.summary,key=Object.keys(all).find(k=>all[k]===entry);
+   openEditor(session,{kind:'summary',card:ui.summaryCard,before:ui.summaryStart,entry,text:String(entry.text||''),label:'요약 고치기',limit:20000,paint:renderSummary,put:()=>{session.data.summary[key]=entry;},back:ui.summaryEdit});
   }
   function setSummaryLanguage(session,lang){
    if(session.summaryState==='loading'||language()===lang)return;
@@ -1896,6 +1933,8 @@
   }
   // An answer still being written: its own words are drawn again, not the conversation above it.
   function renderStreaming(session,answer){
+   // The conversation was changed in another reader of the paper: it is drawn whole, or these words would go into another answer's bubble.
+   if(session.behind&&session.behind.has('all')){renderChat(session);return;}
    const index=session.data.chat.indexOf(answer),box=index>=0?session.ui.chatList.querySelector('.sc-ra-msg[data-index="'+index+'"] > .sc-ra-md'):null;
    if(!box){renderChat(session);return;}
    // Words being dragged over wait for the next piece of the answer.
@@ -1906,17 +1945,20 @@
     fitChatRoom(session);
    }));
   }
-  /* What is kept of the conversation. A message stays the object it is: an open edit, a question waiting to take its
-     place and the question the panel is scrolled to all hold on to it. */
+  // Whether an answer is being written into the conversation, by this reader or by another one of the paper.
+  const answering=session=>!!session.chatBusy||sharers(session).some(s=>s.chatBusy);
+  /* What is kept of the conversation, once no answer is being written into it. It stays the array it is, for an answer
+     that is being written holds on to it, and a message stays the object it is: an open edit, a question waiting to take
+     its place and the question the panel is scrolled to all hold on to that. */
   function trimChat(session){
-   const kept=session.data.chat.filter(m=>!m.streaming).slice(-MAX_CHAT);
+   const chat=session.data.chat,kept=chat.filter(m=>!m.streaming).slice(-MAX_CHAT);
    for(const m of kept){
     const next={role:m.role,content:String(m.content||'').slice(0,CHAT_LIMIT*3),at:m.at,prior:m.prior||undefined,mode:modeOf(m)==='general'?'general':undefined,error:m.error||undefined,model:m.model||undefined,by:m.by||undefined,incomplete:m.incomplete||undefined,picked:Array.isArray(m.picked)?m.picked.slice(0,12):undefined,followUps:Array.isArray(m.followUps)&&m.followUps.length?m.followUps.slice(0,3).map(q=>String(q).slice(0,200)):undefined,
      asked:m.asked||undefined,passage:m.passage||undefined,went:m.went||undefined,pictured:m.pictured||undefined,replaced:(m.error||m.incomplete)&&Array.isArray(m.replaced)?m.replaced:undefined};
     for(const k of Object.keys(m))if(!(k in next))delete m[k];
     Object.assign(m,next);
    }
-   session.data.chat=kept;
+   chat.splice(0,chat.length,...kept);
   }
   /* What a question went with, kept with it for when it is put right and asked again: its own words where the bubble
      shows more or less than those (`asked`), the words it is about, the page it was asked from, and what a quick question
@@ -2046,11 +2088,12 @@
    return out;
   };
   /* What was said before, as it goes along with a question: each question with the answers under it. One nothing came of
-     is left out, or it would be answered too; an answer that broke off goes along as far as it came. */
+     is left out, or it would be answered too, and so is one being answered in another reader of the paper; an answer that
+     broke off goes along as far as it came. */
   function saidBefore(messages){
    const out=[];
    for(const g of exchangesOf(messages)){
-    const said=g.map(i=>messages[i]).filter(m=>m&&clean(m.content));
+    const said=g.map(i=>messages[i]).filter(m=>m&&!m.streaming&&clean(m.content));
     if(said.some(m=>m.role==='assistant'))out.push(...said.map(m=>m.error?{...m,error:undefined}:m));
    }
    return out;
@@ -2084,9 +2127,9 @@
    thread.splice(place,was.length,user,answer);
    // With more of the conversation under it, an answer just written is not folded away as an older one is.
    if(was.length)(session.unfolded||(session.unfolded=new Set())).add(answer.at);
-   session.chatRun={user,answer,was};session.chatBusy=true;renderChat(session,{scroll:'question',of:user});
+   session.chatRun={user,answer,was};session.chatBusy=true;renderChat(session,{scroll:'question',of:user});tellSharers(session);
    // Asked after a reload whose new file's length is not known yet: it is read from the new file (markPrior).
-   if(session.chatSince)session.chatSince.add(user).add(answer);
+   for(const s of [session,...sharers(session)])if(s.chatSince)s.chatSince.add(user).add(answer);
    let timer=null;const refresh=()=>{timer=null;if(!session.destroyed)renderStreaming(session,answer);};
    try{
     if(!runtime.assist?.available?.())throw Object.assign(new Error(noAIText()),{own:true});
@@ -2101,7 +2144,8 @@
     // The suggested follow-ups are kept apart from the answer: copied, saved and sent back without them.
     const split=PC.splitFollowUps(text);answer.content=split.body||text;if(split.followUps.length)answer.followUps=split.followUps;
     answer.by=answeredBy()||undefined;
-   }catch(error){answer.error=describe(error);}
+    // Closed meanwhile, the reader has said already how the answer ends (settleRun).
+   }catch(error){if(!session.destroyed)answer.error=describe(error);}
    if(!answer.error&&!answer.incomplete)delete answer.replaced;
    const own=session.chatToken===chatToken;answer.streaming=false;if(own){session.chatBusy=false;session.chatToken=null;session.chatRun=null;}if(timer!==null){try{session.doc.defaultView.clearTimeout(timer);}catch(_){}}
    /* Nothing came: the question goes back to where it was typed. One put right gives its place back to what it was to
@@ -2123,7 +2167,7 @@
     }
    }
    // Another answer may be under way in the place of one that was ended: it trims when it is done.
-   if(thread===session.data.chat&&!session.chatBusy)trimChat(session);
+   if(thread===session.data.chat&&!answering(session))trimChat(session);
    saveSoon(session);if(!session.destroyed)renderChat(session);
    if(again&&!session.destroyed){
     if(!fixing(session))editQuestion(session,was[0],again);
@@ -2172,7 +2216,7 @@
      // The next thing typed is the next question. A word an input method still has open goes with its box first.
      if(composing)session.doc.defaultView.setTimeout(()=>toQuestionBox(session),0);else toQuestionBox(session);
      // A quick question knows which parts of the paper it is about; words put right say it themselves.
-     return ask(session,next,{mode:modeOf(user),over:isRunning(session,user)?endRun(session):user,passage:about?{...about,page:user.prior?null:about.page||null}:null,shown:quotes?quoted(about.text,next):'',
+     return ask(session,next,{mode:modeOf(user),over:endRunOf(session,user),passage:about?{...about,page:user.prior?null:about.page||null}:null,shown:quotes?quoted(about.text,next):'',
       forcePage:!!went.forcePage,mine:!!went.mine,intent:next===words.trim()&&went.intent||null,at:user.prior?0:went.page||about&&about.page||0});
     }});
   }
@@ -2186,7 +2230,8 @@
    return null;
   }
   function closeFix(session){const rec=fixing(session);if(rec)rec.close(false);}
-  const isRunning=(session,user)=>!!session.chatRun&&session.chatRun.user===user;
+  // Its answer may be being written by another reader of the paper: it ends there. Returns the question that stands in its place then.
+  const endRunOf=(session,user)=>{const by=[session,...sharers(session)].find(s=>s.chatRun&&s.chatRun.user===user);return by?endRun(by):user;};
   /* The answer being written ends here, its question being deleted, asked again or left with the reader. Returns the
      question that stands in its place: with nothing come yet, one put right gives its place back to what it was to replace. */
   function endRun(session){
@@ -2219,7 +2264,7 @@
    // Taken up from the line, the question in the box goes back there first, to wait for the one that comes back.
    if(fix&&fix.rejoin)fix.rejoin();
    thread.splice(from,at-from+1,...old);if(session.chatAnchor===own)session.chatAnchor=old[0];
-   for(const w of waitingFor(session))if(w.opts.over===own)w.opts.over=old[0];
+   for(const s of [session,...sharers(session)])for(const w of waitingFor(s))if(w.opts.over===own)w.opts.over=old[0];
    saveSoon(session);renderChat(session);
    // Its box was open: what is typed in it stays, in the box of the question that came back.
    if(typed!==null){editQuestion(session,old[0],{typed});return;}
@@ -2230,7 +2275,7 @@
      meanwhile. Another one deleted takes the line over, and the picking of some ends it. */
   const GONE_MS=8000;
   function dropQuestion(session,user,{keyboard=false}={}){
-   const own=isRunning(session,user)?endRun(session):user,messages=session.data.chat,gone=exchangeOf(messages,own);if(!gone.length)return;
+   const own=endRunOf(session,user),messages=session.data.chat,gone=exchangeOf(messages,own);if(!gone.length)return;
    const at=messages.indexOf(own);messages.splice(at,gone.length);
    offerBack(session,{gone,at,before:messages[at-1]||null,after:messages[at]||null});
    saveSoon(session);renderChat(session);
@@ -2300,17 +2345,22 @@
   function dropSelected(session){
    const set=session.chatSelect;if(!set||!set.size||session.chatBusy)return;
    const messages=session.data.chat,gone=new Set();let count=0;
-   for(const g of exchangesOf(messages))if(set.has(messages[g[0]])){count++;for(const i of g)gone.add(messages[i]);}
+   for(const user of exchangeKeys(messages))if(set.has(user)){count++;for(const m of exchangeOf(messages,endRunOf(session,user)))gone.add(m);}
    session.chatSelect=null;
-   if(count){session.data.chat=messages.filter(m=>!gone.has(m));session.chatAnchor=null;saveSoon(session);}
+   if(count){messages.splice(0,messages.length,...messages.filter(m=>!gone.has(m)));session.chatAnchor=null;saveSoon(session);}
    renderChat(session);
    if(count)say(session,T('대화 {0}개를 지웠습니다.',count));
   }
   function clearChat(session){
-   // A question still running stays with the conversation it was asked in, which is the one being cleared.
-   try{session.chatToken&&session.chatToken.cancel();}catch(_){}
-   session.data.chat=[];fixing(session);offerBack(session,null);
-   session.chatSelect=null;session.chatBusy=false;session.chatToken=null;session.chatRun=null;session.queued=null;session.held=false;saveSoon(session);renderChat(session);
+   // A question still running goes with the conversation it was asked in, which is the one being cleared.
+   for(const s of [session,...sharers(session)]){
+    try{s.chatToken&&s.chatToken.cancel();}catch(_){}
+    s.chatBusy=false;s.chatToken=null;s.chatRun=null;
+    // What waits in another reader of the paper is not sent by this press.
+    s.held=s!==session;
+   }
+   session.data.chat.length=0;fixing(session);offerBack(session,null);
+   session.chatSelect=null;session.queued=null;saveSoon(session);renderChat(session);
   }
 
   /* -- the memo and the clipboard -- */
@@ -2744,7 +2794,7 @@
   function translateService(session){
    // Read through the session each time: the paper's saved work may be read in after the service is made.
    const store_=()=>session.data.tr||(session.data.tr={});
-   const cache={get:k=>store_()[k],set:(k,v)=>{const tr=store_();tr[k]=v;session.changed=true;const keys=Object.keys(tr);if(keys.length>4000)delete tr[keys[0]];},save:async()=>{saveSoon(session);}};
+   const cache={get:k=>store_()[k],set:(k,v)=>{const tr=store_();tr[k]=v;session.changed=true;const keys=Object.keys(tr);if(keys.length>4000)delete tr[keys[0]];},save:async()=>{saveSoon(session,{drawn:''});}};
    // The job's cancel token aborts the request in flight (Zotero.HTTP's canceller).
    const http=async(method,url,{headers,body,signal=null})=>{
     let off=()=>{};
@@ -3416,7 +3466,7 @@
    if(type==='sentence'||type==='status'&&state.status==='playing'){
     if(state.unit)markCurrent(session);
     if(type==='sentence'){
-     if(state.unit)highlight(session,state.unit);session.data.position={index:state.index,sig:RA.signature(state.unit),text:clean(state.unit&&state.unit.text||'').slice(0,POSITION_TEXT)||undefined,page:pageNumberOf(state.unit),filter:filterId(session.filters),at:Date.now()};saveSoon(session);}
+     if(state.unit)highlight(session,state.unit);session.data.position={index:state.index,sig:RA.signature(state.unit),text:clean(state.unit&&state.unit.text||'').slice(0,POSITION_TEXT)||undefined,page:pageNumberOf(state.unit),filter:filterId(session.filters),at:Date.now()};saveSoon(session,{drawn:''});}
    }
    if(state.status==='idle'||state.status==='done')clearHighlight(session);
    if(state.status==='error')say(session,state.error==='no-audio'?t('소리가 나지 않습니다. 시스템 음성 설정을 확인하세요.'):
@@ -4750,8 +4800,8 @@
      // Each question of the card was about its words, or went with its picture (editQuestion).
      ...(mine?askedWith(content,String(m.content),{passage:card.passage}):{}),pictured:mine&&card.image?true:undefined});
    }
-   // A question running in the panel owns its array until it ends; it trims and saves when it does.
-   if(!session.chatBusy)trimChat(session);
+   // An answer still being written holds on to the conversation until it ends; it trims and saves when it does.
+   if(!answering(session))trimChat(session);
    setChatMode(session,mode||'paper');
    saveSoon(session);closeInline(session);
    setOpen(session,true);showTab(session,'ask');renderChat(session,{scroll:'bottom'});
@@ -5135,7 +5185,7 @@
    const gen=session.fileGen||0;
    fileSignature(session).then(sig=>{
     if(session.destroyed||(session.fileGen||0)!==gen||!sig||!session.data)return;
-    const fp=fingerprintOf(sig);if(fp&&session.data.fp!==fp){session.data.fp=fp;saveSoon(session);}
+    const fp=fingerprintOf(sig);if(fp&&session.data.fp!==fp){session.data.fp=fp;saveSoon(session,{drawn:''});}
    }).catch(log);
    if(!hadLists)return;
    loadFigures(session).then(()=>{
@@ -8522,7 +8572,7 @@
    if(session.ready||session.destroyed)return;
    session.ready=true;
    try{
-    await loadData(session);
+    await (session.reading=loadData(session));
     if(session.destroyed)return;
     session.loaded=true;
     session.undrawn=true;renderPlayer(session);
@@ -8808,13 +8858,14 @@
     // The highlight and comment lists follow the PDF's annotations; they draw only when something changed, and those of a
     // tab that is not in front are looked at when it is.
     if(study&&shown)study.tick(session);
+    if(shown&&session.behind)try{catchUp(session);}catch(error){log(error);}
     // A split the reader closed by hand ends the side-by-side translation (the module notices and says so).
     if(layoutTr&&layoutMode(session)!=='off')try{layoutTr.refresh(session);}catch(error){log(error);}
     if(shown&&!session.autoChecked&&session.loaded&&!probing&&!quietStart){
       session.autoChecked=true;
       // The one thing that runs by itself, and only because the reader asked for it in the settings.
       if(setting('aiSummaryOnOpen',false)===true&&!summaryEntry(session)&&!session.data.autoSummary&&runtime.assist?.available?.()){
-       session.data.autoSummary=true;saveSoon(session);runSummary(session,{auto:true});
+       session.data.autoSummary=true;saveSoon(session,{drawn:''});runSummary(session,{auto:true});
       }
     }
    }
@@ -9261,7 +9312,7 @@
    opening:session=>{for(const m of session.menus)m.close();const s=selections.get(session.reader);if(s&&s.node&&s.node.isConnected)putAway(session.reader);}}):null;
   const study=RS&&typeof RS.create==='function'?RS.create({headTitle,Z,runtime,t,T,log,describe,el,button,group,menu,clean,renderMarkdown,say,copyText,toNote,structure,goToPage,jumpWithReturn,saveSoon,whenLoaded,
    aiSettings,answeredBy,byLabel,tagLabel,localLine,bridgeNotice,noAI:noAIText,untilCancelled,isCancel,newToken:()=>TR.token(),attachmentOf,itemOf,fieldOf,pageLabelOf,pageCount,
-   tabstops,slideIndicator,uiState,persistUI,PAGE_BASE,openExternalURL,openInline,startSnip,cyclePages,loadFigures,setBadge,summaryInput:(structured,options)=>PC.summaryInput(structured,options),pagesWatch,openEditor,editing,showEdited,editedTip,confirmRedo,
+   tabstops,slideIndicator,uiState,persistUI,PAGE_BASE,openExternalURL,openInline,startSnip,cyclePages,loadFigures,setBadge,summaryInput:(structured,options)=>PC.summaryInput(structured,options),pagesWatch,openEditor,caretAtEnd,editing,showEdited,editedTip,confirmRedo,
    // Which file the view shows: it moves on a reload (noteView), so what was read before it is not written after it.
    fileGen:session=>{try{noteView(session);}catch(error){log(error);}return session.fileGen||0;},
    // The citation card is made after the tabs; the 인용 tab asks for it when it needs it, so both share one request per reference.

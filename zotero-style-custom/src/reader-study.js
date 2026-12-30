@@ -21,6 +21,7 @@
   const pagesWatch=typeof ctx.pagesWatch==='function'?ctx.pagesWatch:()=>()=>false;
   // A person's own words (reader-assist.js openEditor): the brief rows are corrected by hand the same way.
   const openEditor=typeof ctx.openEditor==='function'?ctx.openEditor:()=>{};
+  const caretAtEnd=typeof ctx.caretAtEnd==='function'?ctx.caretAtEnd:()=>{};
   const editing=typeof ctx.editing==='function'?ctx.editing:()=>false;
   const showEdited=typeof ctx.showEdited==='function'?ctx.showEdited:()=>{};
   const editedTip=typeof ctx.editedTip==='function'?ctx.editedTip:()=>'';
@@ -234,9 +235,9 @@
      const cat=PS.categoryOf(pick.cat),key=newKey();if(!key)throw own('이 Zotero에서는 주석을 만들 수 없습니다.');
      const comment=t(cat.label)+' · '+t('자동 하이라이트');
      // Written down before it is drawn: when the reader is closed meanwhile, it can still be taken back on the next opening.
-     keys[key]={cat:cat.id,comment,at:Date.now()};saveSoon(session);
+     keys[key]={cat:cat.id,comment,at:Date.now()};saveSoon(session,{drawn:''});
      try{await api.saveFromJSON(attachment,{key,type:'highlight',color:cat.color,comment,text,pageLabel:pageLabelOf(session,place.pageIndex),sortIndex:place.sortIndex,position:{pageIndex:place.pageIndex,rects:place.rects}});}
-     catch(error){delete keys[key];saveSoon(session);throw error;}
+     catch(error){delete keys[key];saveSoon(session,{drawn:''});throw error;}
      have.add(place.pageIndex+'|'+text);made++;counts[cat.id]=(counts[cat.id]||0)+1;
      if(made%4===0)autoSay(session,T('하이라이트를 표시하는 중… {0}/{1}',made,picks.length));
     }
@@ -629,6 +630,7 @@
    ui.input.addEventListener('drop',event=>plain(event,event.dataTransfer));
    ui.input.addEventListener('input',()=>noteChanged(session));
    ui.input.addEventListener('blur',()=>noteChanged(session,{now:true}));
+   ui.input.addEventListener('focus',()=>followNote(session));
    const row=group(el(doc,'div',{'class':'sc-ra-row sc-ra-wrap'},c.root));
    ui.save=button(session,row,{label:'Zotero 노트로 저장',iconName:'noteAdd',cls:'sc-ra-primary',mark:'note',onClick:()=>saveNote(session)});
    button(session,row,{label:'하이라이트 붙이기',title:'이 PDF의 하이라이트를 노트 끝에 붙입니다',iconName:'highlight',cls:'sc-ra-secondary',mark:'cache',onClick:()=>{
@@ -646,7 +648,7 @@
     ui.timer=null;if(session.destroyed)return;
     const data=noteData(session),text=noteText(session).slice(0,NOTE_LIMIT);
     if(text===String(data.text||''))return;
-    data.text=text;data.at=Date.now();saveSoon(session);paintNote(session);
+    data.text=text;data.at=Date.now();saveSoon(session,{drawn:'note'});paintNote(session);
    };
    cancel(session,ui.timer);ui.timer=null;
    if(now)commit();else ui.timer=later(session,commit,500);
@@ -662,6 +664,13 @@
   function renderNote(session){
    const ui=state(session).note;if(!ui)return;
    setNoteText(session,String(noteData(session).text||''));paintNote(session);
+  }
+  /* What was written in another reader of the paper, unless something is being typed here. The box is touched only when it
+     holds other words, and one that is typed in next goes on after them. */
+  function followNote(session){
+   const ui=state(session).note;if(!ui||!session.loaded||ui.timer!==null)return;
+   if(noteText(session).slice(0,NOTE_LIMIT)===String(noteData(session).text||'')){paintNote(session);return;}
+   renderNote(session);if(session.doc.activeElement===ui.input)caretAtEnd(ui.input);
   }
   /* The draft as a child note of the paper. The same note is written again only while it still holds exactly
      what was written last time: a note the reader has since edited in Zotero is theirs, and a new one is made. */
@@ -682,7 +691,7 @@
     }catch(error){log(error);}
    }
    if(!updated)data.noteID=String(await library.createNoteHTML(item.id,html)||'');
-   data.noteHTML=html;data.savedAt=Date.now();saveSoon(session);paintNote(session);
+   data.noteHTML=html;data.savedAt=Date.now();saveSoon(session,{drawn:'note'});paintNote(session);
    say(session,updated?t('Zotero 노트를 갱신했습니다.'):t('하위 노트로 저장했습니다.'));
   }
 
@@ -738,7 +747,7 @@
   function renderQuiz(session){
    const ui=state(session).quiz;if(!ui)return;
    const doc=session.doc,quiz=quizData(session);
-   paintQuizHead(session);ui.body.replaceChildren();
+   paintQuizHead(session);ui.body.replaceChildren();ui.drawn=quiz;
    if(!quiz||!Array.isArray(quiz.questions)||!quiz.questions.length){tabstops(session);return;}
    const picked=Array.isArray(quiz.picked)?quiz.picked:(quiz.picked=[]),total=quiz.questions.length;
    const done=quiz.questions.every((q,i)=>Number.isInteger(picked[i]));
@@ -845,7 +854,8 @@
    let text=String(entry.text||'');
    if(kind==='keys'){const terms=PS.parseKeywords(text);if(terms.length)text=terms.map(x=>x.term+' — '+x.text).join('\n');}
    else{const lines=PS.briefLines(text);if(lines.length)text=lines.map((line,i)=>(i+1)+'. '+line).join('\n');}
-   openEditor(session,{kind,card:u.root,before:u.startRow,entry,text,label:kind==='tldr'?'3줄 요약 고치기':'키워드 사전 고치기',limit:6000,paint:renderBrief,back:u.edit});
+   const language=aiSettings().language;
+   openEditor(session,{kind,card:u.root,before:u.startRow,entry,text,label:kind==='tldr'?'3줄 요약 고치기':'키워드 사전 고치기',limit:6000,paint:renderBrief,put:()=>{const all=briefData(session);(all[kind]||(all[kind]={}))[language]=entry;},back:u.edit});
   }
   async function runBrief(session,kind,{force=false}={}){
    const ui=state(session).brief,u=ui&&ui[kind];if(!u||u.state==='loading')return;
@@ -895,6 +905,13 @@
     try{draw();}catch(error){log(error);}
    }
   }
+  /* Something was made or changed in another reader of the paper: what these tabs hold is drawn again. The lists of
+     highlights and comments follow the PDF's own annotations (tick). The quiz stays at its question, unless it is a new one. */
+  function follow(session,{noteOnly=false}={}){
+   const st=session.study;if(!st)return;
+   const draws=noteOnly?[]:[()=>st.brief&&renderBrief(session),()=>st.marks&&paintAuto(session),()=>st.explain&&renderExplain(session),()=>st.cites&&renderCites(session),()=>{if(st.quiz){if(st.quiz.drawn!==quizData(session))st.quiz.at=null;renderQuiz(session);}}];
+   for(const draw of [...draws,()=>followNote(session)])try{draw();}catch(error){log(error);}
+  }
   /* The AI tab's language was switched: the short cards show that language's text. */
   function languageChanged(session){try{if(session.study&&session.study.brief)renderBrief(session);}catch(error){log(error);}}
   function destroy(session){
@@ -909,7 +926,7 @@
    runBrief(session,kind,{}).catch(error=>log(error));return true;
   }
   // citingSentences: the body's sentences that cite a reference, pages from 1, for the card over the paper (ctx.citingSentences).
-  return {build,buildBrief,show,loaded,languageChanged,destroy:session=>{destroyCites(session);destroy(session);},tick,keepExplanation,saveComment,saveHighlight,openBrief,runAuto,marksOf,refreshLists,citingSentences:citedIn};
+  return {build,buildBrief,show,loaded,follow,languageChanged,destroy:session=>{destroyCites(session);destroy(session);},tick,keepExplanation,saveComment,saveHighlight,openBrief,runAuto,marksOf,refreshLists,citingSentences:citedIn};
  }
  const api={create};
  if(typeof module==='object'&&module.exports)module.exports=api;
