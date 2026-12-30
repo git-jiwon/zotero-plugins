@@ -693,6 +693,12 @@
    if(noteText(session).slice(0,NOTE_LIMIT)===String(noteData(session).text||'')){paintNote(session);return;}
    renderNote(session);if(session.doc.activeElement===ui.input)caretAtEnd(ui.input);
   }
+  // The saved note is in the box, which takes words from then on. Called again (pages were taken out), it leaves what is being typed.
+  function loadedNote(session){
+   const ui=session.study.note;if(!ui||!session.loaded)return;
+   if(ui.input.getAttribute('contenteditable')==='true'){followNote(session);return;}
+   renderNote(session);ui.input.setAttribute('contenteditable','true');
+  }
   /* The draft as a child note of the paper. The same note is written again only while it still holds exactly
      what was written last time: a note the reader has since edited in Zotero is theirs, and a new one is made. */
   async function saveNote(session){
@@ -924,7 +930,7 @@
   /* The paper's saved work has been read: every tab draws what it holds. */
   function loaded(session){
    const st=session.study;if(!st)return;
-   for(const draw of [()=>st.brief&&renderBrief(session),()=>st.marks&&(paintAuto(session),renderMarks(session)),()=>st.comments&&renderComments(session),()=>st.explain&&renderExplain(session),()=>st.cites&&renderCites(session),()=>{if(!st.note)return;renderNote(session);st.note.input.setAttribute('contenteditable','true');},()=>{if(st.quiz){st.quiz.at=null;renderQuiz(session);}}]){
+   for(const draw of [()=>st.brief&&renderBrief(session),()=>st.marks&&(paintAuto(session),renderMarks(session)),()=>st.comments&&renderComments(session),()=>st.explain&&renderExplain(session),()=>st.cites&&renderCites(session),()=>loadedNote(session),()=>{if(st.quiz){st.quiz.at=null;renderQuiz(session);}}]){
     try{draw();}catch(error){log(error);}
    }
   }

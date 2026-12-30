@@ -733,7 +733,7 @@
    session.data=other.data;
    // The file was replaced since that reader opened it. As after a reload (forgetText), what was made stays; the places on the file before go.
    const fp=fingerprintOf(await fileSignature(session)),data=session.data;
-   if(fp&&data.fp&&data.fp!==fp){dropKeptPlaces(session);dropListenPage(data);data.fp=fp;saveSoon(session,{drawn:''});}
+   if(fp&&data.fp&&data.fp!==fp){const lost=apart.get(data);if(lost)lost.moved=true;dropKeptPlaces(session);dropListenPage(data);data.fp=fp;saveSoon(session,{drawn:''});}
    return true;
   }
   /* The paper's saved work as its file has it, or null. Another program, a virus scanner or a sync program for one, may hold
@@ -746,7 +746,7 @@
     if(saved||!store.unread(name))return saved;
     if(ms)await pause(ms);
    }
-   apart.add(session.data);session.unreadWork=true;return null;
+   apart.set(session.data,{});session.unreadWork=true;return null;
   }
   // Saved while an answer was being written, and never finished: what had come of it is an answer cut short.
   // With nothing come yet, the exchange it was to replace stands there again, and the question put right at the end.
@@ -776,7 +776,8 @@
    if(await workInHand(session))return session.data;
    const gen=session.fileGen||0,goneAt=session.placesGone||0;
    const [saved,sig]=await Promise.all([readWork(session),fileSignature(session)]);
-   const fp=fingerprintOf(sig);
+   const fp=fingerprintOf(sig),lost=apart.get(session.data);
+   if(lost)Object.assign(lost,{fp,cut:(session.placesGone||0)!==goneAt});
    if(saved&&saved.v===1){
     const moved=fitWork(saved,fp);Object.assign(session.data,saved);
     if(moved)saveSoon(session,{drawn:'ex'});
@@ -843,16 +844,21 @@
   }
   /* Work that could not be read when the paper was opened (`apart`: the data begun without it) is read once more before
      anything is saved over it: another program may have let go of the file since. What it holds comes back in front of
-     what was made meanwhile, and every reader of the paper draws it. Not read this time either, it is put aside
-     (store.write). Such saves go one after another (`rescues`, by name), and the paper opened next waits for them (readWork). */
-  const apart=new WeakSet(),rescues=new Map(),UNREAD='저장된 대화와 노트를 읽지 못했습니다. 새로 쓰기 전에 PDF를 닫았다가 다시 열면 돌아올 수 있습니다. 파일은 지우지 않고 Zotero 데이터 폴더의 style-custom-reader에 남겨 둡니다.';
+     what was made meanwhile, and every reader of the paper draws it. It is of the PDF's file as that was then (`fp`), and
+     pages taken out since (`cut`), or the file replaced (`moved`), do to it what they did to the rest. Not read this time
+     either, it is put aside (store.write). Such saves go one after another (`rescues`, by name), and the paper opened next
+     waits for them (readWork). */
+  const apart=new WeakMap(),rescues=new Map(),UNREAD='저장된 대화와 노트를 읽지 못했습니다. 새로 쓰기 전에 PDF를 닫았다가 다시 열면 돌아올 수 있습니다. 파일은 지우지 않고 Zotero 데이터 폴더의 style-custom-reader에 남겨 둡니다.';
   async function takeBack(session){
-   const name=session.name+'.state',data=session.data;if(!apart.has(data))return;
+   const name=session.name+'.state',data=session.data,lost=apart.get(data);if(!lost)return;
    const saved=await store.read(name,{touch:!session.probing});if(!saved)return;
    const typed=String(data.note&&data.note.text||'');
    try{
     if(saved.v!==1)throw new Error(name+' holds something else');
-    fitWork(saved,data.fp);apart.delete(data);joinWork(data,saved);
+    fitWork(saved,lost.fp);
+    if(lost.cut)markPrior(saved);
+    if(lost.cut||lost.moved){clearPlaces(saved);dropListenPage(saved);}
+    apart.delete(data);joinWork(data,saved);
    }catch(error){log(error);unread.set(name,null);return;}
    for(const s of [session,...sharers(session)])if(!s.destroyed)try{
     s.behind=new Set(PARTS);
@@ -2204,6 +2210,7 @@
    const {mode='paper',forcePage=false,mine=false,intent=null,passage=null,over=null,at:page=0}=opts;
    if(session.chatBusy)return;
    session.held=false;
+   try{noteView(session);}catch(error){log(error);}
    // The conversation the question belongs to: the answer is written there, even if the panel's conversation is
    // cleared or replaced meanwhile.
    const thread=session.data.chat,general=mode==='general';
@@ -5261,6 +5268,7 @@
   function dropKept(session){
    try{dropKeptPlaces(session);}catch(error){log(error);}
    const d=session.data;if(!d||session.probing)return;
+   const lost=apart.get(d);if(lost)lost.cut=true;
    markPrior(d,session.chatSince);
    // So does an exchange that is out of the conversation now and can come back to it: one just deleted, one being asked anew.
    for(const chat of [session.gone&&session.gone.gone,session.chatRun&&session.chatRun.was])if(chat)markPrior({chat},session.chatSince);

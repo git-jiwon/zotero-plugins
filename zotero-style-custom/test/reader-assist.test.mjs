@@ -5531,15 +5531,18 @@ test('a summary made before Zotero took pages out of the file is let go when the
 });
 
 test('the conversation kept across pages taken out starts, on the next opening, from the first question asked after them, however close in time; the questions before go with their answers',async()=>{
- const io=memoryIO();const f=fixture({io});await f.open();
- f.aiReplies.push('Before.');typeText(f,'Asked before?');f.press(f.byText('Send'));await settle(30);
- rewriteFile(f,io);reloadFile(f);await f.sync();await settle(20);
- f.aiReplies.push('After.');typeText(f,'Asked after?');f.press(f.byText('Send'));await settle(30);
- assert.deepEqual(f.sessionOf().data.chat.map(m=>m.content),['Asked before?','Before.','Asked after?','After.'],'all of it is shown while the paper is open');
- await new Promise(r=>setTimeout(r,900));f.stop();await settle(20);
- const g=fixture({io,structCache:false});await g.open();await settle(20);
- assert.deepEqual(g.sessionOf().data.chat.map(m=>m.content),['Asked after?','After.']);
- g.stop();
+ // Asked after the panel's next look at the file, or before it.
+ for(const looked of [true,false]){
+  const io=memoryIO();const f=fixture({io});await f.open();
+  f.aiReplies.push('Before.');typeText(f,'Asked before?');f.press(f.byText('Send'));await settle(30);
+  rewriteFile(f,io);reloadFile(f);if(looked){await f.sync();await settle(20);}
+  f.aiReplies.push('After.');typeText(f,'Asked after?');f.press(f.byText('Send'));await settle(30);await f.sync();await settle(20);
+  assert.deepEqual(f.sessionOf().data.chat.map(m=>m.content),['Asked before?','Before.','Asked after?','After.'],'all of it is shown while the paper is open');
+  await new Promise(r=>setTimeout(r,900));f.stop();await settle(20);
+  const g=fixture({io,structCache:false});await g.open();await settle(20);
+  assert.deepEqual(g.sessionOf().data.chat.map(m=>m.content),['Asked after?','After.'],'looked '+looked);
+  g.stop();
+ }
 });
 
 test('the place kept for 이어서 듣기 names no page once pages were taken out; a page turned keeps it',async()=>{
@@ -8830,6 +8833,32 @@ test('saved work that comes back from a file made for another PDF is fitted to t
  }
  const other=await heldWork(3,{work:{v:7}});await other.go();const was=other.f.fileIO.files.get(other.file);await talk(other.f,['New?','Yes.']);await wait(1000);other.f.stop();await settle(60);
  assert.deepEqual(inTheFile(other.f),['New?','Yes.']);assert.deepEqual(other.aside(),[was]);
+});
+
+test('pages turned or taken out while another program holds the paper’s file: what it holds is of the file the paper was opened with, and stays; pages taken out let go of its places, and what the study tabs made goes the next time the paper is opened',async()=>{
+ const work={summary:{one:{text:'## Summary\nOn p. 3.',at:1}},ex:[{id:'e1',kind:'text',text:'x',at:1,page:3,position:{pageIndex:2,rects:[]},thread:[]}],position:{index:1,sig:'s',text:'t',page:3}};
+ for(const turned of [true,false])for(const early of [false,true]){
+  const {f,go,aside}=await heldWork(3,{work}),why=JSON.stringify({turned,early});if(!early)await go();
+  rewriteFile(f,f.fileIO);reloadFile(f,{turned});await f.sync();await settle(40);if(early)await go();
+  await wait(1000);await f.sync();await settle(40);const d=f.sessionOf().data;
+  assert.deepEqual(talked(f),SAID,why);assert.deepEqual(Object.keys(d.summary),['one'],why);assert.deepEqual([d.ex[0].page,!!d.ex[0].position,d.position.page],turned?[3,true,3]:[null,false,null],why);assert.match(d.fp,/^2222:9/,why);
+  f.stop();await settle(60);assert.deepEqual(aside(),[],why);
+  const g=fixture({io:f.fileIO,structCache:false});await g.open();await settle(60);
+  assert.deepEqual([talked(g).length,Object.keys(g.sessionOf().data.summary).length,g.sessionOf().data.ex.length],turned?[6,1,1]:[0,0,1],why);g.stop();await settle(20);
+ }
+ // Replaced since, and opened in another window: its places go, and the rest stays.
+ const {f,go,aside}=await heldWork(3,{work});await go();rewriteFile(f,f.fileIO);const {g}=await openTwice(f);await wait(1000);await settle(40);const d=f.sessionOf().data;
+ assert.ok(g.sessionOf().data===d);assert.deepEqual(talked(f),SAID);assert.deepEqual([Object.keys(d.summary),d.ex[0].page,!!d.ex[0].position,d.position.page],[['one'],null,false,null]);assert.match(d.fp,/^2222:9/);
+ f.stop();await settle(40);assert.deepEqual(inTheFile(f),SAID);assert.deepEqual(aside(),[]);
+});
+
+test('a note being typed as Zotero reloads the file without some of its pages keeps its words, in the box and in what is saved; pages taken out before the saved note could be read do not open the box',async()=>{
+ const {f:h,go}=await heldWork(2);await goTab(h,'note');reloadFile(h);await h.sync();await settle(20);assert.equal(h.sessionOf().placesGone,1);assert.equal(noteBox(h).getAttribute('contenteditable'),'false');
+ await go();assert.equal(noteBox(h).getAttribute('contenteditable'),'true');assert.equal(noteBox(h).textContent,'My notes.\n');h.stop();await settle(20);
+ const f=fixture();await f.open();await goTab(f,'note');typeNote(f,'Begun');await wait(560);const more=typeNote(f,' since');
+ reloadFile(f);await f.sync();await settle(20);assert.equal(f.sessionOf().placesGone,1,'pages were taken out');
+ assert.ok(noteBox(f).lastChild===more);assert.equal(noteBox(f).textContent,'Begun since');await wait(560);assert.equal(f.sessionOf().data.note.text,'Begun since');
+ f.stop();await settle(20);assert.equal(JSON.parse(f.fileIO.files.get(f.folder+'1-ATT.state.json')).note.text,'Begun since');
 });
 
 test('two saves that meet while the held file is read once more, or put aside: what it holds is there once, and only one file is put aside',async()=>{
