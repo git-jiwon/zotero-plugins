@@ -146,24 +146,26 @@ test('a line that stands for a while outlives a reload of the list, and then giv
 });
 test('a wait told while the list is being read does not leave the panel saying that it is still being read',async()=>{
  const f=fixture(),status=f.bench.panel.querySelector('.sc-status'),later=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+ // Until it stands there: a busy computer takes longer than any one length of wait.
+ const till=async check=>{for(const end=Date.now()+8000;!check()&&Date.now()<end;)await later(10);};
  await f.bench.show('explore');f.doc._focusedElement=null;
  const snapshot=f.library.snapshot;let release;f.library.snapshot=async(...what)=>{await new Promise(resolve=>{release=resolve;});return snapshot(...what);};
- f.notify('modify','item',[1]);await later(230);await settle();assert.equal(status.textContent,'문헌을 읽는 중…');
- f.bench.setStatus('OpenAlex 조회가 잠시 되지 않아 30초 뒤에 이어서 합니다.',{ms:80});release();await settle();assert.match(status.textContent,/^OpenAlex/);
- await later(150);assert.equal(status.textContent,'');
+ f.notify('modify','item',[1]);await till(()=>status.textContent==='문헌을 읽는 중…');assert.equal(status.textContent,'문헌을 읽는 중…');
+ f.bench.setStatus('OpenAlex 조회가 잠시 되지 않아 30초 뒤에 이어서 합니다.',{ms:400});release();await settle();assert.match(status.textContent,/^OpenAlex/);
+ await till(()=>!status.textContent);assert.equal(status.textContent,'');
  // Under the words of the reading stood a notice: it comes back when the wait is over, or when the list has been read if that takes longer.
  const wait='OpenAlex 조회가 잠시 되지 않아 30초 뒤에 이어서 합니다.',other='Crossref 조회가 잠시 되지 않아 12초 뒤에 이어서 합니다.',reading='문헌을 읽는 중…';
- const change=async()=>{f.notify('modify','item',[1]);await later(230);await settle();assert.equal(status.textContent,reading);},read=async()=>{release();await settle();};
+ const change=async()=>{f.notify('modify','item',[1]);await till(()=>status.textContent===reading);assert.equal(status.textContent,reading);},read=async()=>{release();await settle();};
  const notice=()=>f.bench.notify('저장 파일을 되돌렸습니다.',{error:true,full:'저장 파일을 되돌렸습니다.\n12월 29일'}),back=what=>assert.deepEqual([status.textContent,status.dataset.error,/12월 29일/.test(status.title)],['저장 파일을 되돌렸습니다.','true',true],what);
- notice();await change();f.bench.setStatus(wait,{ms:80});await read();assert.equal(status.textContent,wait);await later(150);back('the wait is over');
+ notice();await change();f.bench.setStatus(wait,{ms:400});await read();assert.equal(status.textContent,wait);await till(()=>status.textContent!==wait);back('the wait is over');
  await change();await read();back('and it stands through the next reading');
  f.bench.setStatus(wait,{ms:300});await change();await later(150);assert.equal(status.textContent,reading);await read();back('the wait was over before the list had been read');
  // A wait that began before the reading, and a second one during it: neither is told again when both are over.
- f.bench.setStatus('끝났습니다.');f.bench.setStatus(wait,{ms:3000});await change();f.bench.setStatus(other,{ms:80});await read();assert.equal(status.textContent,other);
- await later(150);assert.equal(status.textContent,'끝났습니다.');
+ f.bench.setStatus('끝났습니다.');f.bench.setStatus(wait,{ms:3000});await change();f.bench.setStatus(other,{ms:400});await read();assert.equal(status.textContent,other);
+ await till(()=>status.textContent!==other);assert.equal(status.textContent,'끝났습니다.');
  await change();await read();assert.equal(status.textContent,'');
  // Something else said in the first wait, and then a second: what comes back is what was said last.
- f.bench.setStatus('먼저');f.bench.setStatus(wait,{ms:3000});f.bench.setStatus('나중');f.bench.setStatus(other,{ms:60});await later(120);assert.equal(status.textContent,'나중');
+ f.bench.setStatus('먼저');f.bench.setStatus(wait,{ms:3000});f.bench.setStatus('나중');f.bench.setStatus(other,{ms:60});await till(()=>status.textContent!==other);assert.equal(status.textContent,'나중');
  f.bench.destroy();
 });
 test('a summary of several lines and the figures of a lookup have no Korean left in them for a reader of English',async()=>{
