@@ -3,13 +3,13 @@
     "zotpop@sungjaeyoon.dev": {
       "updates": [
         {
-          "version": "0.58.6",
-          "update_link": "https://github.com/git-jiwon/zotero-plugins/releases/download/zotpop-v0.58.6/zotpop-0.58.6.xpi",
-          "update_hash": "sha256:e85eb3ba700f20d9b5751b72ddd4613fdb6148713ead7703115a400a070aecb4",
+          "version": "0.58.7",
+          "update_link": "https://github.com/git-jiwon/zotero-plugins/releases/download/zotpop-v0.58.7/zotpop-0.58.7.xpi",
+          "update_hash": "sha256:763ad9b9325b9e092f0242186da9cfed76e36dad66a419640ed6eacb34812964",
           "applications": {
             "zotero": {
               "strict_min_version": "6.999",
-              "strict_max_version": "10.*"
+              "strict_max_version": "11.*"
             }
           }
         }
