@@ -682,9 +682,11 @@
      next key, and as the reader leaves it. */
   function noteOver(session,text,typed){
    const ui=session.study&&session.study.note,over=String(text||'').trimEnd();if(!ui)return;
-   const box=noteText(session);
-   if(!clean(box)||ui.timer===null&&box.slice(0,NOTE_LIMIT)!==typed){cancel(session,ui.timer);ui.timer=null;followNote(session);return;}
-   if(over)ui.input.insertBefore(session.doc.createTextNode(over+'\n\n'),ui.input.firstChild);
+   const box=noteText(session),none=!clean(box);
+   if(ui.timer===null&&(none||box.slice(0,NOTE_LIMIT)!==typed)){followNote(session);return;}
+   // All of it was rubbed out a moment ago, and that is not kept yet: the saved note alone.
+   if(none){setNoteText(session,String(text||''));if(session.doc.activeElement===ui.input)caretAtEnd(ui.input);}
+   else if(over)ui.input.insertBefore(session.doc.createTextNode(over+'\n\n'),ui.input.firstChild);
    paintNote(session);
   }
   /* What was written in another reader of the paper, unless something is being typed here. The box is touched only when it

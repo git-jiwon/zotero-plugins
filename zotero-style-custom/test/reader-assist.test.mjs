@@ -8888,8 +8888,10 @@ test('the saved note that comes back is in the box at once, in both windows, so 
  for(const how of ['left','typed','rubbed out']){
   const {f,go,aside}=await heldWork(3);await go();const {g}=await openTwice(f);await talk(f,['New?','Yes.']);
   for(const x of [f,g]){await goTab(x,'note');const box=noteBox(x);Object.defineProperty(box,'innerText',{configurable:true,get(){return this.textContent;}});box.dispatchEvent(new x.win.Event('focus'));}
-  if(how==='rubbed out'){await wait(420);typeNote(f,'x').remove();noteBox(f).dispatchEvent(new f.win.Event('input',{bubbles:true}));}
-  await until(()=>talked(f).length===8);assert.deepEqual([f,g].map(x=>noteBox(x).textContent),['My notes.\n','My notes.\n'],how);
+  // Kept, and rubbed out again in the half second before the note comes back.
+  if(how==='rubbed out'){const word=typeNote(f,'x');await until(()=>f.sessionOf().data.note.text==='x');word.remove();for(let i=0;i<200&&talked(f).length<8;i++){noteBox(f).dispatchEvent(new f.win.Event('input',{bubbles:true}));await wait(20);}}
+  await until(()=>talked(f).length===8);assert.deepEqual([f,g].map(x=>noteBox(x).textContent),['My notes.\n',how==='rubbed out'?'My notes.\n\nx':'My notes.\n'],how);
+  if(how==='rubbed out'){await wait(560);f.service.sync(g.reader._window,[g.reader],'t2');await settle(12);assert.equal(noteBox(g).textContent,'My notes.\n');}
   if(how==='typed')typeNote(f,'More.');else for(const x of [f,g])noteBox(x).dispatchEvent(new x.win.Event('blur'));
   await wait(560);const kept='My notes.\n'+(how==='typed'?'More.':'');assert.equal(f.sessionOf().data.note.text,kept,how);
   f.stop();await settle(40);assert.equal(JSON.parse(f.fileIO.files.get(f.folder+'1-ATT.state.json')).note.text,kept,how);assert.deepEqual(aside(),[]);
