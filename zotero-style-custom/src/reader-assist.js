@@ -730,7 +730,7 @@
    const other=session.noSave?null:[...sessions.values()].find(s=>s!==session&&s.name===session.name&&!s.noSave&&s.reading);
    if(!other)return false;
    try{await other.reading;}catch(_){return false;}
-   session.data=other.data;
+   session.data=other.data;session.unreadWork=apart.has(other.data);
    // The file was replaced since that reader opened it. As after a reload (forgetText), what was made stays; the places on the file before go.
    const fp=fingerprintOf(await fileSignature(session)),data=session.data;
    if(fp&&data.fp&&data.fp!==fp){const lost=apart.get(data);if(lost)lost.moved=true;dropKeptPlaces(session);dropListenPage(data);data.fp=fp;saveSoon(session,{drawn:''});}
@@ -740,7 +740,7 @@
      the file for a moment: it is tried again. One that cannot be read at all is said to be (drawSaved), and kept (putAside). */
   async function readWork(session){
    const name=session.name+'.state',pause=ms=>typeof Z.Promise?.delay==='function'?Z.Promise.delay(ms):sleepIn(null,ms);
-   await rescues.get(name);                                  // a reader closed a moment ago has work of its own to put there first
+   await saves.get(name)?.done;                              // a reader of the paper closed a moment ago may still be writing it
    for(const ms of [300,1000,0]){
     const saved=await store.read(name,{touch:!session.probing});
     if(saved||!store.unread(name))return saved;
@@ -846,9 +846,8 @@
      anything is saved over it: another program may have let go of the file since. What it holds comes back in front of
      what was made meanwhile, and every reader of the paper draws it. It is of the PDF's file as that was then (`fp`), and
      pages taken out since (`cut`), or the file replaced (`moved`), do to it what they did to the rest. Not read this time
-     either, it is put aside (store.write). Such saves go one after another (`rescues`, by name), and the paper opened next
-     waits for them (readWork). */
-  const apart=new WeakMap(),rescues=new Map(),UNREAD='저장된 대화와 노트를 읽지 못했습니다. 새로 쓰기 전에 PDF를 닫았다가 다시 열면 돌아올 수 있습니다. 파일은 지우지 않고 Zotero 데이터 폴더의 style-custom-reader에 남겨 둡니다.';
+     either, it is put aside (store.write). Such saves (`held`) go one after another. */
+  const apart=new WeakMap(),UNREAD='저장된 대화와 노트를 읽지 못했습니다. 새로 쓰기 전에 PDF를 닫았다가 다시 열면 돌아올 수 있습니다. 파일은 지우지 않고 Zotero 데이터 폴더의 style-custom-reader에 남겨 둡니다.';
   async function takeBack(session){
    const name=session.name+'.state',data=session.data,lost=apart.get(data);if(!lost)return;
    const saved=await store.read(name,{touch:!session.probing});if(!saved)return;
@@ -860,23 +859,30 @@
     if(lost.cut||lost.moved){clearPlaces(saved);dropListenPage(saved);}
     apart.delete(data);joinWork(data,saved);
    }catch(error){log(error);unread.set(name,null);return;}
+   const front=Array.isArray(saved.chat)?saved.chat.length:0;
    for(const s of [session,...sharers(session)])if(!s.destroyed)try{
-    s.behind=new Set(PARTS);
+    s.behind=new Set(PARTS);s.unreadWork=false;
+    if(s.gone)s.gone.at+=front;                              // an exchange deleted since goes back behind what came in front
     if(s.ui.chatNote.textContent===t(UNREAD))s.ui.chatNote.textContent='';
     if(s.ui.status.textContent===t(UNREAD))say(s,'');
-    if(study&&study.noteOver(s,saved.note&&saved.note.text,typed))s.behind.delete('note');
+    if(study){study.noteOver(s,saved.note&&saved.note.text,typed);s.behind.delete('note');}
+    catchUp(s);
    }catch(error){log(error);}
   }
   /* What was saved, under or in front of what was made since. The conversation stays the array it is and an object the
      object it is, for what is being made holds on to them. Of what there is one of (a summary in a language, a card's
-     answer, the quiz, the listening place) the one made since stays; `DEPTH` is how many keys down such a one is. */
+     answer, the quiz, the listening place) the one made since stays, but for one the reader had put right by hand
+     (`editedAt`); `DEPTH` is how many keys down such a one is. */
   const DEPTH={summary:1,tr:1,cite:2,brief:2,hl:2};
   function joinWork(data,saved){
    const plain=v=>!!v&&typeof v==='object'&&!Array.isArray(v);
    const under=(now,was,depth)=>{
     const since={...now};for(const k of Object.keys(now))delete now[k];
     Object.assign(now,was,since);
-    if(depth>1)for(const k of Object.keys(since))if(plain(since[k])&&plain(was[k]))under(since[k],was[k],depth-1);
+    for(const k of Object.keys(since))if(plain(since[k])&&plain(was[k])){
+     if(depth>1)under(since[k],was[k],depth-1);
+     else if(was[k].editedAt&&!since[k].editedAt)now[k]=was[k];
+    }
    };
    for(const key of Object.keys(saved)){
     const was=saved[key],now=data[key];
@@ -885,19 +891,18 @@
     else if(key==='chat'){if(Array.isArray(was))now.unshift(...was);}
     else if(key==='ex')data.ex=[...now,...was];              // newest first
     else if(key==='pins')data.pins=[...new Set([...was,...now])];
-    else if(key==='note'){const over=String(was.text||'');data.note={...was,...now,text:!clean(now.text)?over:over.trimEnd()?over.trimEnd()+'\n\n'+now.text:now.text};}
+    else if(key==='note'){const over=String(was.text||'');Object.assign(now,{...was,...now,text:!clean(now.text)?over:over.trimEnd()?over.trimEnd()+'\n\n'+now.text:now.text});}
     else if(DEPTH[key]&&plain(was)&&plain(now))under(now,was,DEPTH[key]);
    }
   }
-  // A write that fails is left to whoever closes last: every reader of the paper has something to save then.
+  /* The save under way of each file, by name: {done, held}. The paper opened next waits for it (readWork). A write that fails
+     is left to whoever closes last: every reader of the paper has something to save then. */
+  const saves=new Map();
   function writeWork(session){
    session.changed=false;session.writing=(session.writing||0)+1;
-   const name=session.name+'.state',data=session.data,before=rescues.get(name);let done;
-   if(!before&&!apart.has(data))done=store.write(name,data);
-   else{
-    done=Promise.resolve(before).then(()=>takeBack(session)).then(()=>store.write(name,data)).then(ok=>{if(ok)apart.delete(data);return ok;});
-    rescues.set(name,done);done.then(()=>{if(rescues.get(name)===done)rescues.delete(name);});
-   }
+   const name=session.name+'.state',data=session.data,last=saves.get(name),held=apart.has(data)||!!last&&last.held;
+   const done=held?Promise.resolve(last&&last.done).then(()=>takeBack(session)).then(()=>store.write(name,data)).then(ok=>{if(ok)apart.delete(data);return ok;}):store.write(name,data);
+   const save={done,held};saves.set(name,save);done.then(()=>{if(saves.get(name)===save)saves.delete(name);});
    return done.then(ok=>{session.writing--;if(!ok)for(const s of [session,...sharers(session)])s.changed=true;});
   }
   async function saveNow(session){
@@ -911,7 +916,7 @@
    const what=session.behind;if(!what||!session.loaded)return;
    if(!session.open){session.undrawn=true;return;}
    if(texts&&texts.holding(session,session.ui.root))return;
-   for(const [part,draw] of [['summary',renderSummary],['chat',renderChat]])if(what.has(part))try{draw(session);}catch(error){log(error);}
+   keepingSight(session,()=>{for(const [part,draw] of [['summary',renderSummary],['chat',renderChat]])if(what.has(part))try{draw(session);}catch(error){log(error);}});
    session.behind=null;
    if(study)study.follow(session,what);
   }
@@ -1873,9 +1878,12 @@
    if(session.summaryState==='loading')return;
    if(!force&&summaryEntry(session)){renderSummary(session);return;}
    // The job starts at the click: closing the reader cancels it through the extraction too.
-   const token=session.summaryToken=TR.token(),began=Date.now();
+   const token=session.summaryToken=TR.token(),began=Date.now(),had=summaryEntry(session);
    session.summaryState='loading';session.summaryError='';renderSummary(session);
    try{
+    // Asked for before the saved work was read, and there is one in it: that one is shown.
+    await untilCancelled(whenLoaded(session),token);
+    if(!force&&summaryEntry(session)){session.summaryState='idle';renderSummary(session);return;}
     let structured=null;try{structured=(await untilCancelled(structure(session),token)).structured;}catch(error){if(isCancel(error,token))throw error;log(error);}
     const item=itemOf(session.reader),meta={title:fieldOf(item,'title'),abstract:fieldOf(item,'abstractNote')};
     const input=PC.summaryInput(structured||{},{meta,pageBase:PAGE_BASE}),old=pagesWatch(session);
@@ -1889,9 +1897,9 @@
     try{text=await runtime.assist.paperSummary({title:input.title,abstract:input.abstract,text:input.text,library:libraryContext(item)},{language:frozen.language,signal:token,onDelta,onFinish:f=>{incomplete=f&&f.incomplete||null;}});}
     finally{session.summaryDraft='';if(timer!==null){try{session.doc.defaultView.clearTimeout(timer);}catch(_){}}}
     if(session.destroyed)return;
-    // Words put right by hand in another reader of the paper since this was asked for stand.
+    // Words put right by hand stand when this was not asked to replace them: in another reader of the paper since, or before in a file that could be read only now (takeBack).
     const all=session.data.summary,there=all[key]||all[frozen.model+'|'+frozen.language];
-    if(!(there&&there.editedAt>began))all[key]={text,at:Date.now(),prior:old()||undefined,model:frozen.model,language:frozen.language,endpoint:frozen.endpoint,rev:frozen.rev,truncated:input.truncated,incomplete:incomplete||undefined,by:answeredBy()||undefined};
+    if(!(there&&there.editedAt&&(there.editedAt>began||there!==had)))all[key]={text,at:Date.now(),prior:old()||undefined,model:frozen.model,language:frozen.language,endpoint:frozen.endpoint,rev:frozen.rev,truncated:input.truncated,incomplete:incomplete||undefined,by:answeredBy()||undefined};
     const keys=Object.keys(all);if(keys.length>6)delete all[keys[0]];
     session.summaryState='done';saveSoon(session,{drawn:'summary'});
    }catch(error){session.summaryState='error';session.summaryError=describe(error);}
@@ -1908,14 +1916,26 @@
      answer is read from its start; 'question' brings a question just sent (`of`) to the top; 'bottom' is for a
      conversation shown again. An answer longer than LONG_ANSWER is folded unless it is the newest, with a button to
      unfold it. */
-  function renderChat(session,options){
-   keepSelected(session,session.ui.chatList,()=>drawChat(session,options));
+  function renderChat(session,options={}){
+   const draw=()=>drawChat(session,options);
+   keepSelected(session,session.ui.chatList,()=>options.scroll?draw():keepingSight(session,draw));
    if(session.behind)session.behind.delete('chat');
+  }
+  /* The message being read, at the top edge of the panel, stays where it is as others above it come or go: in another reader
+     of the paper, out of its file (takeBack), or the oldest of a long conversation (trimChat). */
+  function keepingSight(session,draw){
+   const {body,chatList}=session.ui,down=n=>n.getBoundingClientRect().top-body.getBoundingClientRect().top;let read=null,at=0;
+   try{
+    const n=[...chatList.querySelectorAll('.sc-ra-msg')].find(n=>n.getBoundingClientRect().height>0&&n.getBoundingClientRect().bottom>body.getBoundingClientRect().top);
+    if(n&&down(n)<=80){at=down(n);read=(session.drawn||[])[Number(n.getAttribute('data-index'))];}
+   }catch(_){}
+   draw();
+   try{const n=read&&bubbleOf(session,read),moved=n?down(n)-at:0;if(Math.abs(moved)>=1)body.scrollTop=(Number(body.scrollTop)||0)+moved;}catch(_){}
   }
   function drawChat(session,{scroll='keep',of=null}={}){
    const ui=session.ui,doc=session.doc,list=ui.chatList,body=ui.body;
    let kept=0;try{kept=Number(body.scrollTop)||0;}catch(_){}
-   const messages=session.data.chat;
+   const messages=session.data.chat;session.drawn=messages.slice();
    /* A question being put right keeps its box where it stands, and the conversation is drawn round it (`above`, then
       `into`): what is typed there, and a word an input method still has open, are never touched. */
    const fix=fixing(session);let into=list,above=null;

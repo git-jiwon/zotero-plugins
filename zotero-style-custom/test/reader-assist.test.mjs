@@ -8805,14 +8805,14 @@ test('a file held for longer than the paper takes to open, and free by the first
   const {f,go,tries,aside}=await heldWork(3,{work:old});await go();const d=f.sessionOf().data,g=two?(await openTwice(f)).g:null;
   assert.equal(f.sessionOf().loaded,true);assert.deepEqual(d.chat,[]);assert.match(f.panel().querySelector('.sc-ra-askbar > .sc-ra-note').textContent,/could not be read\. They may come back if you close the PDF/);
   // Made since, and the words of a note still being typed.
-  const list=d.chat,mine={summary:{both:{text:'new',at:9}},tr:{b:'B2',c:'C'},brief:{tldr:{English:{text:'new',at:9}}},hl:{keys:{NEWKEY01:{cat:'result',comment:'n',at:2}},last:{at:9,made:2}},cite:{r1:{what:'new'}},ex:[{id:'e2',kind:'text',text:'y',at:2,thread:[]}],pins:['r3','r2']};Object.assign(d,mine);const summaries=d.summary;
+  const list=d.chat,mine={summary:{both:{text:'new',at:9}},tr:{b:'B2',c:'C'},brief:{tldr:{English:{text:'new',at:9},Korean:{text:'new',at:9}}},hl:{keys:{NEWKEY01:{cat:'result',comment:'n',at:2}},last:{at:9,made:2}},cite:{r1:{what:'new'}},ex:[{id:'e2',kind:'text',text:'y',at:2,thread:[]}],pins:['r3','r2']};Object.assign(d,mine);const summaries=d.summary;
   await goTab(f,'note');typeNote(f,'Begun');await wait(520);const slow={};tries.slow=new Promise(done=>{slow.go=done;});await wait(850);
   // The first save has begun, and looks at the file once more; another one comes meanwhile, and words are typed.
   const more=typeNote(f,' since');f.sessionOf().changed=true;f.service.sync(f.win,[f.reader],'t1');slow.go();await settle(30);
   assert.equal(noteBox(f).lastChild,more);assert.equal(noteBox(f).textContent,'My notes.\n\nBegun since');
   await wait(1400);await f.sync();if(g){f.service.sync(g.reader._window,[g.reader],'t2');await settle(12);}
   assert.equal(d.chat,list);assert.equal(d.summary,summaries);assert.deepEqual(talked(f),SAID);
-  assert.deepEqual(JSON.parse(JSON.stringify({...d,chat:0,note:0})),{v:1,fp:FILE_NOW,chat:0,note:0,summary:{one:{text:'old one',at:1},both:{text:'new',at:9}},tr:{a:'A',b:'B2',c:'C'},brief:{tldr:{English:{text:'new',at:9},Korean:{text:'ko',at:1}}},
+  assert.deepEqual(JSON.parse(JSON.stringify({...d,chat:0,note:0})),{v:1,fp:FILE_NOW,chat:0,note:0,summary:{one:{text:'old one',at:1},both:{text:'old',at:1,editedAt:5}},tr:{a:'A',b:'B2',c:'C'},brief:{tldr:{English:{text:'old',at:1,editedAt:5},Korean:{text:'new',at:9}}},
    hl:{keys:{OLDKEY01:{cat:'method',comment:'c',at:1},NEWKEY01:{cat:'result',comment:'n',at:2}},last:{at:9,made:2}},cite:{r1:{why:'old why',at:1,what:'new'},r2:{why:'two'}},ex:[{id:'e2',kind:'text',text:'y',at:2,thread:[]},{id:'e1',kind:'text',text:'x',at:1,thread:[]}],
    pins:['r1','r2','r3'],quiz:{questions:[{q:'old'}],picked:[],at:1},position:{index:1,sig:'s',text:'t'},autoSummary:true});
   assert.equal(d.note.text,'My notes.\n\nBegun since');
@@ -8882,6 +8882,82 @@ test('no summary is made by itself for a paper whose saved work could not be rea
   const {f,go,file,aside}=await heldWork(held,{settings:{aiSummaryOnOpen:true}});await go();const was=f.fileIO.files.get(file);await f.sync();await f.sync();await wait(900);
   assert.equal(aiBodies(f).length,held?0:1,'held '+held);if(held){assert.equal(f.fileIO.files.get(file),was);assert.deepEqual(aside(),[]);}f.stop();await settle(12);
  }
+});
+
+test('the saved note that comes back is in the box at once, in both windows, so that a box still empty as the reader leaves it, a first word in it, and one rubbed out again leave the note whole',async()=>{
+ for(const how of ['left','typed','rubbed out']){
+  const {f,go,aside}=await heldWork(3);await go();const {g}=await openTwice(f);await talk(f,['New?','Yes.']);
+  for(const x of [f,g]){await goTab(x,'note');const box=noteBox(x);Object.defineProperty(box,'innerText',{configurable:true,get(){return this.textContent;}});box.dispatchEvent(new x.win.Event('focus'));}
+  if(how==='rubbed out'){await wait(420);typeNote(f,'x').remove();noteBox(f).dispatchEvent(new f.win.Event('input',{bubbles:true}));}
+  await until(()=>talked(f).length===8);assert.deepEqual([f,g].map(x=>noteBox(x).textContent),['My notes.\n','My notes.\n'],how);
+  if(how==='typed')typeNote(f,'More.');else for(const x of [f,g])noteBox(x).dispatchEvent(new x.win.Event('blur'));
+  await wait(560);const kept='My notes.\n'+(how==='typed'?'More.':'');assert.equal(f.sessionOf().data.note.text,kept,how);
+  f.stop();await settle(40);assert.equal(JSON.parse(f.fileIO.files.get(f.folder+'1-ATT.state.json')).note.text,kept,how);assert.deepEqual(aside(),[]);
+ }
+});
+
+test('what was under way as the saved work came back goes on as it was: a Zotero note being made is the note’s own from then on, an exchange deleted goes back behind what was said before, and a panel opened after it says nothing of work that could not be read',async()=>{
+ const held=async()=>{const h=await heldWork(3);await h.go();return h.f;},back=f=>until(()=>/First\?/.test(talked(f)[0]));
+ let f=await held(),made=0,end=null;await goTab(f,'note');typeNote(f,'Begun');
+ f.runtime.libraryService.createNoteHTML=async()=>{made++;await new Promise(done=>{end=done;});return '101';};
+ const save=()=>paneOf(f,'note').querySelector('.sc-ra-primary');f.press(save());await settle(12);assert.equal(made,1);
+ await back(f);end();await settle(20);assert.equal(f.sessionOf().data.note.text,'My notes.\n\nBegun');assert.equal(f.sessionOf().data.note.noteID,'101');assert.match(save().textContent,/Update the Zotero note/);f.stop();
+
+ f=await held();await talk(f,['New?','Yes.']);await dropIt(f,'New?');await back(f);assert.deepEqual(talked(f),SAID);
+ f.press(undoLine(f).querySelector('button'));await settle(12);assert.deepEqual(talked(f),[...SAID,'New?','Yes.']);f.stop();
+
+ f=await held();const {g}=await openTwice(f);for(const x of [f,g])assert.match(x.panel().querySelector('.sc-ra-askbar > .sc-ra-note').textContent,/could not be read/,'said in both windows');
+ f.press(f.byText('Close panel'));await settle();await talk(g,['New?','Yes.']);await back(g);assert.equal(f.sessionOf().open,false);
+ f.press(f.container.querySelector('button[data-safe="view"]'));await settle(20);assert.equal(f.sessionOf().open,true);
+ for(const x of [f,g]){assert.match(talkList(x).textContent,/First\?[^]*New\?/);assert.doesNotMatch(x.panel().textContent,/could not be read/);}f.stop();
+});
+
+test('a summary the reader put right by hand is not lost to one the AI made while the paper’s file was held; asked for before the saved work was read, one that is saved is shown and the AI is not asked',async()=>{
+ const k=fixture();await k.open();k.aiReplies.push('x');k.press(k.byText('Make summary'));await settle(60);const key=Object.keys(k.sessionOf().data.summary)[0];k.stop();
+ for(const [kind,mine,when] of [...['summary','tldr'].flatMap(kind=>['before','while','since'].map(when=>[kind,true,when])),['summary',false,'before'],['summary',false,'since']]){
+  const saved={text:kind==='tldr'?'1. Saved words.':'Saved words.',at:1,...(mine?{editedAt:5}:{}),model:'m1',language:'English'};
+  const {f,go}=await heldWork(when==='before'?2:3,{work:kind==='tldr'?{brief:{tldr:{English:saved}}}:{summary:{[key]:saved}}}),why=JSON.stringify({kind,mine,when});if(when!=='before')await go();
+  const kept=()=>{const d=f.sessionOf().data;return (kind==='tldr'?d.brief?.tldr?.English:d.summary[key])?.text;},shown=()=>f.panel().querySelector(kind==='tldr'?'[data-brief="tldr"]':'.sc-ra-summary').textContent;
+  const start=f.byText(kind==='tldr'?'Make 3-line summary':'Make summary');
+  let answer=null;const words=kind==='tldr'?'1. Of the AI.\n2. Two.\n3. Three.':'Of the AI.';
+  if(when==='while'){const hold=later(f);answer=()=>hold.answer(words);}else f.aiReplies.push(words);
+  f.press(start);await settle(60);if(when==='before')await go();
+  if(when==='while'){await goTab(f,'note');typeNote(f,'Begun');await until(()=>kept()===saved.text);answer();await settle(60);}
+  if(when==='since')await until(()=>talked(f).length===6);
+  const stays=mine||when==='before',right=stays?/Saved words\./:/Of the AI\./;await f.sync();await until(()=>right.test(shown()),4000);
+  assert.match(shown(),right,why);assert.equal(kept(),stays?saved.text:words,why);assert.equal(aiBodies(f).length,when==='before'?0:1,why);f.stop();await settle(12);
+ }
+});
+
+test('the answer being read stays where it is in the panel as what was said before it comes back, or goes, above it',async()=>{
+ const {f,go}=await heldWork(3);await go();
+ const body=f.panel().querySelector('.sc-ra-body'),room=f.panel().querySelector('.sc-ra-chat-room'),shown=()=>[...talkList(f).querySelectorAll('.sc-ra-msg')];
+ // A browser's layout: 600 of the tab stand over the conversation, each message takes 400, and the panel shows 500.
+ Object.defineProperty(body,'scrollHeight',{get:()=>600+400*shown().length+(room.hidden?0:Number.parseFloat(room.style.height)||0),configurable:true});
+ Object.defineProperty(body,'clientHeight',{get:()=>500,configurable:true});
+ const proto=f.win.HTMLElement.prototype,own=Object.prototype.hasOwnProperty.call(proto,'getBoundingClientRect'),real=proto.getBoundingClientRect;
+ proto.getBoundingClientRect=function(){
+  if(this===body)return {top:0,bottom:500,left:0,right:300,width:300,height:500};
+  if(this.classList.contains('sc-ra-msg')){const top=600+400*shown().indexOf(this)-(Number(body.scrollTop)||0);return {top,bottom:top+360,left:0,right:300,width:300,height:360};}
+  return {top:0,bottom:0,left:0,right:0,width:0,height:0};
+ };
+ const at=words=>shown().find(n=>n.textContent.includes(words)).getBoundingClientRect().top;
+ try{
+  await talk(f,['New?','The answer being read.']);assert.deepEqual([at('New?'),at('being read')],[8,408]);
+  body.scrollTop+=350;assert.equal(at('being read'),58);
+  await until(()=>talked(f).length===8);assert.equal(shown().length,8);assert.equal(at('being read'),58);
+  const {g,both}=await openTwice(f);await dropIt(g,'First?');await both();assert.equal(shown().length,6);assert.equal(at('being read'),58);
+  // At the top of the tab, over the conversation, nothing moves.
+  body.scrollTop=0;await dropIt(g,'Second?');await both();assert.equal(shown().length,4);assert.equal(body.scrollTop,0);
+ }finally{if(own)proto.getBoundingClientRect=real;else delete proto.getBoundingClientRect;}
+ f.stop();
+});
+
+test('a paper with nothing saved yet, closed in the middle of its first save and opened again at once, has what was made',async()=>{
+ const io=memoryIO(),write=io.writeUTF8;let end=null;io.writeUTF8=async(p,text)=>{if(/\.state\.json$/.test(p))await new Promise(done=>{end=done;});return write(p,text);};
+ const f=fixture({io});await f.open();await talk(f,['New?','Yes.']);f.service.sync(f.win,[],null);await until(()=>end);
+ const reader=secondReader(f);reader.itemID=11;reader._window={};f.service.sync(reader._window,[reader],'t2');await settle(40);const s=()=>f.service.sessions().find(s=>s.reader===reader);
+ assert.ok(!s().loaded,'it waits for the file');end();await settle(60);assert.equal(s().loaded,true);assert.deepEqual(s().data.chat.map(m=>m.content),['New?','Yes.']);f.stop();if(end)end();await settle(12);
 });
 
 test('the newest answer, folded by hand, stays folded as the conversation is drawn again, and its button says what it does',async()=>{

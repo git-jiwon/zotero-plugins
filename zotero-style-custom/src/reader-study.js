@@ -676,15 +676,16 @@
    const ui=state(session).note;if(!ui)return;
    setNoteText(session,String(noteData(session).text||''));paintNote(session);
   }
-  /* A saved note that could be read only later (takeBack) goes over the one begun since: in front of what stands in the box, so
-     that the caret, and a word an input method still has open, are never touched. False when the box has to be drawn: it is
-     empty, or does not hold yet what was typed in another reader of the paper (`typed`: the note as it was kept). */
+  /* A saved note that could be read only later (takeBack) goes in front of what stands in the box, so that the caret, and a word
+     an input method still has open, are never touched. A box with nothing in it, or without what was typed since in another
+     reader of the paper (`typed`: the note as it was kept), is drawn at once: what stands in it is taken for the note at the
+     next key, and as the reader leaves it. */
   function noteOver(session,text,typed){
-   const ui=session.study&&session.study.note,over=String(text||'').trimEnd();if(!ui)return false;
+   const ui=session.study&&session.study.note,over=String(text||'').trimEnd();if(!ui)return;
    const box=noteText(session);
-   if(!clean(box)||ui.timer===null&&box.slice(0,NOTE_LIMIT)!==typed)return false;
+   if(!clean(box)||ui.timer===null&&box.slice(0,NOTE_LIMIT)!==typed){cancel(session,ui.timer);ui.timer=null;followNote(session);return;}
    if(over)ui.input.insertBefore(session.doc.createTextNode(over+'\n\n'),ui.input.firstChild);
-   return true;
+   paintNote(session);
   }
   /* What was written in another reader of the paper, unless something is being typed here. The box is touched only when it
      holds other words, and one that is typed in next goes on after them. */
@@ -887,19 +888,20 @@
   async function runBrief(session,kind,{force=false}={}){
    const ui=state(session).brief,u=ui&&ui[kind];if(!u||u.state==='loading')return;
    if(!force&&briefEntry(session,kind)){renderBrief(session);return;}
-   const token=u.token=newToken(),began=Date.now();u.state='loading';u.error='';u.draft='';renderBrief(session);
+   const token=u.token=newToken(),began=Date.now(),had=briefEntry(session,kind);u.state='loading';u.error='';u.draft='';renderBrief(session);
    let timer=null;
    try{
     if(!aiReady())throw own(noAI());
     await untilCancelled(whenLoaded(session),token);
+    if(!force&&briefEntry(session,kind)){u.state='idle';u.token=null;renderBrief(session);return;}
     const input=await paperInput(session,token),frozen=aiSettings(),old=pagesWatch(session);
     const text=await askOnce(session,{system:PS.briefPrompt(kind,frozen.language),user:input.text,token,onDelta:all=>{u.draft=all;if(timer===null)timer=later(session,()=>{timer=null;if(!session.destroyed&&u.state==='loading')renderBrief(session);},120);}});
     if(session.destroyed)return;
     if(token.cancelled)throw Object.assign(own('중지했습니다.'),{code:'cancelled'});
     if(!clean(text))throw own('AI의 답이 비어 있습니다. 다시 해 보세요.');
-    // Words put right by hand in another reader of the paper since this was asked for stand.
+    // Words put right by hand stand when this was not asked to replace them, as with a summary (runSummary).
     const data=briefData(session),all=data[kind]||(data[kind]={}),there=all[frozen.language];
-    if(!(there&&there.editedAt>began))all[frozen.language]={text:String(text).trim().slice(0,6000),at:Date.now(),prior:old()||undefined,by:answeredBy()||undefined,model:frozen.model,truncated:input.truncated||undefined};
+    if(!(there&&there.editedAt&&(there.editedAt>began||there!==had)))all[frozen.language]={text:String(text).trim().slice(0,6000),at:Date.now(),prior:old()||undefined,by:answeredBy()||undefined,model:frozen.model,truncated:input.truncated||undefined};
     u.state='done';saveSoon(session,{drawn:'brief'});
    }catch(error){
     if(isCancel(error,token))u.state='idle';else{log(error);u.state='error';u.error=describe(error);}
