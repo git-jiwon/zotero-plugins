@@ -27,11 +27,12 @@
         persist="screenX screenY width height sizemode"
         style="min-width: 360px; min-height: 340px; background: #f1f2f4;"
         tooltip="html-tooltip">
-	<script src="chrome://style-custom/content/workbench-window.js"/>
 	<!-- Closes the window (workbench-window.js). Without a handler of its own an older Gecko passes a key over. -->
 	<keyset>
 		<key id="style-custom-key-close" key="W" modifiers="accel" oncommand=";"/>
 	</keyset>
+	<!-- Below the key it listens to: a page's script runs where it stands, before what comes after it is there. -->
+	<script src="chrome://style-custom/content/workbench-window.js"/>
 	<popupset>
 		<tooltip id="html-tooltip" page="true"/>
 	</popupset>

@@ -250,6 +250,8 @@
 	async function send(method, url, options) {
 		let xhr = await Zotero.HTTP.request(method, url, { errorDelayMax: 0, successCodes: false, ...options });
 		if (xhr.status >= 200 && xhr.status < 300) return xhr;
+		// No answer because of the server's certificate: Zotero says so itself, and it is nothing to ask for again.
+		if (!xhr.status) Zotero.HTTP.checkSecurity?.(xhr.channel);
 		throw Object.assign(new Error(xhr.status ? "HTTP " + xhr.status : "No connection"), { status: xhr.status, xmlhttp: xhr });
 	}
 	async function requestHTTP(url, headers, responseType, signal) {

@@ -7,9 +7,11 @@ const BAR = 36, TAB = 200;
 export function zotero11(parseHTML) {
   // Each document has a plain window object of its own around it, so that two windows share nothing.
   const page = html => { const {window, document} = parseHTML(html); document.createXULElement = tag => document.createElement(tag); return {document, Event: window.Event}; };
-  const windows = [], loads = [], views = [], opened = [], later = [], errors = [];
-  let made = 0;
+  const windows = [], loads = [], unloads = [], views = [], opened = [], later = [], errors = [];
+  let made = 0, held = null;
   const id = what => what + '-' + (++made);
+  // Every library that loads from now on stops half way, its list there and its tree not, until the test lets it go on.
+  const hold = () => { let go; held = new Promise(done => { go = () => { held = null; done(); }; }); return go; };
 
   const Z = {
     rtl: false, platformMajorVersion: 153,
@@ -18,8 +20,8 @@ export function zotero11(parseHTML) {
       trigger(event, type, ids, extra) { for (const ref of [...this.seen.values()]) ref.notify(event, type, ids, extra); }},
     items: new Map(),
     Items: {get: key => Z.items.get(key), getByLibraryAndKeyAsync: async (library, key) => [...Z.items.values()].find(i => i.libraryID === library && i.key === key)},
-    // The window used last that has a library, as Zotero 11 answers.
-    getMainWindow: () => [...windows].reverse().find(win => !win.closed) || null,
+    // The window used last; when that one has no library, the one used last of those that have.
+    getMainWindow: () => { const open = Z.getMainWindows().sort((a, b) => b.used - a.used); return (open[0]?.ZoteroPane.libraryView ? open[0] : open.find(win => win.ZoteroPane.libraryView) || open[0]) || null; },
     getMainWindows: () => windows.filter(win => !win.closed),
     Reader: {
       _readers: [], _registeredListeners: [],
@@ -51,17 +53,26 @@ export function zotero11(parseHTML) {
   function openWindow({tabs = ['library'], geometry} = {}) {
     const {document, Event} = page('<!DOCTYPE html><html><head></head><body><div id="tab-bar-container"><div class="tab-bar-inner-container"><div class="pinned-tabs"><div class="tabs"></div></div>' +
       '<div class="tabs-wrapper"><div class="tabs"></div></div></div></div><div id="tabs-deck"></div><menupopup id="zotero-itemmenu"></menupopup><menupopup id="menu_ToolsPopup"></menupopup></body></html>');
-    const timers = new Map(), listeners = [];
-    const win = {document, Event, closed: false, timers,
+    const timers = new Map(), waiting = new Set(), listeners = []; let closing = false;
+    const win = {document, Event, closed: false, timers, used: ++made,
       screenX: geometry?.screenX ?? 100, screenY: geometry?.screenY ?? 30, outerWidth: geometry?.width ?? 1400, outerHeight: geometry?.height ?? 900, mozInnerScreenX: geometry?.screenX ?? 100,
       get mozInnerScreenY() { return this.screenY + 6; },
       setInterval(fn) { const n = ++made; timers.set(n, fn); return n; }, clearInterval: n => timers.delete(n),
-      setTimeout(fn) { later.push(fn); return later.length; }, clearTimeout() {},
+      setTimeout(fn) { const n = ++made; waiting.add(n); later.push(() => waiting.delete(n) && !win.closed ? fn() : undefined); return n; }, clearTimeout: n => waiting.delete(n),
       addEventListener(type, fn) { listeners.push([type, fn]); }, removeEventListener(type, fn) { const at = listeners.findIndex(([t, f]) => t === type && f === fn); if (at >= 0) listeners.splice(at, 1); },
       moveTo(x, y) { this.screenX = x; this.screenY = y; win.moves.push([x, y]); }, moves: [],
-      focus() { win.focused = (win.focused || 0) + 1; },
+      focus() { win.focused = (win.focused || 0) + 1; win.used = ++made; },
       tick() { for (const fn of [...timers.values()]) fn(); },
-      close() { if (win.closed) return; for (const [type, fn] of [...listeners]) if (type === 'unload') fn(); win.closed = true; }};
+      /* In Zotero's order: its libraries go, then the plugins hear of the window, then every tab is closed with it, and
+         whoever listens to the window itself comes last. What was timed on it is never heard of again. */
+      close() {
+        if (win.closed || closing) return; closing = true;
+        for (const view of win.ZoteroPane.libraryViews) win.ZoteroPane.unregisterLibraryView(view);
+        for (const unload of unloads) unload(win);
+        win.Zotero_Tabs.closeAll();
+        for (const [type, fn] of [...listeners]) if (type === 'unload') fn();
+        win.closed = true; timers.clear(); waiting.clear();
+      }};
     win.window = win;
     win.Zotero_Tabs = tabsOf(win);
     win.ZoteroPane = paneOf(win);
@@ -106,8 +117,16 @@ export function zotero11(parseHTML) {
         const view = win.ZoteroPane.getLibraryView(which); if (view) win.ZoteroPane.setActiveLibraryView(view);
         this._update(); Z.Notifier.trigger('select', 'tab', [which], {});
       },
+      // What is saved of the tabs, and what of it a window opened again can make: a tab of a type of its own is passed over.
+      getState() { return this._tabs.map(tab => ({type: tab.type.replace(/-(unloaded|loading)$/, ''), title: tab.title, data: tab.data, ...(tab.id === this.selectedID ? {selected: true} : {})})); },
+      restoreState(saved) { for (const tab of saved) if (this._hasHook(this.parseTabType(tab.type).tabContentType, 'restoreState')) this.add({type: tab.type + '-unloaded', title: tab.title, data: tab.data}); },
+      // A library not shown for long is taken out of its tab, and made again when the tab is next shown.
+      unload(which) { const {tab, tabIndex} = this._getTab(which); this.close(which, {skipHistory: true, skipWindowClose: true}); this.add({id: which, type: tab.type + '-unloaded', title: tab.title, data: tab.data, index: tabIndex, pinned: tab.pinned}); },
+      closeAll() { this.close(this._tabs.filter(tab => tab.closable).map(tab => tab.id), {skipHistory: true, skipWindowClose: true}); },
+      // The tabs that can be opened again, as Zotero remembers them: by what was closed together.
+      history: [],
       // Closing a window's last tab closes the window.
-      close(ids) {
+      close(ids, {skipHistory = false, skipWindowClose = false} = {}) {
         ids = Array.isArray(ids) ? ids : [ids || this.selectedID];
         for (const which of ids) { const {tab} = this._getTab(which); if (tab && !tab.closable) throw new Error(`Tab '${which}' cannot be closed`); }
         for (const which of ids) {
@@ -117,9 +136,10 @@ export function zotero11(parseHTML) {
           const view = win.ZoteroPane.getLibraryView(which); if (view) win.ZoteroPane.unregisterLibraryView(view);
           later.push(() => doc.getElementById(which)?.remove());
         }
+        if (!skipHistory) this.history.push([...ids]);
         this._update();
         Z.Notifier.trigger('close', 'tab', [ids], {});
-        if (!this._tabs.length) win.close();
+        if (!skipWindowClose && !this._tabs.length) win.close();
       },
       // Pinned tabs move among the pinned ones, the others after them; `to` is the place to put it before.
       move(which, to) {
@@ -238,7 +258,9 @@ export function zotero11(parseHTML) {
     doc.getElementById(tab.id).appendChild(view); win.ZoteroPane.registerLibraryView(view);
     if (win.Zotero_Tabs.selectedID === tab.id) win.ZoteroPane.setActiveLibraryView(view);
     await null;
+    // Its list comes first, then the tree on the left, and only then has it loaded.
     view.itemsView = listOf(win, view, 'item-tree-main-default' + ending, tab.data.papers || []);
+    await held;
     view.collectionsView = {editable: true, chosen: [], getSelectedLibraryIDs: () => [1], getSelectedCollections() { return this.chosen; }, async selectCollection(id) { this.chosen = [{id}]; }};
     view.itemPane = view.getElement('zotero-item-pane');
     await null;
@@ -317,5 +339,5 @@ export function zotero11(parseHTML) {
     if (win.document.contains(node)) fire(win, node, 'dragend', {dataTransfer, screenX: x, screenY: y});
     await settle();
   }
-  return {Z, windows, opened, errors, later, openWindow, reader, drag, fire, settle, onLoad: fn => loads.push(fn), onView: fn => views.push(fn), open: () => Z.getMainWindows()};
+  return {Z, windows, opened, errors, later, openWindow, reader, drag, fire, settle, hold, onLoad: fn => loads.push(fn), onUnload: fn => unloads.push(fn), onView: fn => views.push(fn), open: () => Z.getMainWindows()};
 }

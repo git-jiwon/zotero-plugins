@@ -508,7 +508,7 @@ test('dirty Extra is not overwritten and the cached verified result can be saved
 test('metadata notifications coalesce, return immediately, ignore own saves and persist fresh cache without a new lookup',async()=>{
  const {plugin,item,Z}=fixture();let observer,timer;const ref=citationItem(item,1);let saves=0,lookups=0;
  ref.setField=(k,v)=>ref.fields[k]=v;ref.saveTx=async()=>saves++;
- Z.Items={getAsync:async()=>ref};Z.getMainWindow=()=>({setTimeout:fn=>{timer=fn;return 1;},clearTimeout:()=>{}});
+ Z.Items={getAsync:async()=>ref};plugin.clock={setTimeout:fn=>{timer=fn;return 1;},clearTimeout:()=>{}};
  Z.Notifier={registerObserver:o=>{observer=o;return 'observer';},unregisterObserver:()=>{}};
  await plugin.start({id:'custom',version:'0.4',rootURI:'file:///custom/'});
  plugin.refreshCitations=async()=>{lookups++;};
@@ -776,10 +776,25 @@ test('shutdown still unregisters every feature after reader cleanup and cache wr
 });
 test('one removed item does not discard other metadata IDs in a coalesced batch',async()=>{
  const {plugin,item,Z}=fixture();let timer;const ref=citationItem(item,2);let lookedUp;
- Z.Items={getAsync:async id=>{if(id===1)throw Error('removed');return ref;}};Z.getMainWindow=()=>({setTimeout:fn=>{timer=fn;return 1;},clearTimeout(){}});
+ Z.Items={getAsync:async id=>{if(id===1)throw Error('removed');return ref;}};plugin.clock={setTimeout:fn=>{timer=fn;return 1;},clearTimeout(){}};
  let how;plugin.active=true;plugin.refreshCitations=async (items,options)=>{lookedUp=items;how=options;};plugin.persistCitation=async()=>false;
  plugin.scheduleMetadataCitations([1,2]);await timer();await plugin.metadataQueue;assert.deepEqual(lookedUp,[ref]);
  assert.equal(how.unasked,true,'nobody pressed for it, so it waits for no service and holds up no press');
+});
+test('what is waited for goes on when the window it was asked in has closed: a new paper is looked up, and a journal service that never answers is given up on',async t=>{
+ // A closed window's timers never fire, and what was fetched through it is never answered.
+ const {plugin,item,Z}=fixture();plugin.active=true;Z.Prefs.set('extensions.style-custom.journalRankKey','made-up-key');
+ let answer=null,aborted=0;const ref=item(1);ref.getField=key=>key==='publicationTitle'?'Test Journal':'';
+ Z.Items={getAsync:async()=>ref};Z.getMainWindow=()=>({setTimeout:()=>1,clearTimeout(){},AbortController:class{abort(){aborted++;}},fetch:()=>answer||new Promise(()=>{})});
+ const lookedUp=[];plugin.refreshCitations=async items=>{lookedUp.push(...items);};plugin.persistCitation=async()=>false;
+ t.mock.timers.enable({apis:['setTimeout']});
+ plugin.scheduleMetadataCitations([1]);t.mock.timers.tick(1200);await plugin.metadataQueue;assert.deepEqual(lookedUp,[ref]);
+ const asked=plugin.refreshPublicationRanks([ref]);let ended=null;asked.catch(error=>{ended=error.message;});
+ t.mock.timers.tick(14999);await null;await null;await null;assert.equal(ended,null);
+ t.mock.timers.tick(1);await assert.rejects(asked,/저널 등급을 조회하지 못했습니다/);assert.equal(aborted,1);
+ // Asked again in a window that is open, it is answered, and nothing is left waiting that could end it.
+ answer=Promise.resolve({ok:true,json:async()=>({data:{officialRank:{all:{sci:'Q1'}}}})});
+ assert.equal((await plugin.refreshPublicationRanks([ref])).updated,1);t.mock.timers.tick(60000);assert.equal(aborted,1);
 });
 test('citation retry waits use app timers that survive main-window closure and abort promptly',async()=>{
  const {plugin,item,Z}=fixture();plugin.active=true;const ref=citationItem(item,1);let release,started;

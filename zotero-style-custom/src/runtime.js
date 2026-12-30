@@ -63,6 +63,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     this.windows = new Map(); this.columns = []; this.observers = [];
     this.queue = Promise.resolve(); this.writeQueue = Promise.resolve();
     this.cache = { schema: 1, items: {} }; this.active = false; this.dirty = false;
+    // The clock for what is not to end with a window, whose own timers are gone when it closes: the plugin's, which Zotero gives a plugin's scope.
+    this.clock = typeof globalThis.setTimeout === 'function' ? globalThis : null;
     // Characters in one save before the lists that can be fetched again give way (makeRoom).
     this.saveRoom = 48 * 1024 * 1024;
     this.journalTools = typeof CustomStyleJournals !== "undefined" ? CustomStyleJournals : require("./journals.js");
@@ -2393,16 +2395,18 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     if(names.length>20)throw new Error('한 번에 20개 이하의 저널을 선택하세요.');
     const result={updated:0,missing:0};
     for(const journal of names){if(!this.active||this.stopping)break;
-      const controller=new win.AbortController(),timer=win.setTimeout(()=>controller.abort(),15000);
+      // What was asked through a window that closes is never answered, so the wait has an end of its own.
+      const controller=new win.AbortController(),clock=this.clock||win;let timer;
+      const late=new Promise((_,refuse)=>{timer=clock.setTimeout(()=>{refuse(new Error('timeout'));try{controller.abort();}catch(_){}},15000);});
       try{
-        const response=await win.fetch('https://www.easyscholar.cc/open/getPublicationRank?secretKey='+encodeURIComponent(secret)+'&publicationName='+encodeURIComponent(journal),{signal:controller.signal,credentials:'omit'});
+        const response=await Promise.race([win.fetch('https://www.easyscholar.cc/open/getPublicationRank?secretKey='+encodeURIComponent(secret)+'&publicationName='+encodeURIComponent(journal),{signal:controller.signal,credentials:'omit'}),late]);
         if(!response.ok)throw new Error('HTTP '+response.status);
-        const data=await response.json(),raw=data?.data?.officialRank?.all;
+        const data=await Promise.race([response.json(),late]),raw=data?.data?.officialRank?.all;
         if(!raw||typeof raw!=='object'||Array.isArray(raw)){result.missing++;continue;}
         const rank={};for(const[key,value]of Object.entries(raw))if(/^[\p{L}\p{N}_-]{1,50}$/u.test(key)&&['string','number'].includes(typeof value))rank[key]=String(value).slice(0,200);
         if(!this.active||this.stopping)break;
         this.cache.journalRanks||={};this.cache.journalRanks[this.journalTools.name(journal)]={rank,source:'easyScholar',checkedAt:new Date().toISOString()};this.dirty=true;result.updated++;
-      }catch(_){throw new Error('저널 등급을 조회하지 못했습니다. API 키와 연결을 확인하세요.');}finally{win.clearTimeout(timer);}
+      }catch(_){throw new Error('저널 등급을 조회하지 못했습니다. API 키와 연결을 확인하세요.');}finally{clock.clearTimeout(timer);}
     }
     await this.flush();await this.refreshWindows();return result;
   }
@@ -2641,6 +2645,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     }
     this.paintHighlights(win,state);
     for(const n of [...state.titleNodes])if(!n.isConnected)state.titleNodes.delete(n);
+    // Rows the list has drawn anew, and the lists of closed library tabs, are let go of too.
+    for(const held of [state.titlePositions,state.titleWeights,state.venueColors,state.highlightRows,state.rolledLists])for(const node of [...(held?.keys()||[])])if(node.isConnected===false)held.delete(node);
   }
   /* A long Extra field -- a TLDR and a citation line -- renders taller than the
      row Zotero measured for it, and the rows below draw over its last lines. The
@@ -7771,10 +7777,10 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   scheduleMetadataCitations(ids) {
     if(!this.active||this.stopping||!this.featureEnabled("citedCountColumn")||!this.pref("metadataCitations",true)||!ids?.length)return;
     for(const id of ids||[])if(Number.isInteger(Number(id)))this.metadataIDs.add(Number(id));
-    const win=this.Z.getMainWindow?.();if(!win)return;
-    if(this.metadataTimer!=null)this.metadataTimerWindow.clearTimeout(this.metadataTimer);
-    this.metadataTimerWindow=win;
-    this.metadataTimer=win.setTimeout(()=>{
+    const clock=this.clock||this.Z.getMainWindow?.();if(!clock)return;
+    if(this.metadataTimer!=null)this.metadataClock.clearTimeout(this.metadataTimer);
+    this.metadataClock=clock;
+    this.metadataTimer=clock.setTimeout(()=>{
       this.metadataTimer=null;const batch=[...this.metadataIDs];this.metadataIDs.clear();
       this.metadataQueue=this.metadataQueue.then(async()=>{
         if(!this.active||this.stopping||!this.featureEnabled("citedCountColumn")||!this.pref("metadataCitations",true))return;
@@ -8059,9 +8065,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   /* A write that can wait. Anything that must be on disk now calls flush(). */
   scheduleFlush(delay = 30000) {
     if (this.flushTimer || this.stopping) return;
-    // The plugin's own clock (Zotero gives a plugin's scope its timers), and a window's where there is none: a
-    // window's timer is gone when that window closes, and nothing after it was ever saved on a Mac.
-    const host = typeof globalThis.setTimeout === 'function' ? globalThis : this.Z.getMainWindow?.();
+    const host = this.clock || this.Z.getMainWindow?.();
     if (typeof host?.setTimeout !== 'function') return;
     const timer = host.setTimeout(() => {
       this.flushTimer = null;
@@ -8340,8 +8344,9 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   }
   // The view a command about the library acts on, once it is there. A window of Zotero 11 whose library tabs are all closed gets one.
   async needLibrary(win, libraryID) {
-    const pane = win.ZoteroPane;
-    if ('libraryView' in pane && !pane.libraryView?.loaded) await pane.openLibraryViewForLibrary(Number(libraryID) || this.Z.Libraries.userLibraryID);
+    const pane = win.ZoteroPane, view = pane.libraryView;
+    // One in front that is still loading is what the window's commands act on, even where another tab shows that library already.
+    if ('libraryView' in pane && !view?.loaded) await (view ? pane.waitForLibraryView(view.tabID) : pane.openLibraryViewForLibrary(Number(libraryID) || this.Z.Libraries.userLibraryID));
     return pane;
   }
   // A collection chosen in the tree on the left, with one of its papers when one is named.
@@ -9556,7 +9561,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       const attempt=async fn=>{try{await fn();}catch(error){errors.push(error);}};
       await attempt(()=>this.assist.stop());await attempt(()=>this.bridgeSetup?.stop?.());await attempt(()=>this.readerAssist.stop());await attempt(()=>this.readerTools.stop());
       if(this.itemObserver!=null){const observer=this.itemObserver;this.itemObserver=null;await attempt(()=>this.Z.Notifier.unregisterObserver(observer));}
-      if(this.metadataTimer!=null){const timer=this.metadataTimer;this.metadataTimer=null;await attempt(()=>this.metadataTimerWindow.clearTimeout(timer));}
+      if(this.metadataTimer!=null){const timer=this.metadataTimer;this.metadataTimer=null;await attempt(()=>this.metadataClock.clearTimeout(timer));}
       this.metadataIDs.clear();
       this.stopBackfill();
       const citationJob=this.citationJob;await attempt(()=>citationJob?.controller.abort());

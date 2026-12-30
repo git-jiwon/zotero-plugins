@@ -183,6 +183,35 @@ test('a collection chosen in the panel opens a library where there is none, also
   assert.deepEqual(view.collectionsView.chosen, [{id: 7}], 'the other one stays where it was'); assert.deepEqual(s.errors, []);
 });
 
+test('a collection chosen and a paper opened wait for the library in front while it loads, though another tab has that library already', async () => {
+  const s = await scene(); s.pdf(22, false); s.paper(1); s.paper(2, 'book', 22);
+  const win = s.window({tabs: []}), first = library(win, [1]); await s.settle();
+  const goOn = s.hold(), second = library(win, [1]), view = win.ZoteroPane.getLibraryView(second); await s.settle();
+  assert.ok(win.ZoteroPane.libraryView === view); assert.ok(win.ZoteroPane.itemsView); assert.equal(win.ZoteroPane.collectionsView, null, 'its list is there, the tree beside it is not yet');
+  const asked = [s.plugin.openCollection(win, 8), s.plugin.libraries[0].openItem(2)]; await s.settle();
+  assert.deepEqual(win.viewed, []); assert.deepEqual(win.ZoteroPane.getLibraryView(first).collectionsView.chosen, []);
+  goOn(); await Promise.all(asked);
+  assert.deepEqual(view.collectionsView.chosen, [{id: 8}]); assert.deepEqual(win.viewed.map(([id]) => id), [2]); assert.equal(win.Zotero_Tabs._tabs.length, 2);
+  assert.deepEqual(s.errors, []);
+});
+
+test('a library that is closed, or taken out of its tab after a day, is let go of: its list, and the rows drawn anew', async () => {
+  const s = await scene(); s.paper(1);
+  // A journal the plugin knows has its name in the publisher's colour, and a title can be set in bold.
+  s.plugin.journalIdentityOf = () => ({identity: {family: 'science'}}); s.plugin.palette = () => ({dark: false}); s.plugin.journalIdentity = {colours: () => ({ink: '#c00'})};
+  const win = s.window({tabs: []}), first = library(win, [1]); await s.settle();
+  const state = s.plugin.windows.get(win), journal = view => { const cell = win.document.createElement('span'); cell.className = 'cell publicationTitle'; cell.textContent = 'A journal'; s.row(view, 0).appendChild(cell); };
+  const look = async tab => { journal(win.ZoteroPane.getLibraryView(tab)); s.plugin.rollTable(win, state); await state.poll(); };
+  const held = () => ['venueColors', 'titleWeights', 'titlePositions', 'highlightRows', 'titleNodes', 'rolledLists'].flatMap(name => [...(state[name]?.keys() || [])].map(node => [name, win.document.contains(node)]));
+  await look(first); assert.ok(held().some(([name]) => name === 'venueColors')); assert.ok(held().some(([name]) => name === 'rolledLists'));
+  for (const leave of [tab => win.Zotero_Tabs.close(tab), tab => { win.Zotero_Tabs.select(first); win.Zotero_Tabs.unload(tab); }, () => { for (let n = 0; n < 3; n++) win.ZoteroPane.itemsView.tree.invalidate(); win.Zotero_Tabs.select(first); }]) {
+    const tab = library(win, [1]); await s.settle(); await look(tab); leave(tab); await s.settle();
+    await state.poll(); assert.deepEqual(held().filter(([, there]) => !there), []);
+  }
+  assert.ok(held().some(([name]) => name === 'rolledLists'), 'what is still there is still known');
+  assert.deepEqual(s.errors, []);
+});
+
 test('a list searched for one journal: the way of searching is this window\'s, and comes back when the box is cleared', async () => {
   const s = await scene(); s.paper(1);
   const win = s.window({tabs: []}), other = s.window({tabs: ['library']}), tab = library(win, [1]); await s.settle();

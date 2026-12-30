@@ -1433,6 +1433,13 @@ test('stop() cancels the cache clean-up timer, and a timer that fires anyway doe
  assert.ok(cleared.includes('prune'),'the timer is cleared');
  timers[0]();await settle();assert.equal(listed,0,'and its callback does nothing after stop');
 });
+test('the cache is cleaned up a minute later also when the window of that reader has closed: the wait is on the plugin\'s own clock',async()=>{
+ const f=fixture(),timers=[];f.runtime.clock={setTimeout:(fn,ms)=>{if(ms===60000)timers.push(fn);return timers.length;},clearTimeout(){}};
+ const setT=f.win.setTimeout;f.win.setTimeout=(fn,ms)=>{assert.notEqual(ms,60000);return setT(fn,ms);};
+ let listed=0;f.fileIO.getChildren=async()=>{listed++;return [];};
+ await f.sync();assert.equal(timers.length,1);timers[0]();await settle();assert.equal(listed,1);
+ f.stop();
+});
 test('a drag on the panel edge ends when the pointer capture is lost or the window blurs',async()=>{
  const f=fixture();Object.defineProperty(f.doc.documentElement,'clientWidth',{value:1200,configurable:true});
  await f.open();

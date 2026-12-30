@@ -189,6 +189,8 @@ button.ghost:hover:not(:disabled) { background: var(--row-hover); color: var(--t
 .note-help .ic { width: 16px; height: 16px; }
 .note-help:hover:not(:disabled), .filter-clear:hover:not(:disabled) { background: var(--row-hover); color: var(--text); }
 .filter-clear { font-size: 13px; line-height: 20px; }
+/* The filter's cross is the button beside it; Zotero 11 draws one of its own into every search box. */
+#filter::-moz-search-clear-button { display: none; }
 
 /* ---------------------------------------------------------------- cards */
 .query, .combined-options, .author-panel, #metrics, .table-wrap, #detail, #import-bar {

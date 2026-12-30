@@ -11,6 +11,7 @@ Zotero.ZotPoP = {
 	_tabID: null,
 	_tabWindow: null,
 	_loginWindow: null,
+	_scholarWindow: null,
 	_prefPaneID: null,
 	// The last lines an import logged (which addresses were tried for a PDF, and what came back),
 	// kept in memory for the report the library sign-in window can copy. Never written to disk.
@@ -366,20 +367,27 @@ Zotero.ZotPoP = {
 		return this.openSearch(window, papers.length === 1 ? this.prefillOf(papers[0]) : null);
 	},
 
+	// The window in use now, or the one given.
+	_mainWindow(window) { try { return Zotero.getMainWindow() || window; } catch (e) { return window; } },
+	/* The clock for a wait that is not to end with a window, whose own timers are gone when it closes: the plugin's own,
+	   which Zotero gives a plugin's scope, or a window's where there is none. */
+	_clock(window) {
+		return typeof setTimeout === "function" ? { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id) } : this._mainWindow(window);
+	},
+
 	/* The PDFs of the selected papers, found the way the search tab finds them (Zotero's own lookup, then the
 	   open copies, then the library proxy) without opening the tab. The importer, the sources and the proxy
-	   helpers are loaded once into a scope of their own, with the window's URL and timers, which the plugin's
-	   own scope does not promise. */
+	   helpers are loaded once into a scope of their own, with the window's URL where the plugin's own scope has none. */
 	_fetchModules(window) {
 		if (this._fetchScope) return this._fetchScope;
-		let host = () => { try { return Zotero.getMainWindow() || window; } catch (e) { return window; } };
+		let host = () => this._mainWindow(window);
 		let pick = name => window?.[name] ?? host()?.[name];
 		let scope = {
 			Zotero,
 			IOUtils: typeof IOUtils !== "undefined" ? IOUtils : pick("IOUtils"),
 			URL: typeof URL !== "undefined" ? URL : pick("URL"),
-			setTimeout: (fn, ms) => host().setTimeout(fn, ms),
-			clearTimeout: id => host().clearTimeout(id)
+			setTimeout: (fn, ms) => this._clock(window).setTimeout(fn, ms),
+			clearTimeout: id => this._clock(window).clearTimeout(id)
 		};
 		// In the search window's order: the sources take the proxy helpers they find already loaded.
 		for (let name of ["proxy.js", "sources.js", "importer.js"]) this._readScript(name, scope);
@@ -446,8 +454,9 @@ Zotero.ZotPoP = {
 	_noticeTimers: new WeakMap(),
 	_notify(text, { keep = false, state = "info", window = null, action = null } = {}) {
 		let lines = [].concat(text).filter(line => line != null && line !== "").map(String);
-		let host = window && window.document ? window : null;
-		if (!host) { try { host = Zotero.getMainWindow(); } catch (e) { host = null; } }
+		// The window that asked, or the one in use when that one is closed.
+		let open = win => { try { return Boolean(win && !win.closed && win.document); } catch (e) { return false; } };
+		let host = open(window) ? window : this._mainWindow(null);
 		let doc = host && host.document;
 		if (doc && doc.documentElement && typeof doc.createElementNS === "function") {
 			try { return this._card(host, doc, lines, { keep, state, action }); }
@@ -571,7 +580,7 @@ Zotero.ZotPoP = {
 	   of a sign-in is counted apart, the sign-in window opens, and closing it fetches those papers once more. */
 	async fetchPDFs(window, papers = null, { retry = false } = {}) {
 		papers = papers || this.selectedPapers(window);
-		if (!papers.length) return null;
+		if (!papers.length || this._stopped) return null;
 		if (this._fetching) {
 			// Said under what the card is doing; a notice of its own where there is no card.
 			if (this._working?.note) this._working.note(this.t("pdfMenuBusy"));
@@ -588,6 +597,8 @@ Zotero.ZotPoP = {
 			let log = line => { Zotero.debug("ZotPoP: " + line); this.note(line); };
 			let opts = { http: this._http(), email: pref("email") || "", proxyPrefix: pref("proxyPrefix") || "", log };
 			for (let item of papers) {
+				// Turned off meanwhile: it ends with the paper it was at.
+				if (this._stopped) break;
 				let told = {}, got;
 				try { got = await M.ZotPoPImporter.fillPDF(item, this.recordOf(item), Object.assign({}, opts, { told })); }
 				catch (e) { got = "no pdf"; log("PDF not fetched: " + e.message); }
@@ -606,6 +617,7 @@ Zotero.ZotPoP = {
 			this._fetching = false;
 			this._working = null;
 		}
+		if (this._stopped) { try { working?.close(); } catch (e) { /* already gone */ } return null; }
 		let login = tally.login.length && !retry;
 		let said = [this.t("pdfMenuDone", tally.got, tally.had, tally.none, tally.denied, tally.login.length)];
 		if (login) said.push(this.t("pdfMenuLogin", tally.login.length));
@@ -623,7 +635,7 @@ Zotero.ZotPoP = {
 		let win = null;
 		try { win = this.openProxyLogin(); } catch (e) { Zotero.logError(e); }
 		if (!win) return null;
-		let host = (() => { try { return Zotero.getMainWindow() || window; } catch (e) { return window; } })();
+		let clock = this._clock(window);
 		let gone = () => { try { return win.closed; } catch (e) { return true; } };
 		let pass = { done: false };
 		pass.run = () => {
@@ -635,7 +647,7 @@ Zotero.ZotPoP = {
 		};
 		this._signInPass = pass;
 		// Looked at once a second: a listener put on a window that is still loading can be lost with its first page.
-		let watch = () => host.setTimeout(() => {
+		let watch = () => clock.setTimeout(() => {
 			if (pass.done) return;
 			if (!gone()) { watch(); return; }
 			pass.run();
@@ -781,7 +793,7 @@ Zotero.ZotPoP = {
 			catch (e) { Zotero.logError(e); }
 			return open.id;
 		}
-		let added;
+		let added, saveAgain = () => {};
 		try {
 			added = Tabs.add({
 				type: "zotpop-search",
@@ -792,7 +804,7 @@ Zotero.ZotPoP = {
 				// "magnifier" is not, and drew an empty slot.
 				data: { icon: "journalArticle" },
 				select: true,
-				onClose: () => { if (this._tabID === added?.id) this._tabID = this._tabWindow = null; }
+				onClose: () => { saveAgain(); if (this._tabID === added?.id) this._tabID = this._tabWindow = null; }
 			});
 		}
 		catch (e) {
@@ -801,6 +813,7 @@ Zotero.ZotPoP = {
 		}
 		this._tabID = added.id;
 		this._tabWindow = win;
+		saveAgain = this._leaveUnsaved(win);
 		let browser = doc.createXULElement("browser");
 		browser.setAttribute("type", "content");
 		browser.setAttribute("flex", "1");
@@ -812,16 +825,32 @@ Zotero.ZotPoP = {
 		return this._tabID;
 	},
 
+	// Whether this window keeps the library in tabs, as Zotero 11 does.
+	_tabbed(win) { return typeof win?.ZoteroPane?.newLibraryTab === "function"; },
+	/* Zotero 9 and 10 bring a window's tabs back one by one, stop at one they
+	   cannot make, and leave every paper after it closed. What they save of the
+	   window's tabs (getState) leaves the search out. Zotero 11 passes over
+	   such a tab. Returns what puts Zotero's own back. */
+	_leaveUnsaved(win) {
+		let Tabs = win.Zotero_Tabs, own = Tabs.getState;
+		if (typeof own !== "function" || this._tabbed(win)) return () => {};
+		let rest = function (...args) { return own.apply(this, args).filter(tab => tab.type !== "zotpop-search"); };
+		Tabs.getState = rest;
+		return () => { if (Tabs.getState === rest) Tabs.getState = own; };
+	},
 	/* Zotero 11 closes a window with its last tab, and quits with its last
-	   window: with no other tab left, the window gets a library tab first.
-	   `leaving`: Zotero is quitting, and its windows close by themselves. */
+	   window: with no other tab left, the window gets a library tab first. The
+	   search is not one to reopen (skipHistory): Zotero cannot make it again.
+	   `leaving`: Zotero is quitting, and its windows close by themselves.
+	   Zotero 11 then closes the tab too, and closing it here would bring the
+	   tab beside it to the front and begin to load a library for nobody. */
 	closeSearchTab({ leaving = false } = {}) {
 		let open = this.searchTab();
-		if (open) {
+		if (open && !(leaving && this._tabbed(open.win))) {
 			let { id, win } = open;
 			try {
-				if (!leaving && win.Zotero_Tabs._tabs?.length === 1 && typeof win.ZoteroPane?.newLibraryTab === "function") win.ZoteroPane.newLibraryTab();
-				win.Zotero_Tabs.close(id);
+				if (this._tabbed(win) && win.Zotero_Tabs._tabs?.length === 1) win.ZoteroPane.newLibraryTab();
+				win.Zotero_Tabs.close(id, { skipHistory: true });
 			}
 			catch (e) { Zotero.logError(e); }
 		}
@@ -859,6 +888,10 @@ Zotero.ZotPoP = {
 	},
 
 	shutdown({ leaving = false } = {}) {
+		// The papers being fetched end with the one it is at (fetchPDFs), and nobody waits for a sign-in any more.
+		this._stopped = true;
+		if (this._signInPass) this._signInPass.done = true;
+		this._signInPass = null;
 		try { this.updater?.stop(); } catch (e) {}
 		this.updater = null;
 		// The importer's Notifier observer lives on Zotero, not in a window: drop it before the windows are closed.
@@ -867,7 +900,8 @@ Zotero.ZotPoP = {
 		if (this._window && !this._window.closed) this._window.close();
 		this._window = null;
 		if (this._loginWindow && !this._loginWindow.closed) this._loginWindow.close();
-		this._loginWindow = null;
+		if (this._scholarWindow && !this._scholarWindow.closed) this._scholarWindow.close();
+		this._loginWindow = this._scholarWindow = null;
 		for (let win of Zotero.getMainWindows()) this.removeFromWindow(win);
 		if (this._prefPaneID) {
 			try { Zotero.PreferencePanes.unregister(this._prefPaneID); } catch (e) {}

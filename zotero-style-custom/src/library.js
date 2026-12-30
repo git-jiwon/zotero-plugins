@@ -789,7 +789,7 @@
           return true;
         }
         const other=Z.getMainWindow?.()?.ZoteroPane;
-        if(other?.libraryView?.loaded)from=other;else await pane.openLibraryViewForLibrary(item.libraryID);
+        if(other?.libraryView?.loaded)from=other;else if(pane.libraryView)await pane.waitForLibraryView(pane.libraryView.tabID);else await pane.openLibraryViewForLibrary(item.libraryID);
       }
       // As a double click in Zotero opens it: a file that is not on this computer yet is downloaded first, and one that is gone is said to be.
       return from.viewItems([item],undefined,location?{location}:{});

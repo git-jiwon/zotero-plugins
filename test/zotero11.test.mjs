@@ -45,11 +45,37 @@ test("the plugin turned off or updated closes its tab in whichever window it is,
 		assert.equal(s.Zotero.getMainWindow() === last, true);
 		const context = vm.createContext({ Zotero: s.Zotero }); vm.runInContext(read("bootstrap.js"), context);
 		context.shutdown({}, reason);
-		// While Zotero quits, no library is loaded into a window that is closing.
-		assert.equal(win.closed, !stays); assert.deepEqual(s.types(win), stays ? ["library"] : []);
+		// While Zotero quits, its windows close with their tabs by themselves: closing this one first would only load a library for nobody.
+		assert.equal(win.closed, false); assert.deepEqual(s.types(win), stays ? ["library"] : ["zotpop-search"]); assert.deepEqual(win.Zotero_Tabs.history.length, 1, "the search is not one to reopen");
 		assert.deepEqual([other.closed, last.closed], [false, false]); assert.deepEqual([s.types(other), s.types(last)], [["library"], ["library"]]);
 		assert.equal(s.Zotero.ZotPoP, undefined); assert.deepEqual(s.errors, []);
 	}
+});
+
+test("Zotero 9 and 10 bring back every paper of a window that had the search in a tab: what they save of the tabs leaves the search out", () => {
+	const { document } = parseHTML('<html><body></body></html>'); document.createXULElement = tag => document.createElement(tag);
+	const make = { library: () => "library", reader: data => data.itemID };
+	const Tabs = {
+		_tabs: [{ id: "library", type: "library" }, { id: "a", type: "reader", data: { itemID: 11 } }],
+		add({ type, data, onClose }) { const container = document.body.appendChild(document.createElement("div")); container.id = "search"; this._tabs.push({ id: "search", type, data, onClose }); return { id: "search", container }; }, select() {},
+		_getTab(id) { return { tab: this._tabs.find(t => t.id === id) }; },
+		close(id) { const tab = this._tabs.find(t => t.id === id); this._tabs = this._tabs.filter(t => t !== tab); tab.onClose?.(); document.getElementById(id)?.remove(); },
+		getState() { return this._tabs.map(({ type, data }) => ({ type, data })); },
+		// One by one, each by its kind: the first that cannot be made ends it.
+		back() { const made = []; try { for (const { type, data } of this.getState()) made.push(make[type](data)); } catch (e) { /* the rest stay closed */ } return made; }
+	}, own = Tabs.getState;
+	const s = scene(), win = { document, Zotero_Tabs: Tabs, ZoteroPane: {} };
+	s.Zotero.getMainWindow = () => win; s.Zotero.getMainWindows = () => [win];
+	s.plugin.openSearch(win); Tabs._tabs.push({ id: "b", type: "reader", data: { itemID: 12 } });
+	assert.deepEqual(Tabs.back(), ["library", 11, 12], "the paper after the search comes back too"); assert.equal(Tabs._tabs.length, 4);
+	// Closed on the tab bar, or with the plugin: Zotero's own way of saving is back. What another add-on put on top stays.
+	Tabs.close("search"); assert.equal(Tabs.getState === own, true);
+	s.plugin.openSearch(win); assert.equal(Tabs.getState === own, false); s.plugin.closeSearchTab(); assert.equal(Tabs.getState === own, true);
+	s.plugin.openSearch(win); const under = Tabs.getState, theirs = function () { return under.call(this); }; Tabs.getState = theirs;
+	s.plugin.closeSearchTab({ leaving: true }); assert.equal(Tabs.getState === theirs, true); assert.deepEqual(Tabs.back(), ["library", 11, 12]);
+	// Zotero 11 passes over a tab it cannot make.
+	const eleven = scene(), newer = eleven.openWindow(), kept = newer.Zotero_Tabs.getState; eleven.plugin.openSearch(newer); assert.equal(newer.Zotero_Tabs.getState === kept, true);
+	assert.deepEqual([...s.errors, ...eleven.errors], []);
 });
 
 test("the page acts on the window it is a tab in: a paper opens there, and its library is that window's, if it has one", async () => {
@@ -149,6 +175,24 @@ test("a refusal is told at once: Zotero is not left to wait for as long as the s
 	// A server that asks for longer than half a minute is not tried again either.
 	let tries = 0; await assert.rejects(Sources.withRetry(async () => { tries++; throw Object.assign(new Error("HTTP 503"), { status: 503, retryAfter: "3600" }); }, { delay: 1 }), { status: 503 }); assert.equal(tries, 1);
 	tries = 0; await assert.rejects(Sources.withRetry(async () => { tries++; throw Object.assign(new Error("HTTP 503"), { status: 503 }); }, { delay: 1 }), { status: 503 }); assert.equal(tries, 4);
+});
+
+test("a server whose certificate is not trusted: said as Zotero says it, and not asked again", async () => {
+	const looked = []; let broken = true, asked = 0; class SecurityException extends Error {}
+	const ui = uiHarness({ request: async () => { asked++; return { status: 0, channel: "its channel", response: null }; }, zotero: {} }), own = ui.Z.HTTP;
+	own.checkSecurity = channel => { looked.push(channel); if (broken) throw new SecurityException("The connection to example.org is not secure."); };
+	await assert.rejects(Sources.withRetry(() => ui.http.getJSON("https://example.org/works"), { delay: 1 }), /The connection to example\.org is not secure\./);
+	assert.equal(asked, 1); assert.deepEqual(looked, ["its channel"]);
+	// No answer for any other reason is asked for again, as before; an older Zotero has no such check.
+	broken = false; asked = 0; await assert.rejects(Sources.withRetry(() => ui.http.getJSON("https://example.org/works"), { delay: 1 }), { status: 0 }); assert.equal(asked, 4);
+	delete own.checkSecurity; await assert.rejects(ui.http.getJSON("https://example.org/works"), { status: 0 });
+});
+
+test("the filter has one cross: its own button, and not a second one from Zotero 11", () => {
+	const page = read("content/search.xhtml"), css = read("content/search.css");
+	assert.match(page, /<input id="filter" type="search"/); assert.match(page, /class="[^"]*\bfilter-clear\b/); assert.match(css, /#filter::-moz-search-clear-button \{ display: none; \}/);
+	// Another search box would show Zotero's: it needs a button of its own as well, or to be told of a change.
+	assert.equal([...page.matchAll(/type="search"/g)].length, 1);
 });
 
 test("a spent OpenAlex day is held until the hour its refusal named, for the key it was spent with", async () => {

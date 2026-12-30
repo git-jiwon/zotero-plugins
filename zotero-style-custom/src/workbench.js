@@ -845,17 +845,27 @@
     await render();
    }
   }
+  const TAB_TYPE='style-custom-workbench',tabbed=()=>typeof win.ZoteroPane?.newLibraryTab==='function';
+  /* Zotero 9 and 10 bring a window's tabs back one by one, stop at one they cannot make, and leave every paper after it
+     closed. What they save of the window's tabs (getState) leaves the panel's out. Zotero 11 passes over such a tab.
+     Returns what puts Zotero's own back. */
+  function leaveUnsaved(T){
+   const own=T.getState;if(typeof own!=='function'||tabbed())return ()=>{};
+   const rest=function(...args){return own.apply(this,args).filter(tab=>tab.type!==TAB_TYPE);};
+   T.getState=rest;
+   return ()=>{if(T.getState===rest)T.getState=own;};
+  }
   function dock({save=true}={}){
    dockError='';
    if(tabID)return true;
    if(away)comeHome();
    if(!canDock()){dockError='no tab bar';return false;}
-   let added;
-   try{added=win.Zotero_Tabs.add({type:'style-custom-workbench',title:T('연구 작업 패널'),data:{icon:'journalArticle'},select:true,
-    onClose:()=>{tabID=null;moveBack();if(!closingSelf&&!panel.hidden)toggle(false);}});}
+   let added,saveAgain=()=>{};
+   try{added=win.Zotero_Tabs.add({type:TAB_TYPE,title:T('연구 작업 패널'),data:{icon:'journalArticle'},select:true,
+    onClose:()=>{tabID=null;saveAgain();if(closingSelf)return;moveBack();if(!panel.hidden)toggle(false);}});}
    catch(error){dockError=String(error?.message||error);runtime.Z.logError?.(error);return false;}
    if(!added||!added.container){dockError='Zotero_Tabs.add returned no container';return false;}
-   tabID=added.id;
+   tabID=added.id;saveAgain=leaveUnsaved(win.Zotero_Tabs);
    added.container.appendChild(panel);
    panel.dataset.docked='tab';
    panel.hidden=false;
@@ -864,12 +874,15 @@
    return true;
   }
   /* Gives up the panel's tab, the panel back in the window. Zotero 11 closes a window with its last tab, and quits with
-     its last window: when no other tab is left the library gets one first. `leaving`: the window is closing by itself. */
+     its last window: when no other tab is left the library gets one first. The tab is not one to reopen (skipHistory):
+     Zotero cannot make it again. `leaving`: the window is closing by itself. Zotero 11 then closes the tab with it, and
+     closing it here would bring the tab beside it to the front and begin to load a library nobody will see. */
   function leaveTab({leaving=false}={}){
    const id=tabID,T=win.Zotero_Tabs;tabID=null;closingSelf=true;moveBack();
+   if(leaving&&tabbed())return;
    try{
-    if(!leaving&&T._tabs?.length===1&&T._tabs[0].id===id&&typeof win.ZoteroPane?.newLibraryTab==='function')win.ZoteroPane.newLibraryTab();
-    T.close(id);
+    if(tabbed()&&T._tabs?.length===1&&T._tabs[0].id===id)win.ZoteroPane.newLibraryTab();
+    T.close(id,{skipHistory:true});
    }catch(error){runtime.Z.logError?.(error);}
    closingSelf=false;
   }

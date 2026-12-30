@@ -9025,14 +9025,14 @@
      Extracted text for at most 200 papers or 100 MB in style-custom-reader/, least recently used first; the saved
      work per paper (.state) for up to 5,000 papers or 300 MB; both go when the item is gone. Once per run, a
      minute after the first reader is seen. */
-  let pruneTimer=null,pruneWin=null,pruned=false;
+  let pruneTimer=null,pruneClock=null,pruned=false;
   function pruneSoon(){
    if(stopped||pruned||pruneTimer!==null||quietStart)return;
-   const win=[...sessions.values()][0]?.doc?.defaultView;if(!win||!win.setTimeout)return;
-   pruneWin=win;
-   pruneTimer=win.setTimeout(()=>{pruneTimer=null;pruneWin=null;if(stopped)return;pruned=true;pruneCache().catch(log);},60000);
+   const win=[...sessions.values()][0]?.doc?.defaultView,clock=runtime.clock||win;if(!win||!clock.setTimeout)return;
+   pruneClock=clock;
+   pruneTimer=clock.setTimeout(()=>{pruneTimer=null;pruneClock=null;if(stopped)return;pruned=true;pruneCache().catch(log);},60000);
   }
-  function cancelPrune(){if(pruneTimer===null)return;try{pruneWin.clearTimeout(pruneTimer);}catch(_){}pruneTimer=null;pruneWin=null;}
+  function cancelPrune(){if(pruneTimer===null)return;try{pruneClock.clearTimeout(pruneTimer);}catch(_){}pruneTimer=null;pruneClock=null;}
   async function pruneCache({maxPapers=CACHE_PAPERS,maxBytes=CACHE_BYTES,maxStates=STATE_PAPERS,maxStateBytes=STATE_BYTES}={}){
    const fs=io(),dir=folder();if(!fs||!fs.getChildren)return {removed:0};
    let children;try{children=await fs.getChildren(dir);}catch(_){return {removed:0};}

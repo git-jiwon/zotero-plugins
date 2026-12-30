@@ -581,6 +581,54 @@ test("one card at the window's corner says a whole pass in place: looking, the s
 	assert.equal(doc.getElementById("zotpop-notice-style"), null);
 });
 
+// One withheld paper, a clock of the plugin's own, and the sign-in window it opened.
+function waitingForSignIn(more = {}) {
+	const a = fakeItem(1, { title: "A" }), b = fakeItem(2, { title: "B" }), clock = cardWindow(() => []);
+	const first = cardWindow(() => [a, b]), second = cardWindow(() => []), open = [first, second], runs = [], errors = [];
+	const answers = { 1: ["has pdf"], 2: ["no pdf", true] };
+	const { plugin, Zotero } = pluginContext({ items: [a, b], language: "en", extra: {
+		globals: { setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout },
+		zotero: { getMainWindow: () => open[0], getMainWindows: () => [...open], logError: e => errors.push(e), PreferencePanes: { unregister() {} } }
+	} });
+	const window = () => ({ closed: false, close() { this.closed = true; } });
+	plugin._fetchModules = () => ({ ZotPoPImporter: { fillPDF: async (item, rec, opts) => {
+		runs.push(item.id); await more.gate; const [got, login] = answers[item.id]; if (login) opts.told.proxyLogin = true; return got;
+	} } });
+	const signIn = window(); let asked = 0; plugin.openProxyLogin = () => { asked++; return plugin._loginWindow = signIn; };
+	const said = win => [...win.document.querySelectorAll("#zotpop-notice .zotpop-notice-line")].map(n => n.textContent);
+	return { plugin, Zotero, clock, first, second, open, runs, answers, errors, signIn, window, said, asked: () => asked };
+}
+
+test("the sign-in is waited for also when the window with the button has closed: the paper is fetched, and it is said in the window that is open", async () => {
+	const s = waitingForSignIn();
+	await s.plugin.fetchPDFs(s.first);
+	assert.deepEqual(s.runs, [1, 2]); assert.equal(s.asked(), 1); assert.equal(s.said(s.first).length, 2);
+	assert.equal(s.first.timers.size, 0, "a window's timers end with it, so none of the wait is on them");
+	// It is closed (its document is gone with it), and then the sign-in window.
+	s.first.closed = true; s.open.shift(); s.answers[2] = ["pdf:proxy"];
+	s.clock.due(1000); await tick(); assert.deepEqual(s.runs, [1, 2], "the sign-in window is still open");
+	s.signIn.closed = true; s.clock.due(1000); await tick(5);
+	assert.deepEqual(s.runs, [1, 2, 2]); assert.deepEqual(s.said(s.second), ["1 PDF attached"]); assert.deepEqual(s.errors, []);
+	assert.deepEqual([...s.clock.timers.values()], [], "nothing is waited for any more");
+});
+
+test("turned off or updated, the plugin fetches nothing more and says nothing: not after the sign-in it waited for, nor after the paper it was at", async () => {
+	const s = waitingForSignIn(); await s.plugin.fetchPDFs(s.first);
+	const scholar = s.plugin._scholarWindow = s.window(), pass = s.plugin._signInPass;
+	s.plugin.shutdown();
+	assert.deepEqual([s.signIn.closed, scholar.closed], [true, true], "its windows go with it"); assert.deepEqual(s.said(s.first), []);
+	for (let n = 0; n < 3; n++) { s.clock.due(1000); await tick(); }
+	assert.equal(pass.run(), false); assert.equal(s.plugin.signInSeen(), false); assert.equal(await s.plugin.fetchPDFs(s.first), null);
+	assert.deepEqual(s.runs, [1, 2]); assert.deepEqual(s.said(s.first), []);
+
+	// While it is at the first of two papers.
+	let goOn; const at = waitingForSignIn({ gate: new Promise(done => { goOn = done; }) }), fetching = at.plugin.fetchPDFs(at.first);
+	await tick(); assert.deepEqual(at.runs, [1]); assert.deepEqual(at.said(at.first), ["Looking for 2 PDFs…"]);
+	at.plugin.shutdown(); goOn();
+	assert.equal(await fetching, null); assert.deepEqual(at.runs, [1]); assert.equal(at.asked(), 0, "no sign-in window comes up"); assert.deepEqual(at.said(at.first), []);
+	assert.deepEqual([...s.errors, ...at.errors], []);
+});
+
 test("the card's look: an edge and a soft shadow over the white item pane, light and dark, no coloured edge, text of 11px or more that reads at 4.5:1", () => {
 	const { plugin } = pluginContext();
 	const css = plugin._noticeStyle;

@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {parseHTML} from 'linkedom';
+import vm from 'node:vm';
+import {parseHTML,DOMParser} from 'linkedom';
 import {createRequire} from 'node:module';
 import Workbench from '../src/workbench.js';
 import Runtime from '../src/runtime.js';
@@ -3238,7 +3239,7 @@ test('Zotero 11: giving up the panel\'s tab never takes the window with it, unle
  const scene=async()=>{
   const f=fixture(),log=[];const T={_tabs:[{id:'library',type:'library'}],
    add(spec){const container=f.doc.createElement('div');this._tabs.push({id:'bench',type:spec.type,onClose:spec.onClose});return {id:'bench',container};},select(){},
-   close(id){const tab=this._tabs.find(t=>t.id===id);this._tabs=this._tabs.filter(t=>t!==tab);tab?.onClose?.();log.push(['close',id]);if(!this._tabs.length)log.push(['the window is closed']);}};
+   close(id,{skipHistory}={}){const tab=this._tabs.find(t=>t.id===id);this._tabs=this._tabs.filter(t=>t!==tab);tab?.onClose?.();log.push([skipHistory?'close for good':'close',id]);if(!this._tabs.length)log.push(['the window is closed']);}};
   f.win.Zotero_Tabs=T;f.win.ZoteroPane.newLibraryTab=()=>{T._tabs.push({id:'new',type:'library'});log.push(['a library tab']);};
   await f.bench.show('explore');click(f,'.sc-dock');await settle();assert.equal(f.bench.panel.dataset.docked,'tab');
   return {f,T,log};
@@ -3248,13 +3249,45 @@ test('Zotero 11: giving up the panel\'s tab never takes the window with it, unle
  for(const give of [f=>click(f,'.sc-dock'),f=>click(f,'.sc-close'),f=>f.bench.destroy()]){
   const {f,T,log}=await scene();T.close('library');log.length=0;
   await give(f);await settle();
-  assert.deepEqual(log,[['a library tab'],['close','bench']]);assert.deepEqual(T._tabs.map(t=>t.id),['new']);
+  assert.deepEqual(log,[['a library tab'],['close for good','bench']],'Zotero cannot make this tab again, so it is not kept as one to reopen');assert.deepEqual(T._tabs.map(t=>t.id),['new']);
   f.bench.destroy();
  }
  // Another tab is left: nothing is added.
- {const {f,log}=await scene();click(f,'.sc-dock');await settle();assert.deepEqual(log,[['close','bench']]);f.bench.destroy();}
- // The window is closing, or Zotero is quitting: no library is loaded into it for that.
- {const {f,T,log}=await scene();T.close('library');log.length=0;f.bench.destroy({leaving:true});assert.deepEqual(log,[['close','bench'],['the window is closed']]);}
+ {const {f,log}=await scene();click(f,'.sc-dock');await settle();assert.deepEqual(log,[['close for good','bench']]);f.bench.destroy();}
+ // The window is closing, or Zotero is quitting: its tabs go with it. Closing this one first would show the tab beside it, and load a library for nobody.
+ for(const alone of [true,false]){
+  const {f,T,log}=await scene();if(alone)T.close('library');log.length=0;f.bench.destroy({leaving:true});
+  assert.deepEqual(log,[]);assert.equal(f.doc.querySelector('.sc-bench'),null);T.close('bench');await settle();assert.equal(log.length,alone?2:1,'and nothing is done once more when the tab goes');
+ }
+ // Zotero 9 and 10 have one library in one window: the tab is closed there as ever.
+ {const {f,T,log}=await scene();delete f.win.ZoteroPane.newLibraryTab;f.bench.destroy({leaving:true});assert.deepEqual(log,[['close for good','bench']]);assert.deepEqual(T._tabs.map(t=>t.id),['library']);}
+});
+
+test('Zotero 9 and 10 bring back every paper of a window that had the panel in a tab: what they save of the tabs leaves the panel\'s out',async()=>{
+ const click=(f,at)=>f.bench.panel.querySelector(at).dispatchEvent(new f.win.Event('click',{bubbles:true}));
+ const scene=async({tabbed=false}={})=>{
+  const f=fixture(),T={_tabs:[{id:'library',type:'library',data:{}},{id:'a',type:'reader',data:{itemID:11}}],
+   add(spec){const container=f.doc.createElement('div');this._tabs.push({id:'bench',type:spec.type,data:spec.data,onClose:spec.onClose});return {id:'bench',container};},select(){},
+   close(id){const tab=this._tabs.find(t=>t.id===id);this._tabs=this._tabs.filter(t=>t!==tab);tab?.onClose?.();},
+   getState(){return this._tabs.map(({type,data})=>({type,data}));}},own=T.getState;
+  // One by one, each by its kind: the first that cannot be made ends it.
+  const make={library:()=>'library',reader:data=>data.itemID},back=()=>{const made=[];try{for(const {type,data} of T.getState())made.push(make[type](data));}catch(_){}return made;};
+  f.win.Zotero_Tabs=T;if(tabbed)f.win.ZoteroPane.newLibraryTab=()=>{};
+  await f.bench.show('explore');click(f,'.sc-dock');await settle();assert.equal(f.bench.panel.dataset.docked,'tab');
+  T._tabs.push({id:'b',type:'reader',data:{itemID:12}});
+  return {f,T,own,back};
+ };
+ {const {f,T,own,back}=await scene();
+  assert.deepEqual(back(),['library',11,12],'the paper after the panel comes back too');assert.equal(T._tabs.length,4);
+  // Floated over the window again, or its tab closed on the tab bar: Zotero's own way of saving is back.
+  click(f,'.sc-dock');await settle();assert.ok(T.getState===own);assert.deepEqual(back(),['library',11,12]);
+  click(f,'.sc-dock');await settle();assert.ok(T.getState!==own);T.close('bench');assert.ok(T.getState===own);
+  await f.bench.show('explore');assert.ok(T.getState!==own);f.bench.destroy();assert.ok(T.getState===own);}
+ // Another add-on has put its own on top meanwhile: that one stays, and what it hands on is right.
+ {const {f,T,back}=await scene(),under=T.getState,theirs=function(){return under.call(this);};T.getState=theirs;
+  f.bench.destroy();assert.ok(T.getState===theirs);assert.deepEqual(back(),['library',11,12]);}
+ // Zotero 11 passes over a tab it cannot make.
+ {const {f,T,own}=await scene({tabbed:true});assert.ok(T.getState===own);f.bench.destroy();}
 });
 
 test('the list of open tabs offers what a tab can do: a pinned one is not closed, and each moves among its own kind',async()=>{
@@ -10290,6 +10323,20 @@ function windowFixture(){
  return {f,opened};
 }
 const waitFor=async(test,ms=3000)=>{const end=Date.now()+ms;while(Date.now()<end){if(test())return true;await new Promise(r=>setTimeout(r,20));}return test();};
+
+test('the panel\'s own window closes with Ctrl+W, and its boxes have cut, copy and paste on a right click',()=>{
+ // As Gecko lays out a page: a script runs where it stands, before anything that comes after it is there.
+ const file=name=>fs.readFileSync(new URL('../content/'+name,import.meta.url),'utf8'),{window,document}=parseHTML('<html></html>'),read=[];let closed=0;
+ const page={document,close(){closed++;},Services:{scriptloader:{loadSubScriptWithOptions(url,{target}){read.push([url,target===vm.runInContext('globalThis',page)]);}}},Components:{utils:{reportError(error){throw error;}}}};page.window=page;vm.createContext(page);
+ const lay=(from,into)=>{for(const node of from.children){
+  if(node.localName==='script'){assert.equal(node.textContent.trim(),'','no script of its own in the page');vm.runInContext(file(node.getAttribute('src').split('/').at(-1)),page);continue;}
+  const made=document.createElement(node.localName);for(const {name,value} of node.attributes)made.setAttribute(name,value);into.appendChild(made);lay(node,made);
+ }};
+ lay(new DOMParser().parseFromString(file('workbench-window.xhtml'),'text/xml').documentElement,document.documentElement);
+ assert.deepEqual(read,[['chrome://global/content/globalOverlay.js',true],['chrome://zotero/content/editMenuOverlay.js',true]],'read into the window itself');
+ const [key,...more]=document.querySelectorAll('key');assert.equal(more.length,0);assert.deepEqual(['key','modifiers','oncommand'].map(name=>key.getAttribute(name)),['W','accel',';']);
+ key.dispatchEvent(new window.Event('command'));assert.equal(closed,1);
+});
 
 test('the panel opens in a window of its own: the same element, moved, with its sheets',async()=>{
  const {f,opened}=windowFixture();
