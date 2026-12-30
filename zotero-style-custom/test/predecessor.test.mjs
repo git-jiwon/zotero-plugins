@@ -18,7 +18,7 @@ const OLD = 'style-custom@sungjaeyoon.dev', NEW = manifest.applications.zotero.i
 const REASON = { quit: 2, enable: 3, disable: 4, install: 5, uninstall: 6, upgrade: 7 };
 const settle = async () => { for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve)); };
 
-function world({ installed = true, on = true, answer = 'later', disk = {}, lists = [], prefs = {}, language = 'ko-KR' } = {}) {
+function world({ installed = true, on = true, answer = 'later', disk = {}, lists = [], eleven = null, prefs = {}, language = 'ko-KR' } = {}) {
   const log = [], questions = [], timers = [], errors = [], writes = [];
   const observers = new Set(), listeners = new Set(), files = new Map(Object.entries(disk)), chosen = new Map(Object.entries(prefs));
   const state = { answer };
@@ -48,9 +48,23 @@ function world({ installed = true, on = true, answer = 'later', disk = {}, lists
     broughtBack() { log.push('Style Custom starts'); addon.isActive = true; tell('onOperationCancelled', addon); }
   };
 
+  /* `eleven`: the lists of each window of Zotero 11, one for every library view. It reads the file of the columns once, for
+     all windows, and writes all of what it holds; a window keeps a copy of its own of every part it has shown. */
+  let holds = null;
+  const TreePrefs = eleven && {
+    all: () => holds ||= JSON.parse(files.get('/profile/treePrefs.json') || '{}'),
+    get: async part => structuredClone(TreePrefs.all()[part] || {}),
+    set: async (part, columns) => { TreePrefs.all()[part] = structuredClone(columns); files.set('/profile/treePrefs.json', JSON.stringify(holds)); }
+  };
+  const windows = eleven ? eleven.map(views => {
+    const own = new Map(views.map(list => [list.prefsId, structuredClone(list._columnPrefs)]));
+    return { ZoteroPane: { libraryViews: views.map(itemsView => ({ itemsView })), itemsView: views[0] || null,
+      getItemTreeColumnPrefs: part => own.has(part) ? structuredClone(own.get(part)) : null, setItemTreeColumnPrefs: (part, columns) => { own.set(part, structuredClone(columns)); } } };
+  }) : lists.map(itemsView => ({ ZoteroPane: { itemsView } }));
+
   const Zotero = {
     uiReadyPromise, Profile: { dir: '/profile' }, locale: language, logError: error => errors.push(error),
-    getMainWindow: () => ({ name: 'main window' }), getMainWindows: () => lists.map(itemsView => ({ ZoteroPane: { itemsView } })),
+    getMainWindow: () => ({ name: 'main window' }), getMainWindows: () => windows,
     Prefs: { get: key => chosen.get(key), set: (key, value) => { chosen.set(key, value); } },
     Plugins: { addObserver: observer => observers.add(observer), removeObserver: observer => observers.delete(observer) }
   };
@@ -83,9 +97,10 @@ function world({ installed = true, on = true, answer = 'later', disk = {}, lists
       log.push('Zotelier starts'); if (state.fails) throw new Error('no start');
     },
     stop: async () => { log.push('Zotelier ends'); await new Promise(resolve => setImmediate(resolve)); log.push('Zotelier has written'); },
-    later: (work, ms) => timers.push({ work, ms })
+    later: (work, ms) => timers.push({ work, ms }),
+    ...(eleven ? { modules: url => { assert.equal(url, 'chrome://zotero/content/modules/treePrefs.mjs'); return { TreePrefs }; } } : {})
   });
-  return { guard, styleCustom, addon, log, questions, timers, errors, writes, files, prefs: chosen, state, observers, listeners, ready: async () => { ready(); await settle(); } };
+  return { TreePrefs, windows, guard, styleCustom, addon, log, questions, timers, errors, writes, files, prefs: chosen, state, observers, listeners, ready: async () => { ready(); await settle(); } };
 }
 
 test('with Style Custom absent or turned off nothing is in the way, and nothing is asked', async () => {
@@ -246,6 +261,25 @@ test('widths, order and visibility of Style Custom\'s columns are taken over onc
   assert.equal(await w.guard.carryColumns(), 0);
   assert.equal(list._columnPrefs[own('if')].width, 60);
   assert.equal(w.writes.length, 1);
+});
+
+test('Zotero 11 holds the columns itself: they are taken over there, in the copy of every window and in every list on screen', async () => {
+  const part = 'item-tree-main-default', main = { ...saved('title', 400), ...saved(old('if'), 38) };
+  const list = (id, columns = main) => ({ id, prefsId: part, _columnPrefs: structuredClone(columns) });
+  const first = [list(part), list(part + '-tab-2')], second = [list(part)];
+  // Read by Zotero before the plugin starts, so a file written past it would be written over with what Zotero holds.
+  const w = world({ on: false, eleven: [first, second, []], disk: { [PREFS]: JSON.stringify({ [part]: main, 'item-tree-search': saved('title', 90) }) } });
+  await w.TreePrefs.get(part);
+  assert.equal(await w.guard.carryColumns(), 1);
+  assert.deepEqual(w.writes, [], 'Zotero writes the file');
+  await w.TreePrefs.set('item-tree-search', saved('title', 91));
+  const file = JSON.parse(w.files.get(PREFS));
+  assert.deepEqual(file[part][own('if')], { dataKey: own('if'), width: 38, hidden: false, ordinal: 3 }); assert.deepEqual(file[part][old('if')], main[old('if')]);
+  for (const one of [...first, ...second]) assert.equal(one._columnPrefs[own('if')].width, 38, one.id);
+  // A list opened later in a window starts from that window's copy. One that has shown none has no copy, and reads what Zotero holds.
+  assert.deepEqual(w.windows.map(({ ZoteroPane: pane }) => pane.getItemTreeColumnPrefs(part)?.[own('if')].width), [38, 38, undefined]);
+  // Once, and a width of Zotelier's own stays.
+  first[0]._columnPrefs[own('if')].width = 60; assert.equal(await w.guard.carryColumns(), 0); assert.equal(first[0]._columnPrefs[own('if')].width, 60);
 });
 
 test('a column Zotelier has a layout for already keeps it', async () => {

@@ -339,6 +339,19 @@ test("a long value in any column rolls, not just the title", () => {
   cleanup();
 });
 
+test("a title rolls in every list of papers in the window, and in no other table", () => {
+  // The second library view of a window in Zotero 11: its ids have an ending, its classes are the same.
+  for (const [id, classes, rolls] of [["zotero-items-tree-tab-2", "zotero-items-tree", true], ["zotero-collections-tree", "zotero-collections-tree", false]]) {
+    const f = fixture();
+    f.tree.id = id; f.tree.classes = [classes];
+    const cleanup = marquee.attach(f.window);
+    f.hover(f.rich);
+    f.advance(199); f.advance(101);
+    assert.equal(f.text.scrollLeft, rolls ? 18 : 0, id);
+    cleanup();
+  }
+});
+
 test("the roll is one pass per hover, and hovering away and back starts a fresh one", () => {
   const f = fixture();
   const stop = marquee.attach(f.window);

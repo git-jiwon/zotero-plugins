@@ -2613,6 +2613,31 @@ test('a toolbar with nothing to anchor to still gets the button', async () => {
   g.bench.destroy();
 });
 
+test('every library view of a window has the button on its own toolbar, once and in the same place, and the panel leaves none behind', async () => {
+  const f = fixture(undefined, [['zotero-tb-add', 'toolbarbutton'], ['zotero-tb-note-add', 'toolbarbutton'], ['zotpop-toolbar-button', 'toolbarbutton'], ['', 'spacer'], ['zotero-tb-search', 'searchbox']]);
+  // The toolbar of a further view in Zotero 11: every id ends with that of its tab, and the plain one is a class.
+  const another = (ending, kinds) => {
+    const bar = f.doc.createElement('div'); bar.id = 'zotero-items-toolbar' + ending; bar.className = 'zotero-items-toolbar'; f.doc.body.appendChild(bar);
+    for (const name of kinds) { const child = f.doc.createXULElement(name === 'spacer' ? 'spacer' : 'toolbarbutton'); if (name !== 'spacer') { child.id = name + ending; child.className = name; } bar.appendChild(child); }
+    return bar;
+  };
+  const first = f.doc.getElementById('zotero-items-toolbar'), second = another('-tab-2', ['zotero-tb-add', 'zotero-tb-note-add', 'zotpop-toolbar-button', 'zotpop-pdf-button', 'spacer', 'zotero-tb-search']), third = another('-tab-3', ['zotero-tb-add', 'zotero-tb-note-add', 'spacer', 'zotero-tb-search']);
+  const buttons = bar => [...bar.querySelectorAll('.style-custom-workbench-button')], before = node => node.previousElementSibling.className;
+  let front = null; f.runtime.libraryPart = (win, part) => { assert.ok(win === f.win); assert.equal(part, 'zotero-items-toolbar'); return front; };
+  f.bench.followLibrary();
+  for (front of [second, first, second, third, first]) f.bench.followLibrary();
+  assert.deepEqual([first, second, third].map(bar => buttons(bar).length), [1, 1, 1]);
+  assert.equal(before(buttons(second)[0]), 'zotpop-pdf-button'); assert.equal(before(buttons(third)[0]), 'zotero-tb-note-add');
+  assert.equal(f.doc.querySelectorAll('#style-custom-workbench-button').length, 1, 'an id stands once in a window');
+  // It opens the panel from there as from the first.
+  assert.equal(f.bench.panel.hidden, true); buttons(second)[0].dispatchEvent(new f.win.Event('command')); await settle(); assert.equal(f.bench.panel.hidden, false);
+  // The first view closed, the next one opened takes the id over.
+  first.remove(); front = another('-tab-4', ['zotero-tb-add', 'spacer']); f.bench.followLibrary();
+  assert.equal(buttons(front)[0].id, 'style-custom-workbench-button');
+  f.bench.destroy(); assert.equal(f.doc.querySelectorAll('.style-custom-workbench-button').length, 0);
+  f.bench.followLibrary?.(); assert.equal(f.doc.querySelectorAll('.style-custom-workbench-button').length, 0, 'and none comes after it');
+});
+
 test('every gated action label in the panel is one the gate actually knows', async () => {
   // The gate is keyed on the button's Korean label, so renaming a button
   // silently ungated it: "참조 노트 보기" became "참조 노트" and the backlinks

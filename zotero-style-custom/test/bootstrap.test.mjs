@@ -91,6 +91,15 @@ test('Gecko-like bootstrap loads the openly licensed catalog before startup or w
  assert.equal(chrome.destructed,1,'the address is given back when the plugin stops');
 });
 
+test('what Zotero 11 says of a library view goes to the plugin while it runs, and to nobody before or after',async()=>{
+ const {Z,context,errors}=await boot(),told=[],say=(name,what)=>vm.runInContext(name,context)(what),window={},libraryView={};
+ Z.StyleCustom.onLibraryView=(...what)=>{told.push(what);};
+ say('onLibraryViewLoad',{window,libraryView});say('onLibraryViewUnload',{window,libraryView});
+ assert.equal(told.length,2);assert.ok(told.every(([w,v])=>w===window&&v===libraryView));assert.deepEqual(told.map(([,,gone=false])=>gone),[false,true]);
+ await vm.runInContext('shutdown()',context);
+ say('onLibraryViewLoad',{window,libraryView});say('onLibraryViewUnload',{window,libraryView});assert.equal(told.length,2);assert.deepEqual(errors,[]);
+});
+
 test("a reader's own licensed catalog wins over the one in the archive",async()=>{
  // The whole point of the split: a subscriber puts their Journal Citation Reports
  // export in the Zotero data directory and sees their own figures, while the
