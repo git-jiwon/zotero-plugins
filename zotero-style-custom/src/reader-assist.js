@@ -1809,12 +1809,13 @@
     // Saved as it was opened: nothing was changed, so nothing says it was.
     // `put`: made anew meanwhile in another reader of the paper, the entry stands again in its place with these words.
     if(keep&&!ask&&next!==String(text).trim()){entry.text=next.slice(0,limit);entry.editedAt=Date.now();if(put)put();saveSoon(session,{drawn:kind==='summary'?kind:'brief'});}
-    delete edits[kind];try{root.remove();}catch(_){}
-    if(session.destroyed)return;
-    if(keep&&ask)return ask(next,{composing});
+    delete edits[kind];const away=()=>{try{root.remove();}catch(_){}};
+    if(session.destroyed)return away();
+    if(keep&&ask){away();return ask(next,{composing});}
     // `left`: what the words in it were taken from, put back when they are not asked.
     if(left)left();
-    try{paint(session);}catch(error){log(error);}
+    // At the end of the tab the scroller slips up as the box goes; the words then stand in its place.
+    keepingPlace(session.ui.body,()=>{away();try{paint(session);}catch(error){log(error);}});
     // `back` is the button that opened it, or finds it when it was drawn again meanwhile.
     try{const b=typeof back==='function'?back():back;if(b&&!b.hidden)b.focus();}catch(_){}
    }
@@ -1916,21 +1917,28 @@
      answer is read from its start; 'question' brings a question just sent (`of`) to the top; 'bottom' is for a
      conversation shown again. An answer longer than LONG_ANSWER is folded unless it is the newest, with a button to
      unfold it. */
-  function renderChat(session,options={}){
-   const draw=()=>drawChat(session,options);
-   keepSelected(session,session.ui.chatList,()=>options.scroll?draw():keepingSight(session,draw));
+  function renderChat(session,options){
+   keepSelected(session,session.ui.chatList,()=>drawChat(session,options));
    if(session.behind)session.behind.delete('chat');
   }
-  /* The message being read, at the top edge of the panel, stays where it is as others above it come or go: in another reader
-     of the paper, out of its file (takeBack), or the oldest of a long conversation (trimChat). */
+  /* What the reader is at stays where it is in the panel as messages come or go above it that no press here was about: in
+     another reader of the paper, out of its file (takeBack), or the oldest of a long conversation (trimChat). That is the
+     box being typed in, or the first message in sight of a conversation that fills half the panel or more; when that one
+     itself goes, the next one in sight. */
   function keepingSight(session,draw){
-   const {body,chatList}=session.ui,down=n=>n.getBoundingClientRect().top-body.getBoundingClientRect().top;let read=null,at=0;
+   const {body,chatList}=session.ui,rect=n=>n.getBoundingClientRect(),down=n=>rect(n).top-rect(body).top;let marks=[];
    try{
-    const n=[...chatList.querySelectorAll('.sc-ra-msg')].find(n=>n.getBoundingClientRect().height>0&&n.getBoundingClientRect().bottom>body.getBoundingClientRect().top);
-    if(n&&down(n)<=80){at=down(n);read=(session.drawn||[])[Number(n.getAttribute('data-index'))];}
+    const inSight=n=>rect(n).height>0&&rect(n).bottom>rect(body).top&&rect(n).top<rect(body).bottom;
+    const on=session.doc.activeElement,typed=on&&body.contains(on)?on.closest('.sc-ra-edit'):null;
+    let seen=typed&&inSight(typed)?[typed]:[...chatList.querySelectorAll('.sc-ra-msg,.sc-ra-edit')].filter(inSight);
+    if(!typed&&seen.length&&down(seen[0])>rect(body).height/2)seen=[];
+    marks=seen.map(n=>{const m=(session.drawn||[])[Number(n.getAttribute('data-index'))];return {at:down(n),find:n.classList.contains('sc-ra-edit')?()=>body.contains(n)?n:null:()=>bubbleOf(session,m)};});
    }catch(_){}
    draw();
-   try{const n=read&&bubbleOf(session,read),moved=n?down(n)-at:0;if(Math.abs(moved)>=1)body.scrollTop=(Number(body.scrollTop)||0)+moved;}catch(_){}
+   try{
+    const mark=marks.find(x=>x.find()),moved=mark?down(mark.find())-mark.at:0;
+    if(Math.abs(moved)>=1)body.scrollTop=(Number(body.scrollTop)||0)+moved;
+   }catch(_){}
   }
   function drawChat(session,{scroll='keep',of=null}={}){
    const ui=session.ui,doc=session.doc,list=ui.chatList,body=ui.body;
@@ -2060,7 +2068,7 @@
   // An answer still being written: its own words are drawn again, not the conversation above it.
   function renderStreaming(session,answer){
    // The conversation was changed in another reader of the paper: it is drawn whole, or these words would go into another answer's bubble.
-   if(chatBehind(session)){if(!(texts&&texts.holding(session,session.ui.chatList)))renderChat(session);return;}
+   if(chatBehind(session)){if(!(texts&&texts.holding(session,session.ui.chatList)))keepingSight(session,()=>renderChat(session));return;}
    const index=session.data.chat.indexOf(answer),box=index>=0?session.ui.chatList.querySelector('.sc-ra-msg[data-index="'+index+'"] > .sc-ra-md'):null;
    if(!box){renderChat(session);return;}
    // Words being dragged over wait for the next piece of the answer.
@@ -2299,7 +2307,7 @@
    }
    // Another answer may be under way in the place of one that was ended: it trims when it is done.
    if(thread===session.data.chat&&!answering(session))trimChat(session);
-   saveSoon(session,{drawn:'chat'});if(!session.destroyed)renderChat(session);
+   saveSoon(session,{drawn:'chat'});if(!session.destroyed)keepingSight(session,()=>renderChat(session));
    if(again&&!session.destroyed){
     if(!fixing(session))editQuestion(session,was[0],again);
     // Another question is being put right: the words wait in the question box, or over it.

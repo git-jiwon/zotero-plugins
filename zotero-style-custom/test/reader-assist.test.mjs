@@ -8931,27 +8931,63 @@ test('a summary the reader put right by hand is not lost to one the AI made whil
  }
 });
 
-test('the answer being read stays where it is in the panel as what was said before it comes back, or goes, above it',async()=>{
- const {f,go}=await heldWork(3);await go();
- const body=f.panel().querySelector('.sc-ra-body'),room=f.panel().querySelector('.sc-ra-chat-room'),shown=()=>[...talkList(f).querySelectorAll('.sc-ra-msg')];
- // A browser's layout: 600 of the tab stand over the conversation, each message takes 400, and the panel shows 500.
- Object.defineProperty(body,'scrollHeight',{get:()=>600+400*shown().length+(room.hidden?0:Number.parseFloat(room.style.height)||0),configurable:true});
- Object.defineProperty(body,'clientHeight',{get:()=>500,configurable:true});
- const proto=f.win.HTMLElement.prototype,own=Object.prototype.hasOwnProperty.call(proto,'getBoundingClientRect'),real=proto.getBoundingClientRect;
+/* A browser's layout of the conversation: `over` px of the tab stand over it, each message takes `tall` and the box of a question
+   `box`, and the panel shows `view`. The scroller never stands past the end of the tab. */
+function talkLaidOut(f,{view=500,over=600,tall=400,box=tall}={}){
+ const body=f.panel().querySelector('.sc-ra-body'),room=f.panel().querySelector('.sc-ra-chat-room');let place=0;
+ const parts=()=>[...talkList(f).querySelectorAll('.sc-ra-msg,.sc-ra-edit')],high=n=>n.classList.contains('sc-ra-edit')?box:tall,sum=list=>list.reduce((h,n)=>h+high(n),0);
+ const total=()=>over+sum(parts())+(room.hidden?0:Number.parseFloat(room.style.height)||0),stands=()=>place=Math.max(0,Math.min(place,total()-view));
+ Object.defineProperties(body,{scrollHeight:{get:total,configurable:true},clientHeight:{get:()=>view,configurable:true},scrollTop:{get:stands,set(v){place=v;stands();},configurable:true}});
+ const proto=f.win.HTMLElement.prototype,own=Object.prototype.hasOwnProperty.call(proto,'getBoundingClientRect'),real=proto.getBoundingClientRect,rect=(top,height)=>({top,bottom:top+height,left:0,right:300,width:300,height});
  proto.getBoundingClientRect=function(){
-  if(this===body)return {top:0,bottom:500,left:0,right:300,width:300,height:500};
-  if(this.classList.contains('sc-ra-msg')){const top=600+400*shown().indexOf(this)-(Number(body.scrollTop)||0);return {top,bottom:top+360,left:0,right:300,width:300,height:360};}
-  return {top:0,bottom:0,left:0,right:0,width:0,height:0};
+  if(this===body)return rect(0,view);
+  const all=parts(),i=all.indexOf(this);return i<0?rect(0,0):rect(over+sum(all.slice(0,i))-stands(),high(this)-40);
  };
- const at=words=>shown().find(n=>n.textContent.includes(words)).getBoundingClientRect().top;
+ return {body,at:words=>parts().find(n=>n.textContent.includes(words)).getBoundingClientRect().top,count:()=>parts().length,off(){if(own)proto.getBoundingClientRect=real;else delete proto.getBoundingClientRect;}};
+}
+
+test('the answer being read stays where it is in the panel as what was said before it comes back, or goes, above it',async()=>{
+ const {f,go}=await heldWork(3);await go();const L=talkLaidOut(f),{body,at,count}=L;
  try{
   await talk(f,['New?','The answer being read.']);assert.deepEqual([at('New?'),at('being read')],[8,408]);
-  body.scrollTop+=350;assert.equal(at('being read'),58);
-  await until(()=>talked(f).length===8);assert.equal(shown().length,8);assert.equal(at('being read'),58);
-  const {g,both}=await openTwice(f);await dropIt(g,'First?');await both();assert.equal(shown().length,6);assert.equal(at('being read'),58);
+  body.scrollTop+=300;assert.equal(at('being read'),108);
+  await until(()=>talked(f).length===8);assert.equal(count(),8);assert.equal(at('being read'),108);
+  const {g,both}=await openTwice(f);await dropIt(g,'First?');await both();assert.equal(count(),6);assert.equal(at('being read'),108);
+  // The one at the top edge goes itself: the next one in sight stays where it is.
+  await talk(f,['Fifth?','Five.']);await both();body.scrollTop-=60;assert.deepEqual([at('being read'),at('Fifth?')],[-332,68]);
+  await dropIt(g,'New?');await both();assert.equal(count(),6);assert.equal(at('Fifth?'),68);
   // At the top of the tab, over the conversation, nothing moves.
-  body.scrollTop=0;await dropIt(g,'Second?');await both();assert.equal(shown().length,4);assert.equal(body.scrollTop,0);
- }finally{if(own)proto.getBoundingClientRect=real;else delete proto.getBoundingClientRect;}
+  body.scrollTop=0;await dropIt(g,'Second?');await both();assert.equal(count(),4);assert.equal(body.scrollTop,0);
+ }finally{L.off();}
+ f.stop();
+});
+
+test('the first question on a paper, half way down the panel, and the box a question is put right in stay where they are as the saved conversation comes back above them',async()=>{
+ for(const boxed of [false,true]){
+  // The panel is at the top of the tab, and the box, which is typed in, is further down than the middle.
+  const {f,go}=await heldWork(3);await go();const L=talkLaidOut(f,{over:boxed?300:200,tall:80});
+  try{
+   await talk(f,['New?','Yes.']);
+   if(boxed){const box=await putRight(f,'New?');box.textContent='New, put right?';Object.defineProperty(f.doc,'activeElement',{value:box,configurable:true});}
+   L.body.scrollTop=0;assert.equal(L.at('New'),boxed?300:200);
+   await until(()=>f.sessionOf().data.chat.length===8);await settle(6);assert.equal(L.count(),8);assert.equal(L.at('New'),boxed?300:200);
+  }finally{L.off();delete f.doc.activeElement;}
+  f.stop();
+ }
+});
+
+test('an exchange deleted and put back, and the box of a question at the end of the tab closed again, leave the conversation where it was',async()=>{
+ const f=fixture();await f.open();const L=talkLaidOut(f,{view:900,box:440}),{body,at}=L;
+ try{
+  await talk(f,...THREE);body.scrollTop=592;assert.equal(at('First?'),8);
+  await dropIt(f,'First?');assert.equal(at('Second?'),8);f.press(undoLine(f).querySelector('button'));await settle(6);assert.equal(at('First?'),8);
+  await dropIt(f,'Third?');f.sessionOf().chatAnchor=null;body.scrollTop=1e6;assert.equal(at('Second?'),100);
+  for(const how of ['Escape','Cancel']){
+   const box=await putRight(f,'Second?');assert.equal(at('Second?'),100);
+   if(how==='Escape')keyIn(f,box,{key:how});else f.press(f.byText(how,talkList(f)));
+   await settle(6);assert.equal(fixCard(f),null);assert.equal(at('Second?'),100,how);
+  }
+ }finally{L.off();}
  f.stop();
 });
 
