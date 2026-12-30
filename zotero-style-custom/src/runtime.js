@@ -9039,7 +9039,13 @@ var CustomStyleRuntime = class CustomStyleRuntime {
      scrolls sideways and the header follows it. Nothing is squeezed; a
      narrower window shows a scrollbar instead. `own` says the widths were
      just set on purpose (a drag, a fit), so the title is not moved to make up
-     for them. */
+     for them.
+     How wide the list is belongs to the window and the panes beside it, never
+     to what it holds. Zotero 11 lays the library out in a row that does not get
+     narrower than its contents: rows as wide as their columns would push the
+     item pane out of the window, have room for every column there, be made
+     narrow again, and so on without end. So what the table holds does not count
+     towards any width outside it, and the row may be as narrow as the window. */
   rollTable(win, state, { own = false } = {}) {
     const doc = win.document, tree = win.ZoteroPane?.itemsView?.tree;
     if (!tree?.props?.id || !tree._columns) return null;
@@ -9052,6 +9058,10 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     const visible = tree._getVisibleColumns?.() || [];
     if (Date.now() < (state.settleUntil || 0)) own = true;
     (state.rolledLists ||= new Set()).add(root);
+    // Before the room is measured, which both of these decide.
+    const row = root.closest?.('#zotero-trees, .zotero-trees');
+    if (table.style.contain !== 'inline-size') table.style.contain = 'inline-size';
+    if (row && row.style.minWidth !== '0px') row.style.minWidth = '0px';
     const widths = this.storedWidths(win, tree);
     let wanted = 0;
     for (const width of widths.values()) wanted += width;
@@ -9132,7 +9142,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       const tree = win.ZoteroPane?.itemsView?.tree, now = tree?.props?.id && doc.getElementById(tree.props.id);
       for (const root of new Set([...(state.rolledLists || []), now].filter(Boolean))) {
         root.classList?.remove('sc-edge-end');
-        for (const [node, prop] of [[root.querySelector('.windowed-list'), 'min-width'], [root.querySelector('.virtualized-table-header'), 'width'], [root.querySelector('.virtualized-table-header'), 'transform'], [root.classList?.contains('virtualized-table') ? root : root.querySelector('.virtualized-table'), 'overflow']]) node?.style.removeProperty(prop);
+        const header = root.querySelector('.virtualized-table-header'), table = root.classList?.contains('virtualized-table') ? root : root.querySelector('.virtualized-table');
+        for (const [node, prop] of [[root.querySelector('.windowed-list'), 'min-width'], [header, 'width'], [header, 'transform'], [table, 'overflow'], [table, 'contain'], [root.closest?.('#zotero-trees, .zotero-trees'), 'min-width']]) node?.style.removeProperty(prop);
       }
       state.rolledLists?.clear();
     };

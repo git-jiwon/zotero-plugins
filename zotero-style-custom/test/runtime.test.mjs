@@ -3087,6 +3087,50 @@ test('when the columns add up to more than the list, the list rolls sideways and
   state.rollCleanup?.();
 });
 
+test('in a window too narrow for its columns the list rolls and stands still, however the row it is in is laid out', async () => {
+  const {parseHTML} = await import('linkedom');
+  /* What decides the list's room in Zotero 11: a row of panes as wide as the window, or as what it holds where it may not
+     get narrower than that; and a table that counts with all its rows unless they are contained. Each of the two is also
+     taken away in turn (`without`), since either is enough to keep the list from making its own room. */
+  const PANES = 634;
+  for (const [row, without] of [['id="zotero-trees-tab-2" class="zotero-trees"', ''], ['id="zotero-trees"', 'contain'], ['class="zotero-trees"', 'min-width']]) {
+    const {document} = parseHTML(`<html><body><div ${row}><div id="tbl" class="virtualized-table">
+      <div class="virtualized-table-header"><div class="cell title"><span>Title</span></div><div class="cell venue"><span>Venue</span></div></div>
+      <div class="virtualized-table-body"><div class="windowed-list"></div></div>
+    </div></div></body></html>`);
+    const {plugin} = fixture();
+    const [trees, table, header, body, list] = ['body > div', '#tbl', '.virtualized-table-header', '.virtualized-table-body', '.windowed-list'].map(one => document.querySelector(one));
+    const rules = {title: {flexBasis: '384px'}, venue: {flexBasis: '484px'}}, columns = [{dataKey: 'title', minWidth: 50}, {dataKey: 'venue', minWidth: 20}];
+    const tree = {props: {id: 'tbl'}, _getVisibleColumns: () => columns, _columns: {
+      onResize: widths => { for (const [key, width] of Object.entries(widths)) rules[key].flexBasis = (width - 16) + 'px'; },
+      _stylesheet: {sheet: {cssRules: [{style: rules.title}, {style: rules.venue}]}}, _columnStyleMap: {title: 0, venue: 1}}};
+    let width = 1600, tell = null, told = 0, early = 0;
+    const later = [], room = () => {
+      const held = without !== 'contain' && table.style.contain === 'inline-size' ? 0 : (parseFloat(list.style.minWidth) || 0) + 16;
+      return (without !== 'min-width' && trees.style.minWidth === '0px' ? width : Math.max(width, PANES + held)) - PANES;
+    };
+    Object.defineProperty(body, 'clientWidth', {get() { if (!table.style.contain || !trees.style.minWidth) early++; return room(); }});
+    const window = {document, CSS: {escape: s => s}, ZoteroPane: {itemsView: {tree}}, addEventListener() {}, removeEventListener() {}, clearTimeout() {}, setTimeout: fn => later.push(fn),
+      ResizeObserver: class { constructor(fn) { tell = fn; } observe() {} disconnect() {} }};
+    const state = {listeners: []};
+    plugin.attachTableRoll(window, state);
+    // As a browser goes on: the timers that are due, then the observer, when the list is not as wide as it was last told.
+    const turns = () => { let n = 0; for (; n < 40 && (later.length || room() !== told); n++) { for (const fn of later.splice(0)) fn(); if (room() !== told) { told = room(); tell(); } } return n; };
+    const seen = [];
+    for (width of [1600, 1500, 1300, 1100, 900, 1600]) {
+      const n = turns();
+      assert.ok(n < 8, `${width} px, without ${without || 'nothing'}: it stands still (${n} turns)`);
+      assert.equal(room(), width - PANES, 'its room is what the window leaves it');
+      seen.push([state.tableRoll.wanted, state.tableRoll.available, state.tableRoll.rolling, list.style.minWidth]);
+    }
+    assert.equal(early, 0, 'and it is measured only once its own rows no longer decide it');
+    // 400 + 500 fit; the title gives way down to 220; then the list rolls; and with room again the title takes it.
+    assert.deepEqual(seen, [[900, 950, false, ''], [850, 850, false, ''], [720, 650, true, '720px'], [720, 450, true, '720px'], [720, 250, true, '720px'], [950, 950, false, '']]);
+    width = 900; turns(); state.rollCleanup();
+    assert.deepEqual([table.style.contain, trees.style.minWidth, list.style.minWidth, header.style.width, table.style.overflow], ['', '', '', '', ''], 'and all of it is taken off again');
+  }
+});
+
 test('dragging a column edge changes the column to its left only; the columns after it follow', async () => {
   const {parseHTML} = await import('linkedom');
   const {document, window} = parseHTML(`<html><body><div id="tbl" class="virtualized-table">

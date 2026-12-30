@@ -161,9 +161,12 @@ test('taken out, the plugin leaves every list as Zotero lays it out', async () =
   tabs.push(library(win, [2])); await s.settle(); s.plugin.rollTable(win, state);
   const lists = tabs.map(id => win.ZoteroPane.getLibraryView(id)), wide = view => s.list(view).querySelector('.windowed-list').style.minWidth;
   assert.deepEqual(lists.map(wide), ['560px', '560px'], 'wider than the list: both roll sideways');
+  const room = view => [s.list(view).querySelector('.virtualized-table').style.contain, view.getElement('zotero-trees').style.minWidth];
+  assert.deepEqual(lists.map(room), [['inline-size', '0px'], ['inline-size', '0px']], 'and neither makes its tab any wider');
   assert.deepEqual(lists.map(view => view.itemsView.tree._jsWindow.overscanCount), [2, 16], 'the one in front draws ahead of a scroll');
   await s.plugin.removeWindow(win);
   assert.deepEqual(lists.map(wide), ['', '']);
+  assert.deepEqual(lists.map(room), [['', ''], ['', '']]);
   assert.deepEqual(lists.map(view => s.list(view).querySelector('.virtualized-table-header').style.width), ['', '']);
   assert.deepEqual(lists.map(view => view.itemsView.tree._jsWindow.overscanCount), [2, 2]);
   assert.equal(win.document.querySelector('#style-custom-cells'), null); assert.deepEqual(s.watched, []);

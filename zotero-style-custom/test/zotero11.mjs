@@ -247,12 +247,12 @@ export function zotero11(parseHTML) {
     return pane;
   }
 
-  /* The library in a tab: a toolbar, a list of papers and an item pane. The window's first one has Zotero's plain ids;
+  /* The library in a tab: a toolbar, a list of papers and an item pane, all in one row. The window's first one has Zotero's plain ids;
      each further one ends every id with its tab's, and all have the plain id as a class. */
-  const PARTS = ['zotero-items-toolbar', 'zotero-tb-add', 'zotero-tb-lookup', 'zotero-tb-attachment-add', 'zotero-tb-note-add', 'zotero-tb-search', 'zotero-items-tree', 'zotero-item-pane', 'zotero-editpane-info-box'];
+  const PARTS = ['zotero-items-toolbar', 'zotero-tb-add', 'zotero-tb-lookup', 'zotero-tb-attachment-add', 'zotero-tb-note-add', 'zotero-tb-search', 'zotero-items-tree', 'zotero-item-pane', 'zotero-editpane-info-box', 'zotero-trees'];
   async function libraryView(win, tab) {
     const doc = win.document, view = doc.createElement('library-view'), ending = win.ZoteroPane.libraryViews.length ? '-' + tab.id : '', named = part => `id="${part + ending}" class="${part}"`;
-    view.innerHTML = `<hbox ${named(PARTS[0])}>${PARTS.slice(1, 6).map(part => `<toolbarbutton ${named(part)}></toolbarbutton>`).join('')}</hbox><div ${named('zotero-items-tree')}></div><div ${named('zotero-item-pane')}><div ${named('zotero-editpane-info-box')}></div></div>`;
+    view.innerHTML = `<hbox ${named('zotero-trees')}><hbox ${named(PARTS[0])}>${PARTS.slice(1, 6).map(part => `<toolbarbutton ${named(part)}></toolbarbutton>`).join('')}</hbox><div ${named('zotero-items-tree')}></div><div ${named('zotero-item-pane')}><div ${named('zotero-editpane-info-box')}></div></div></hbox>`;
     Object.assign(view, {loaded: false, getElement: part => view.querySelector('#' + (PARTS.includes(part) ? part + ending : part))});
     Object.defineProperty(view, 'tabID', {value: tab.id});
     doc.getElementById(tab.id).appendChild(view); win.ZoteroPane.registerLibraryView(view);
