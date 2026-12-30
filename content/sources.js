@@ -30,7 +30,8 @@ var ZotPoPSources = (function () {
 	const JCR = typeof ZotPoPJCR !== "undefined" ? ZotPoPJCR
 		: typeof require === "function" ? require("./jcr.js") : null;
 
-	function abortError() { let e = new Error("Search cancelled"); e.name = "AbortError"; return e; }
+	// By defineProperty: Zotero 11 freezes the built-ins a plugin sees, and an error there takes no plain assignment to its name.
+	function abortError() { return Object.defineProperty(new Error("Search cancelled"), "name", { value: "AbortError", configurable: true, writable: true }); }
 	function throwIfCancelled(ctx = {}) {
 		if (ctx.signal?.aborted || ctx.isCancelled?.()) throw abortError();
 	}
@@ -426,10 +427,11 @@ var ZotPoPSources = (function () {
 					|| /^(?:ECONNRESET|ETIMEDOUT|EAI_AGAIN|UND_ERR_CONNECT_TIMEOUT|UND_ERR_SOCKET)$/.test(e.code || e.cause?.code || "")
 					|| (e.name === "TypeError" && /fetch failed|failed to fetch|network request failed|networkerror/i.test(e.message || ""));
 				// OpenAlex's refusal is remembered on the run, so the search's own request and every later enrichment agree it is spent.
-				if (isQuotaError(e) && /openalex\.org/i.test(String(e.url || ""))) ctx.openAlexSpent = true;
+				let asked = retryAfterMs(e.retryAfter ?? e.headers?.["retry-after"] ?? e.headers?.["Retry-After"]);
+				if (isQuotaError(e) && /openalex\.org/i.test(String(e.url || ""))) noteSpent(ctx, asked);
 				if (isQuotaError(e) || (!retryOn.includes(e.status) && !transientTransport) || i === tries - 1) throw e;
-				// A provider that says how long to wait knows better than a fixed backoff.
-				let asked = Math.min(retryAfterMs(e.retryAfter ?? e.headers?.["retry-after"] ?? e.headers?.["Retry-After"]), 30000);
+				// A provider that says how long to wait knows better than a fixed backoff. One that asks for more than half a minute is left alone.
+				if (asked > 30000) throw e;
 				await sleep(Math.max(delay * (i + 1), asked), ctx);
 			}
 		}
@@ -444,10 +446,18 @@ var ZotPoPSources = (function () {
 		return (key ? "&api_key=" + enc(key) : "") + (ctx.email ? "&mailto=" + enc(ctx.email) : "");
 	}
 
-	// A budget refusal is not a transient rate limit: retrying burns the remainder and the
-	// wait cannot help until midnight UTC, so it must fail fast with an explanation.
+	// A budget refusal is not a transient rate limit: retrying burns the remainder and no
+	// wait helps before the next day's budget, so it must fail fast with an explanation.
+	// OpenAlex names the reason; without one its words tell.
 	function isQuotaError(e) {
-		return e?.status === 429 && /budget|insufficient|credit/i.test(e?.body || e?.message || "");
+		if (e?.status !== 429) return false;
+		let said = String(e.body || e.message || ""), reason = /"reason"\s*:\s*"([^"]*)"/.exec(said)?.[1];
+		return reason ? reason === "daily_budget" : /budget|insufficient|credit/i.test(said);
+	}
+	// Spent, and for how many milliseconds as far as the refusal said (0 when it did not).
+	function noteSpent(ctx, ms = 0) {
+		ctx.openAlexSpent = true;
+		if (ms) ctx.openAlexWait = ms;
 	}
 
 	function hasAny(q) {
@@ -3032,7 +3042,7 @@ var ZotPoPSources = (function () {
 			}
 			catch (e) {
 				// The sub-run's spent budget is the run's: the enrichment after the merge must not ask again.
-				if (isQuotaError(e) && /openalex\.org/i.test(String(e.url || "")) || sub.openAlexSpent) ctx.openAlexSpent = true;
+				if (isQuotaError(e) && /openalex\.org/i.test(String(e.url || "")) || sub.openAlexSpent) noteSpent(ctx, sub.openAlexWait);
 				if (e.name !== "AbortError") {
 					errors.push(`${SOURCES[source.key].label}: ${e.message}`);
 					sourceStatus(ctx, source.key, { retrieved: lists[index].length, truncated: true, reason: "source-error" });
@@ -3040,7 +3050,7 @@ var ZotPoPSources = (function () {
 				}
 			}
 			finally {
-				if (sub.openAlexSpent) ctx.openAlexSpent = true;
+				if (sub.openAlexSpent) noteSpent(ctx, sub.openAlexWait);
 				done++;
 				publish();
 				ctx.onProgress?.(`${done}/${sources.length}`, done, sources.length);

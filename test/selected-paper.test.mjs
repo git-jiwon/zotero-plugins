@@ -268,10 +268,14 @@ test("the selected rows as papers: a PDF row stands for its paper, a paper is co
 	plugin.openFromSelection(win([paperA, paperB]));
 	plugin.openFromSelection(win([]));
 	assert.deepEqual(opened, ["Paper A", null, null]);
-	const source = read("src/zotpop.js");
-	assert.match(source, /btn\.addEventListener\("command", \(\) => this\.openFromSelection\(window\)\);/, "the toolbar button");
-	assert.match(source, /item\.addEventListener\("command", \(\) => this\.openSearch\(window\)\);/, "the Tools menu still opens a plain search");
-	assert.match(source, /btn\.setAttribute\("tooltiptext", this\.t\("toolbarButtonTip"\)\);/);
+	const { document, Event } = parseHTML('<html><body><toolbar id="zotero-items-toolbar"><toolbarbutton id="zotero-tb-note-add"></toolbarbutton></toolbar><menupopup id="menu_ToolsPopup"></menupopup></body></html>');
+	document.createXULElement = tag => document.createElement(tag);
+	const place = { document, ...win([paperA]) };
+	assert.deepEqual([plugin._addToolbarButton(place), plugin._addMenuItem(place)], ["ok", "ok"]);
+	const button = document.getElementById("zotpop-toolbar-button");
+	button.dispatchEvent(new Event("command")); assert.deepEqual(opened.splice(3), ["Paper A"], "the toolbar button");
+	document.getElementById("zotpop-menuitem").dispatchEvent(new Event("command")); assert.deepEqual(opened.splice(3), [null], "the Tools menu still opens a plain search");
+	assert.equal(button.getAttribute("tooltiptext"), plugin.t("toolbarButtonTip"));
 });
 
 test("the item menu: shown for papers, Show in ZotPoP for exactly one, and taken away with the window", () => {
@@ -352,7 +356,7 @@ function loaderGlobals(loads = []) {
 	return {
 		Services: {
 			scriptloader: {
-				loadSubScript(url, scope) {
+				loadSubScriptWithOptions(url, { target: scope }) {
 					const name = url.replace(/^.*\/content\//, "content/");
 					loads.push(name);
 					const context = vm.isContext(scope) ? scope : vm.createContext(scope);

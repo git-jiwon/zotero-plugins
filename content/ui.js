@@ -204,9 +204,7 @@
 
 	// ------------------------------------------------------------ HTTP adapter
 	function abortError() {
-		let err = new Error("Search cancelled");
-		err.name = "AbortError";
-		return err;
+		return Object.defineProperty(new Error("Search cancelled"), "name", { value: "AbortError", configurable: true, writable: true });
 	}
 
 	// Zotero embeds the requested URL in its own error text and redacts only "key=", so any
@@ -243,8 +241,16 @@
 		// The server's own wait, so the retry waits that long instead of 1.5 s and failing as a bare 429.
 		try { let after = e?.xmlhttp?.getResponseHeader?.("Retry-After"); if (after != null && after !== "") err.retryAfter = after; } catch (ignored) {}
 		// sources.js distinguishes an exhausted OpenAlex budget from a transient 429
-		err.body = String(body).slice(0, 400);
+		err.body = String(body).slice(0, 1000);
 		return err;
+	}
+	/* Zotero hands every answer over as it is (successCodes: false), and what is a refusal is told here. Left to judge a
+	   429 or a 503 itself, Zotero 10 waits for as long as the server names, which for a spent OpenAlex day is hours, and
+	   stopping the search does not end that wait. */
+	async function send(method, url, options) {
+		let xhr = await Zotero.HTTP.request(method, url, { errorDelayMax: 0, successCodes: false, ...options });
+		if (xhr.status >= 200 && xhr.status < 300) return xhr;
+		throw Object.assign(new Error(xhr.status ? "HTTP " + xhr.status : "No connection"), { status: xhr.status, xmlhttp: xhr });
 	}
 	async function requestHTTP(url, headers, responseType, signal) {
 		if (signal?.aborted) throw abortError();
@@ -252,8 +258,8 @@
 		let onAbort = () => cancelRequest?.();
 		signal?.addEventListener("abort", onAbort, { once: true });
 		try {
-			let xhr = await Zotero.HTTP.request("GET", url, {
-				headers, responseType, timeout: 60000, errorDelayMax: 0,
+			let xhr = await send("GET", url, {
+				headers, responseType, timeout: 60000,
 				// Zotero.HTTP supplies a callback that rejects its promise and aborts XHR.
 				cancellerReceiver: cancel => {
 					cancelRequest = cancel;
@@ -289,7 +295,7 @@
 		async postJSON(url, headers = {}, body) {
 			let xhr;
 			try {
-				xhr = await Zotero.HTTP.request("POST", url, { headers: Object.assign({ Accept: "application/json" }, headers), body: JSON.stringify(body), responseType: "json", timeout: 90000, errorDelayMax: 0 });
+				xhr = await send("POST", url, { headers: Object.assign({ Accept: "application/json" }, headers), body: JSON.stringify(body), responseType: "json", timeout: 90000 });
 			}
 			catch (e) { throw httpError(e, url); }
 			if (xhr.response === null) throw new Error(t("notJSON", ZotPoPI18N.serviceOf ? ZotPoPI18N.serviceOf(url) : url.split("?")[0]));
@@ -1444,7 +1450,7 @@
 				}
 			}
 			catch (e) {
-				if (ZotPoPSources.isQuotaError?.(e)) noteOpenAlexSpent({ openAlexSpent: true });
+				if (ZotPoPSources.isQuotaError?.(e)) noteOpenAlexSpent({ openAlexSpent: true, openAlexWait: ZotPoPSources.retryAfterMs(e.retryAfter) });
 				items = [];
 			}
 			if (seq !== journalLookupSeq || !s.open) return;
@@ -2732,7 +2738,7 @@
 				// can actually fix; say so instead of showing the status code alone.
 				let quota = ctx.errors.some(m => /openalex/i.test(m) && /429|budget|credit/i.test(m));
 				let listed = explainList(ctx.errors);
-				showBanner(t("partialFail", listed) + (quota && !listed.includes(t("openAlexQuota")) ? " " + t("openAlexQuota") : ""), null, { warn: true });
+				showBanner(t("partialFail", listed) + (quota && !listed.includes(t("openAlexQuota")) ? " " + spentText("openAlexQuota") : ""), null, { warn: true });
 			}
 			if (!recs.length && !partial) setStatus(t("noResults", label));
 			else if (!partial && q.sort === "date" && q.venue.trim()) setStatus(t("journalFeed", q.venue.trim(), recs.length));
@@ -2752,11 +2758,11 @@
 				Zotero.logError(e);
 				// An exhausted OpenAlex budget is the commonest failure and "HTTP 429" tells
 				// the user nothing they can act on.
-				let quota = e?.status === 429 && /budget|insufficient|credit/i.test(e?.body || e?.message || "");
+				let quota = Boolean(ZotPoPSources.isQuotaError?.(e));
 				// No source answered because there was no connection: say that, not the network layer's words.
 				let offline = !quota && (e?.offline || (networkFailures > netBefore && !(Number(e?.status) > 0))
 					|| (typeof navigator !== "undefined" && navigator?.onLine === false));
-				let text = quota ? t("openAlexQuota") : offline ? t("searchOffline") : t("searchFailed", explain(e.message || e));
+				let text = quota ? spentText("openAlexQuota") : offline ? t("searchOffline") : t("searchFailed", explain(e.message || e));
 				state.lastPartial = true;
 				let received = state.records.length;
 				if (received) rememberSearch(sourceKey, q, state.records, true);
@@ -4912,7 +4918,7 @@
 		if (d) change.appendChild(fel("div", "cite-delta" + (d.change > 0 ? " up" : ""), d.change === 0 ? t("citeSinceNone", citeDate(d.from), citeDate(d.to)) : t("citeSince", d.change, citeDate(d.from), citeDate(d.to))));
 		else if (st.phase === "done") change.appendChild(fel("div", "cite-line", t("citeFirstLook")));
 		if (change.firstChild) { change.insertBefore(fel("div", "cite-h", t("citeSectionRecent")), change.firstChild); box.appendChild(change); }
-		let note = st.phase === "loading" ? t("citeLoading") : st.phase === "failed" ? t("citeFailed", st.message || "") : st.phase === "budget" ? t("citeBudget")
+		let note = st.phase === "loading" ? t("citeLoading") : st.phase === "failed" ? t("citeFailed", st.message || "") : st.phase === "budget" ? spentText("citeBudget")
 			: st.phase === "noid" ? t("citeNoId") : st.phase === "done" && !tr ? t("citeNoYears") : st.phase === "done" && st.at && !st.delta && citeDate(st.at) !== t("citeToday") ? t("citeAsOf", citeDate(st.at)) : "";
 		if (note) box.appendChild(fel("div", "cite-foot cite-status", note));
 		return box;
@@ -5579,7 +5585,7 @@
 			let reason = out.reason;
 			if (!out.ok) {
 				if (reason === "empty-library" || reason === "no-known-held") showBanner(t(reason === "no-known-held" ? "relNoReferences" : "relNeedsLibrary"), null, { warn: true });
-				else setStatus(t(reason === "budget" ? "relBudget" : "relFailed"), "err");
+				else setStatus(reason === "budget" ? spentText("relBudget") : t("relFailed"), "err");
 			}
 			else {
 				// By key onto the rows shown now: a batch that redrew the list while this ran still gets its scores.
@@ -6014,14 +6020,20 @@
 	}
 
 	// Re-query every free source for one paper's current citation count and its journal's impact
-	/* A spent OpenAlex budget is remembered by the window until it resets
-	   (midnight UTC), so the next search or check does not ask it again. */
-	let openAlexSpentUntil = 0;
-	const openAlexHeld = () => Date.now() < openAlexSpentUntil;
+	/* A spent OpenAlex budget is remembered by the window, so the next search or check does not ask it again: until
+	   the time its refusal named (every account and network has an hour of its own), or for an hour when it named none.
+	   Another API key has a budget of its own. */
+	let openAlexSpent = { until: 0, key: "", named: false };
+	const openAlexKey = () => String(PREF("openAlexApiKey") || "").trim();
+	const openAlexHeld = () => Date.now() < openAlexSpent.until && openAlexKey() === openAlexSpent.key;
 	function noteOpenAlexSpent(ctx) {
 		if (!ctx?.openAlexSpent || openAlexHeld()) return;
-		let d = new Date();
-		openAlexSpentUntil = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
+		openAlexSpent = { until: Date.now() + (ctx.openAlexWait || 3600000), key: openAlexKey(), named: ctx.openAlexWait > 0 };
+	}
+	// A message about it, and from when OpenAlex answers again if it said so.
+	function spentText(key) {
+		if (!openAlexHeld() || !openAlexSpent.named) return t(key);
+		return t(key) + " " + t("openAlexBack", new Date(openAlexSpent.until).toLocaleString(uiLocale, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }));
 	}
 
 	async function checkCitations(r) {

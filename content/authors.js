@@ -11,7 +11,7 @@ var ZotPoPAuthors = (function () {
 	const clone = value => JSON.parse(JSON.stringify(value));
 	const scalar = value => value && typeof value === "object" ? value.value ?? "" : value ?? "";
 	const text = value => String(scalar(value)).trim();
-	function abortError() { return Object.assign(new Error("Author search cancelled"), { name: "AbortError" }); }
+	function abortError() { return Object.defineProperty(new Error("Author search cancelled"), "name", { value: "AbortError", configurable: true, writable: true }); }
 	function checkCancelled(ctx) { if (ctx.signal?.aborted || ctx.isCancelled?.()) throw abortError(); }
 
 	async function cancellable(action, ctx) {

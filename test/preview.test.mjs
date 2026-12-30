@@ -116,7 +116,12 @@ test("preview HTTP uses cancellable binary requests and never treats HTML as PDF
 	await assert.rejects(request, { name: "AbortError" });
 	assert.equal(cancels, 1);
 	await assert.rejects(Preview.fetchPDF("https://example.org/landing", new AbortController().signal,
-		{ HTTP: { request: async () => ({ response: new TextEncoder().encode("<html></html>").buffer }) } }), { name: "NotPDFError" });
+		{ HTTP: { request: async () => ({ status: 200, response: new TextEncoder().encode("<html></html>").buffer }) } }), { name: "NotPDFError" });
+	// A refusal is one at once, whatever page comes with it.
+	let asked;
+	await assert.rejects(Preview.fetchPDF("https://example.org/busy.pdf", new AbortController().signal,
+		{ HTTP: { request: async (_method, _url, options) => { asked = options; return { status: 429, response: new TextEncoder().encode("<html></html>").buffer }; } } }), { name: "Error", status: 429 });
+	assert.equal(asked.successCodes, false, "Zotero is not left to wait for it");
 });
 
 test("the installed renderer is asked for page one and releases the PDF after drawing", async () => {

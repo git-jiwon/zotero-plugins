@@ -21,7 +21,7 @@ var ZotPoPPoPBridge = (function () {
 	const OUTPUT_SORTS = new Set(["rank", "author", "cites", "cites_annual", "cites_norm", "source", "title", "year"]);
 
 	function abortError() {
-		return Object.assign(new Error("Publish or Perish search cancelled"), { name: "AbortError" });
+		return Object.defineProperty(new Error("Publish or Perish search cancelled"), "name", { value: "AbortError", configurable: true, writable: true });
 	}
 	function checkCancelled(ctx) {
 		if (ctx.signal?.aborted || ctx.isCancelled?.()) throw abortError();

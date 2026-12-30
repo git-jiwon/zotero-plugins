@@ -192,8 +192,12 @@ Zotero.ZotPoP = {
 	   cannot say its year, so the pane offers to set it; the year is written to jcr.meta.json beside the
 	   export, never into the reader's own file. */
 	_jcrModule() {
-		if (!this._jcr) { let scope = {}; Services.scriptloader.loadSubScript(this.rootURI + "content/jcr.js", scope); this._jcr = scope.ZotPoPJCR; }
+		if (!this._jcr) { let scope = {}; this._readScript("jcr.js", scope); this._jcr = scope.ZotPoPJCR; }
 		return this._jcr;
+	},
+	// One of the content scripts, read into `target` (as bootstrap.js reads the plugin's own).
+	_readScript(name, target) {
+		Services.scriptloader.loadSubScriptWithOptions(this.rootURI + "content/" + name, { target, allowUnsafeURL: true });
 	},
 	_journalsDir() {
 		return typeof PathUtils !== "undefined" && Zotero.DataDirectory?.dir ? PathUtils.join(Zotero.DataDirectory.dir, "zotpop", "journals") : null;
@@ -245,10 +249,45 @@ Zotero.ZotPoP = {
 
 	addToWindow(window) {
 		let menu = this._addMenuItem(window);
-		let toolbar = this._addToolbarButton(window);
-		let pdf = this._addPdfButton(window);
+		let buttons = this.addToLibraries(window);
 		let items = this._addItemMenu(window);
-		Zotero.debug(`ZotPoP: window UI added (menu=${menu}, toolbar=${toolbar}, pdf button=${pdf}, item menu=${items})`);
+		Zotero.debug(`ZotPoP: window UI added (menu=${menu}, buttons=${buttons}, item menu=${items})`);
+	},
+
+	/* The two buttons on the items toolbar. Zotero 11 opens the library in tabs: a window holds any number of library
+	   views, each with a toolbar of its own, and none yet when the plugin is told of a new window. Before 11 the one
+	   library is the window's. Safe to call again: a toolbar that has its buttons keeps them. */
+	addToLibraries(window) {
+		let views = window.ZoteroPane?.libraryViews;
+		return Array.from(views || [window.document], library => {
+			let toolbar = this._addToolbarButton(window, library), pdf = this._addPdfButton(window, library);
+			return `toolbar ${toolbar}, pdf ${pdf}`;
+		}).join("; ") || "no library yet";
+	},
+	/* An element of a library view by the id Zotero gives it. A window's second view has an ending on every id, which
+	   the view adds itself. */
+	_inLibrary(library, id) {
+		return typeof library.getElement === "function" ? library.getElement(id) : library.getElementById(id);
+	},
+	_itemsToolbar(library) {
+		return this._inLibrary(library, "zotero-items-toolbar") || this._inLibrary(library, "zotero-tb-lookup")?.parentElement;
+	},
+	// The plugin's own button in a library view: the first of a window has the plain id, and all of them have it as a class.
+	_buttonIn(library, id) {
+		return library.querySelector("#" + id + ", ." + id);
+	},
+	_makeButton(window, id, { tip, image, press }) {
+		let doc = window.document, btn = doc.createXULElement("toolbarbutton");
+		if (!doc.getElementById(id)) btn.id = id;
+		btn.className = "zotero-tb-button " + id;
+		btn.setAttribute("tooltiptext", tip);
+		btn.setAttribute("image", image);
+		// A context-fill glyph, painted in the toolbar's ink exactly as
+		// Zotero paints its own buttons (#zotero-tb-lookup and the rest).
+		btn.style.setProperty("fill", "currentColor");
+		btn.style.setProperty("-moz-context-properties", "fill, fill-opacity");
+		btn.addEventListener("command", press);
+		return btn;
 	},
 
 	// A menu entry's small drawn sign, as a data URI: a menuitem takes an image URL and nothing else.
@@ -343,13 +382,18 @@ Zotero.ZotPoP = {
 			clearTimeout: id => host().clearTimeout(id)
 		};
 		// In the search window's order: the sources take the proxy helpers they find already loaded.
-		for (let name of ["proxy.js", "sources.js", "importer.js"]) Services.scriptloader.loadSubScript(this.rootURI + "content/" + name, scope);
+		for (let name of ["proxy.js", "sources.js", "importer.js"]) this._readScript(name, scope);
 		this._fetchScope = scope;
 		return scope;
 	},
-	// The search tab's HTTP adapter, as far as the PDF lookup uses it (Unpaywall answers JSON).
+	/* The search tab's HTTP adapter, as far as the PDF lookup uses it (Unpaywall answers JSON). Every answer is taken as
+	   it comes, a refusal too: left to judge one itself, Zotero 10 waits for as long as the server names. */
 	_http() {
-		let get = (url, headers, type) => Zotero.HTTP.request("GET", url, { headers, responseType: type, timeout: 30000, errorDelayMax: 0 });
+		let get = async (url, headers, type) => {
+			let xhr = await Zotero.HTTP.request("GET", url, { headers, responseType: type, timeout: 30000, errorDelayMax: 0, successCodes: false });
+			if (!(xhr.status >= 200 && xhr.status < 300)) throw Object.assign(new Error("HTTP " + xhr.status), { status: xhr.status });
+			return xhr;
+		};
 		return {
 			async getJSON(url, headers = {}) { return (await get(url, Object.assign({ Accept: "application/json" }, headers), "json")).response; },
 			async getText(url, headers = {}) { return (await get(url, headers, "text")).responseText; }
@@ -657,30 +701,18 @@ Zotero.ZotPoP = {
 		return "ok";
 	},
 
-	_addToolbarButton(window) {
-		let doc = window.document;
-		if (doc.getElementById("zotpop-toolbar-button")) return "already";
-		let toolbar = doc.getElementById("zotero-items-toolbar")
-			|| doc.getElementById("zotero-tb-lookup")?.parentElement;
+	_addToolbarButton(window, library = window.document) {
+		if (this._buttonIn(library, "zotpop-toolbar-button")) return "already";
+		let toolbar = this._itemsToolbar(library);
 		if (!toolbar) return "no toolbar";
-		let btn = doc.createXULElement("toolbarbutton");
-		btn.id = "zotpop-toolbar-button";
-		btn.className = "zotero-tb-button";
-		btn.setAttribute("tooltiptext", this.t("toolbarButtonTip"));
-		btn.setAttribute("image", "chrome://zotpop/content/icons/zotpop-toolbar.svg");
-		// A context-fill glyph, painted in the toolbar's ink exactly as
-		// Zotero paints its own buttons (#zotero-tb-lookup and the rest).
-		btn.style.setProperty("fill", "currentColor");
-		btn.style.setProperty("-moz-context-properties", "fill, fill-opacity");
-		btn.addEventListener("command", () => this.openFromSelection(window));
-		/* At the right-hand end of the tools, after the note button.
-
-		   It used to sit second, between Zotero's lookup and its attachment
-		   button, which put a plugin in the middle of the program's own tools.
-		   Both plugins now group at the end, in a fixed order. */
-		let anchor = doc.getElementById("zotero-tb-note-add")
-			|| doc.getElementById("zotero-tb-attachment-add")
-			|| doc.getElementById("zotero-tb-lookup");
+		let btn = this._makeButton(window, "zotpop-toolbar-button", { tip: this.t("toolbarButtonTip"),
+			image: "chrome://zotpop/content/icons/zotpop-toolbar.svg", press: () => this.openFromSelection(window) });
+		/* At the right-hand end of the tools, after the note button: beside
+		   Zotero's lookup it would stand in the middle of the program's own
+		   tools. Both plugins group at the end, in a fixed order. */
+		let anchor = this._inLibrary(library, "zotero-tb-note-add")
+			|| this._inLibrary(library, "zotero-tb-attachment-add")
+			|| this._inLibrary(library, "zotero-tb-lookup");
 		if (anchor && anchor.parentElement === toolbar) anchor.after(btn);
 		else toolbar.appendChild(btn);
 		return "ok";
@@ -688,24 +720,16 @@ Zotero.ZotPoP = {
 
 	/* PDF 받기 as a button beside the magnifier, besides the item menu: one press fetches and attaches the selected papers' PDFs, and the search tab stays closed.
 	   It comes right after the magnifier; Style Custom's button follows it (workbench.js placeInToolbar). */
-	_addPdfButton(window) {
-		let doc = window.document;
-		if (doc.getElementById("zotpop-pdf-button")) return "already";
-		let toolbar = doc.getElementById("zotero-items-toolbar")
-			|| doc.getElementById("zotero-tb-lookup")?.parentElement;
+	_addPdfButton(window, library = window.document) {
+		if (this._buttonIn(library, "zotpop-pdf-button")) return "already";
+		let toolbar = this._itemsToolbar(library);
 		if (!toolbar) return "no toolbar";
-		let btn = doc.createXULElement("toolbarbutton");
-		btn.id = "zotpop-pdf-button";
-		btn.className = "zotero-tb-button";
-		btn.setAttribute("tooltiptext", this.t("pdfButtonTip"));
+		let btn = this._makeButton(window, "zotpop-pdf-button", { tip: this.t("pdfButtonTip"),
+			image: "chrome://zotpop/content/icons/zotpop-pdf.svg", press: () => { this.fetchSelectedPDFs(window).catch(e => Zotero.logError(e)); } });
 		btn.setAttribute("aria-label", this.t("itemMenuPdf"));
-		btn.setAttribute("image", "chrome://zotpop/content/icons/zotpop-pdf.svg");
-		btn.style.setProperty("fill", "currentColor");
-		btn.style.setProperty("-moz-context-properties", "fill, fill-opacity");
-		btn.addEventListener("command", () => { this.fetchSelectedPDFs(window).catch(e => Zotero.logError(e)); });
-		let magnifier = doc.getElementById("zotpop-toolbar-button");
+		let magnifier = this._buttonIn(library, "zotpop-toolbar-button");
 		let anchor = magnifier && magnifier.parentElement === toolbar ? magnifier
-			: doc.getElementById("zotero-tb-note-add") || doc.getElementById("zotero-tb-attachment-add") || doc.getElementById("zotero-tb-lookup");
+			: this._inLibrary(library, "zotero-tb-note-add") || this._inLibrary(library, "zotero-tb-attachment-add") || this._inLibrary(library, "zotero-tb-lookup");
 		if (anchor && anchor.parentElement === toolbar) anchor.after(btn);
 		else toolbar.appendChild(btn);
 		return "ok";
@@ -719,8 +743,7 @@ Zotero.ZotPoP = {
 	removeFromWindow(window) {
 		let doc = window.document;
 		doc.getElementById("zotpop-menuitem")?.remove();
-		doc.getElementById("zotpop-toolbar-button")?.remove();
-		doc.getElementById("zotpop-pdf-button")?.remove();
+		for (let id of ["zotpop-toolbar-button", "zotpop-pdf-button"]) for (let btn of [...doc.querySelectorAll("#" + id + ", ." + id)]) btn.remove();
 		let showing = this._itemMenuHooks?.get(window);
 		if (showing) { doc.getElementById("zotero-itemmenu")?.removeEventListener("popupshowing", showing); this._itemMenuHooks.delete(window); }
 		for (let id of ["zotpop-itemmenu-sep", "zotpop-itemmenu-open", "zotpop-itemmenu-pdf"]) doc.getElementById(id)?.remove();

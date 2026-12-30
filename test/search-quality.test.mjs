@@ -217,9 +217,12 @@ test("OpenAlex requests carry the API key when one is configured", () => {
 	assert.match(withKey, /api_key=k123/);
 	assert.match(withKey, /mailto=a%40b\.c/);
 	assert.equal(S.openAlexAuth({}), "");
-	// A budget refusal must not be retried: the wait cannot help until midnight UTC.
+	// A budget refusal must not be retried: no wait helps before the next day's budget.
 	assert.equal(S.isQuotaError({ status: 429, body: '{"message":"Insufficient budget"}' }), true);
 	assert.equal(S.isQuotaError({ status: 429, message: "HTTP 429" }), false, "a plain 429 is still retried");
+	// The reason it names comes before its words: every refusal of OpenAlex tells what is left of the budget.
+	assert.equal(S.isQuotaError({ status: 429, body: '{"error":"Rate limit exceeded","reason":"daily_budget","retryAfter":40000}' }), true);
+	assert.equal(S.isQuotaError({ status: 429, body: '{"error":"Rate limit exceeded","reason":"requests_per_second","retryAfter":1,"dailyBudgetUsd":0.1}' }), false, "too fast is not spent");
 	assert.equal(S.isQuotaError({ status: 503 }), false);
 });
 

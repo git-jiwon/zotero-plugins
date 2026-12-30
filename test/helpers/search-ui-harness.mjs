@@ -153,7 +153,7 @@ export function uiHarness({ sort = "relevance", search, request, refreshLibraryF
 			Libraries: { userLibraryID: 1 },
 			HTTP: { request: request || (() => { throw new Error("Unexpected HTTP request"); }) }, ...zotero },
 		ZotPoPI18N: { make: () => (key, ...args) => key === "csvHead" ? ["head"] : [key, ...args].join("|") },
-		ZotPoPSources: { SOURCES: { openalex: { label: "OpenAlex" } }, POP_SOURCES: Sources.POP_SOURCES, normalizeDOI: Sources.normalizeDOI, filterRecords: (records, query) => Sources.filterRecords ? Sources.filterRecords(records, query) : records,
+		ZotPoPSources: { SOURCES: { openalex: { label: "OpenAlex" } }, POP_SOURCES: Sources.POP_SOURCES, normalizeDOI: Sources.normalizeDOI, isQuotaError: Sources.isQuotaError, retryAfterMs: Sources.retryAfterMs, filterRecords: (records, query) => Sources.filterRecords ? Sources.filterRecords(records, query) : records,
 			search: search || (async (_source, query) => query.sort === "citations" ? [...apiRecords].reverse() : [...apiRecords]), ...sources },
 		ZotPoPPoPBridge: popBridge,
 		ZotPoPAuthors: authorsService,

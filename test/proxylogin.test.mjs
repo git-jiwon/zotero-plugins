@@ -30,7 +30,7 @@ const CARRY = "https://lib.gnu.ac.kr/#/proxy";
 const REFUSED = "<html><head><META HTTP-EQUIV=Refresh CONTENT=\"0; URL='http://www.remotecheck.co.kr/proxy/gnu/proxy_check.asp?off_campus=y?off_campus_url=http://lps3.www.sciencedirect.com.libproxy.gnu.ac.kr/'\"></head></html>";
 const ko = I18N.make("ko");
 
-function world({ prefix = GNU, library = false, proxy = false, mode, blank = false, offline = false, refuses = false, own = "", cookies = [], trail = [], page = null, plugin } = {}) {
+function world({ version = "10.0.11", prefix = GNU, library = false, proxy = false, mode, blank = false, offline = false, refuses = false, own = "", cookies = [], trail = [], page = null, plugin } = {}) {
 	// A clock the test moves: the window's timers and its Date.now() both run on it.
 	let now = 0, seq = 0, timers = [];
 	const setTimeout = (fn, ms = 0) => { timers.push({ at: now + ms, id: ++seq, fn }); return seq; };
@@ -86,7 +86,7 @@ function world({ prefix = GNU, library = false, proxy = false, mode, blank = fal
 	const asked = [], viewer = [], clipboard = [], errors = [];
 	const prefs = { "extensions.zotpop.proxyPrefix": prefix, "extensions.zotpop.language": "ko", "extensions.zotpop.proxyLoginURL": own };
 	const Zotero = {
-		locale: "ko-KR", version: "10.0.11", isWin: true,
+		locale: "ko-KR", version, isWin: true,
 		Prefs: { get: key => prefs[key] },
 		HTTP: {
 			async request(method, url) {
@@ -342,6 +342,10 @@ test("a page area that did not take its row's size is given it in pixels; one th
 	assert.equal(fine.browser.id, "pl-browser");
 	assert.equal(fine.element("pl-browser-host").children[0], fine.browser);
 	for (const [name, value] of [["type", "content"], ["maychangeremoteness", "true"], ["remote", "false"]]) assert.equal(fine.browser.attrs[name], value, name);
+	// Zotero 11 takes the attribute itself for a yes, whatever stands in it.
+	const eleven = world({ version: "11.0", library: true, proxy: true });
+	await eleven.run(3000);
+	assert.deepEqual([eleven.browser.attrs.maychangeremoteness, "remote" in eleven.browser.attrs], ["true", false]);
 
 	const strip = world({ library: true, proxy: true, page: { width: 1000, height: 150, top: 84, left: 0 } });
 	await strip.run(400);

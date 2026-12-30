@@ -165,7 +165,7 @@ var ZotPoPReactions = (function () {
 		const wait = sleep || (ms => new Promise(resolve => setTimeout(resolve, ms)));
 		const db = store || createStore();
 		const lastAt = new Map(), chains = new Map(), inflight = new Map();
-		const abortError = () => Object.assign(new Error("Aborted"), { name: "AbortError" });
+		const abortError = () => Object.defineProperty(new Error("Aborted"), "name", { value: "AbortError", configurable: true, writable: true });
 		const throwIfAborted = signal => { if (signal?.aborted) throw abortError(); };
 
 		/* One request, serialised per host with a polite gap, bounded by a timeout and by the caller's signal. */

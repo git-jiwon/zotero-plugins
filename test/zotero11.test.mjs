@@ -1,10 +1,12 @@
-/* Zotero 11 has several main windows, each with its own tab bar. The search is one tab in one of them. */
+/* Zotero 11 has several main windows, each with its own tab bar and with any number of library tabs. The search is one
+   tab in one of them; the buttons are in every library. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
 import { parseHTML } from "linkedom";
 import I18N from "../content/i18n.js";
+import Sources from "../content/sources.js";
 import { uiHarness, paper } from "./helpers/search-ui-harness.mjs";
 import { zotero11 } from "../zotero-style-custom/test/zotero11.mjs";
 
@@ -13,7 +15,7 @@ function scene() {
 	const z = zotero11(parseHTML), errors = [];
 	const Zotero = { ...z.Z, ZotPoPI18N: I18N, locale: "en-US", Prefs: { get: () => undefined }, debug() {}, logError: e => errors.push(e), PreferencePanes: { unregister() {} } };
 	vm.runInContext(read("src/zotpop.js"), vm.createContext({ Zotero }));
-	return { ...z, Zotero, plugin: Zotero.ZotPoP, errors, types: win => win.Zotero_Tabs._tabs.map(t => t.type) };
+	return { ...z, Zotero, plugin: Zotero.ZotPoP, errors, types: win => win.Zotero_Tabs._tabs.map(t => t.type.replace(/^library-.*/, "library")) };
 }
 
 test("the search is one tab: asked for from another window, the window it is in comes forward with it", () => {
@@ -84,4 +86,80 @@ test("where papers are saved: the selected collection, and with several selected
 	assert.deepEqual(target({ getSelectedLibraryID: () => 4, getSelectedCollection: () => ({ id: 42 }) }), { libraryID: 4, collectionID: 42 });
 	// Zotero 11: a window without a library has no list on the left.
 	assert.deepEqual(target({ getSelectedLibraryIDs: () => [], getSelectedCollections: refuse }), { libraryID: 1, collectionID: null });
+});
+
+const BUTTONS = ["zotpop-toolbar-button", "zotpop-pdf-button"];
+const inToolbar = view => [...view.querySelector(".zotero-items-toolbar").children].map(n => n.className.replace("zotero-tb-button ", ""));
+test("every library tab has the two buttons, whenever it is opened, and they go with the plugin", async () => {
+	const s = scene(), context = vm.createContext({ Zotero: s.Zotero }); vm.runInContext(read("bootstrap.js"), context);
+	s.onLoad(window => context.onMainWindowLoad({ window })); s.onView((window, libraryView, gone) => { if (!gone) context.onLibraryViewLoad({ window, libraryView }); });
+	// A new window has no library yet when the plugin is told of it.
+	const win = s.Zotero.openMainWindow(); assert.equal(s.plugin.addToLibraries(win), "no library yet"); await s.settle();
+	const [first] = win.ZoteroPane.libraryViews;
+	assert.deepEqual(inToolbar(first).slice(3), ["zotero-tb-note-add", ...BUTTONS, "zotero-tb-search"], "after Zotero's own tools");
+	win.ZoteroPane.newLibraryTab(); await s.settle();
+	const [, second] = win.ZoteroPane.libraryViews; assert.deepEqual(inToolbar(second), inToolbar(first));
+	for (const name of BUTTONS) {
+		assert.equal(win.document.querySelectorAll("#" + name).length, 1, "an id stands once in a window"); assert.equal(first.querySelector("." + name).id, name);
+		assert.equal(second.querySelector("." + name).hasAttribute("id"), false);
+	}
+	context.onLibraryViewLoad({ window: win, libraryView: second }); assert.equal(win.document.querySelectorAll("." + BUTTONS[0]).length, 2, "told twice, added once");
+	// Pressed in the second library: the paper chosen there, in the tab of that window.
+	const asked = []; s.plugin.openSearch = (window, prefill) => asked.push([window === win, prefill?.title]); s.plugin.fetchPDFs = async window => { asked.push([window === win, "PDF"]); };
+	win.ZoteroPane.getSelectedItems = () => [{ id: 1, isRegularItem: () => true, getField: name => name === "title" ? "A paper" : "", getCreators: () => [] }];
+	for (const name of BUTTONS) s.fire(win, second.querySelector("." + name), "command");
+	await s.settle(); assert.deepEqual(asked, [[true, "A paper"], [true, "PDF"]]);
+	// The first library closed, the next one opened has the ids again.
+	win.Zotero_Tabs.close(first.tabID); await s.settle(); win.ZoteroPane.newLibraryTab(); await s.settle();
+	assert.deepEqual(win.ZoteroPane.libraryViews.map(view => view.querySelector("." + BUTTONS[1]).id), ["", BUTTONS[1]]);
+	context.onMainWindowUnload({ window: win }); assert.equal(win.document.querySelectorAll(BUTTONS.map(name => "." + name).join()).length, 0);
+	assert.deepEqual(s.errors, []);
+});
+
+test("the window of Zotero 9 and 10 is its library", () => {
+	const s = scene(), { document } = parseHTML('<html><body><toolbar id="zotero-items-toolbar"><toolbarbutton id="zotero-tb-lookup"></toolbarbutton><toolbarbutton id="zotero-tb-note-add"></toolbarbutton></toolbar></body></html>');
+	document.createXULElement = tag => document.createElement(tag);
+	const win = { document, ZoteroPane: {} };
+	assert.equal(s.plugin.addToLibraries(win), "toolbar ok, pdf ok"); assert.equal(s.plugin.addToLibraries(win), "toolbar already, pdf already");
+	assert.deepEqual([...document.getElementById("zotero-items-toolbar").children].map(n => n.id), ["zotero-tb-lookup", "zotero-tb-note-add", ...BUTTONS]);
+	s.plugin.removeFromWindow(win); assert.equal(document.querySelectorAll("toolbarbutton").length, 2);
+});
+
+test("the plugin's files are read in the form that stays, each into the place it is used from", async () => {
+	const read11 = [], init = [], Zotero = { getMainWindows: () => [] };
+	const context = vm.createContext({ Zotero, Components: { classes: { "@mozilla.org/addons/addon-manager-startup;1": { getService: () => ({ registerChrome: () => ({ destruct() {} }) }) } }, interfaces: {} },
+		Services: { io: { newURI: spec => spec }, scriptloader: { loadSubScriptWithOptions(url, { target, allowUnsafeURL }) { read11.push([url, target === Zotero ? "Zotero" : target === vm.runInContext("globalThis", context) ? "the plugin" : "?", allowUnsafeURL]); if (/zotpop\.js$/.test(url)) Zotero.ZotPoP = { init: async what => init.push(what.rootURI), addToWindow() {} }; } } } });
+	vm.runInContext(read("bootstrap.js"), context);
+	await context.startup({ id: "zotpop", version: "1", rootURI: "jar:x!/" });
+	assert.deepEqual(read11, [["jar:x!/content/i18n.js", "Zotero", true], ["jar:x!/content/updater.js", "the plugin", true], ["jar:x!/src/zotpop.js", "the plugin", true]]); assert.deepEqual(init, ["jar:x!/"]);
+	for (const file of ["bootstrap.js", "src/zotpop.js"]) assert.doesNotMatch(read(file), /loadSubScript\(/);
+});
+
+/* Zotero 10 sleeps for as long as a 429 or a 503 names before it looks at anything else, unless every answer is to be
+   handed over as it is. */
+const spent = ({ responseType }, wait = "40000") => {
+	const said = { error: "Rate limit exceeded", message: "The budget of this day is spent. ".repeat(12), reason: "daily_budget", retryAfter: Number(wait) };
+	return { status: 429, responseType, response: responseType === "json" ? said : JSON.stringify(said), getResponseHeader: name => name === "Retry-After" ? wait : null };
+};
+test("a refusal is told at once: Zotero is not left to wait for as long as the server names", async () => {
+	const asked = [], ui = uiHarness({ request: async (method, url, options) => { asked.push(options); return spent(options); } });
+	for (const of of [() => ui.http.getJSON("https://api.openalex.org/works"), () => ui.http.getText("https://api.openalex.org/works"), () => ui.http.postJSON("https://api.openalex.org/works", {}, {})])
+		await assert.rejects(of, e => { assert.deepEqual([e.status, e.retryAfter, Sources.isQuotaError(e)], [429, "40000", true]); return true; });
+	assert.deepEqual(asked.map(o => [o.successCodes, o.errorDelayMax]), [[false, 0], [false, 0], [false, 0]]);
+	// A server that asks for longer than half a minute is not tried again either.
+	let tries = 0; await assert.rejects(Sources.withRetry(async () => { tries++; throw Object.assign(new Error("HTTP 503"), { status: 503, retryAfter: "3600" }); }, { delay: 1 }), { status: 503 }); assert.equal(tries, 1);
+	tries = 0; await assert.rejects(Sources.withRetry(async () => { tries++; throw Object.assign(new Error("HTTP 503"), { status: 503 }); }, { delay: 1 }), { status: 503 }); assert.equal(tries, 4);
+});
+
+test("a spent OpenAlex day is held until the hour its refusal named, for the key it was spent with", async () => {
+	let clock = Date.UTC(2027, 0, 14, 3), wait = "40000", sent = 0;
+	class Clock extends Date { constructor(...given) { super(...(given.length ? given : [clock])); } static now() { return clock; } }
+	const prefs = { openAlexApiKey: "one" }, ui = uiHarness({ prefs, globals: { Date: Clock }, request: async (method, url, options) => { sent++; return spent(options, wait); }, search: async (source, query, http, ctx) => Sources.search(source, query, http, ctx) });
+	const search = async () => { const had = sent; await ui.runSearch(); return [sent - had > 0, ui.get("status").textContent.replace(/openAlexBack\|.*/, "openAlexBack")]; };
+	assert.deepEqual(await search(), [true, "openAlexQuota openAlexBack"]);
+	assert.match(ui.get("status").textContent, new RegExp(new Date(clock + 4e7).toLocaleString("en", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).replace(/\s/g, "\\s")));
+	clock += 3e7; assert.deepEqual(await search(), [false, "openAlexQuota openAlexBack"], "not asked again before then");
+	prefs.openAlexApiKey = "two"; wait = ""; assert.deepEqual(await search(), [true, "openAlexQuota"], "another key has a budget of its own; no hour was named for it");
+	clock += 3e6; assert.deepEqual(await search(), [false, "openAlexQuota"]); clock += 1e6; assert.deepEqual(await search(), [true, "openAlexQuota"], "so it is asked once an hour");
+	for (const language of ["en", "ko"]) assert.match(I18N.make(language)("openAlexBack", "3:20 PM"), /3:20 PM/);
 });

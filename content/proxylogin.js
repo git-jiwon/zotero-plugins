@@ -104,10 +104,11 @@
 		// Zotero's own jar — which is exactly what the headless PDF downloads need.
 		browser = document.createXULElement("browser");
 		browser.setAttribute("type", "content");
-		browser.setAttribute("remote", "false");
-		// Zotero 10 loads a web page in a content process: a browser that may not change
+		// From Zotero 11 on the attribute alone, whatever it says, makes a browser a remote one.
+		if (parseInt(Zotero.version, 10) < 11) browser.setAttribute("remote", "false");
+		// Zotero loads a web page in a content process: a browser that may not change
 		// process has the load dropped and stays on about:blank. Zotero's own viewer
-		// (basicViewer.xhtml) carries the same two attributes.
+		// (basicViewer.xhtml) says the same of its browser.
 		browser.setAttribute("maychangeremoteness", "true");
 		browser.setAttribute("messagemanagergroup", "zotpop-proxylogin");
 		browser.setAttribute("disablehistory", "false");
@@ -233,7 +234,8 @@
 	// proxy host; a sign-in page keeps the request on it.
 	async function askLinkProxy(prefix) {
 		let target = prefix.includes("%URL%") ? prefix.replace("%URL%", encodeURIComponent(LINK_PROBE)) : prefix + LINK_PROBE;
-		let xhr = await Zotero.HTTP.request("GET", target, { responseType: "text", timeout: 45000, errorDelayMax: 0 });
+		let xhr = await Zotero.HTTP.request("GET", target, { responseType: "text", timeout: 45000, errorDelayMax: 0, successCodes: false });
+		if (!(xhr.status >= 200 && xhr.status < 300)) throw new Error(xhr.status ? "HTTP " + xhr.status : "no answer from the proxy");
 		let html = xhr.responseText || "", ended = xhr.responseURL || target;
 		let proxyHost = hostOf(prefix);
 		let stillOnProxy = Boolean(proxyHost) && hostOf(ended) === proxyHost;

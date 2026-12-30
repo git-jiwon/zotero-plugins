@@ -63,8 +63,7 @@ test("settled requests detach abort listeners and preserve non-cancellation HTTP
 	let cancellations = 0, failure = false;
 	const ui = uiHarness({ request: async (_method, _url, options) => {
 		options.cancellerReceiver(() => cancellations++);
-		if (failure) throw Object.assign(new Error("unavailable"), { status: 503 });
-		return { response: { ok: true }, responseText: "text" };
+		return failure ? { status: 503, response: null, responseText: "" } : { status: 200, response: { ok: true }, responseText: "text" };
 	} });
 	assert.deepEqual(await ui.http.getJSON("https://example.org", {}, controller.signal), { ok: true });
 	failure = true;

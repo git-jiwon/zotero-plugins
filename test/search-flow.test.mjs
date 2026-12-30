@@ -49,12 +49,13 @@ test("a restored search never carries the item id or reading state it was saved 
 });
 
 // ---------------------------------------------------------------- offline
-const offlineHTTP = () => { throw Object.assign(new Error("NetworkError when attempting to fetch resource."), { status: 0 }); };
+// Without a connection Zotero hands over a request that has no status.
+const offlineHTTP = () => ({ status: 0, response: null, responseText: "", getResponseHeader: () => null });
 
 test("offline: a search that cannot reach any source says so, offers a retry, and shows the saved run of the same search", async () => {
 	const files = new Map();
 	let online = true;
-	const make = () => uiHarness({ historyFiles: files, zotero: { HTTP: { request: async () => { if (!online) offlineHTTP(); return { response: {} }; } } },
+	const make = () => uiHarness({ historyFiles: files, zotero: { HTTP: { request: async () => { return online ? { status: 200, response: {} } : offlineHTTP(); } } },
 		search: async (_s, _q, http) => { await http.getJSON("https://api.openalex.org/works?search=x"); return [paper("saved", { title: "Saved paper", doi: "10.1/saved" })]; } });
 	const ui = make();
 	await ui.runSearch();

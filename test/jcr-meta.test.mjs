@@ -46,7 +46,7 @@ function pane(files) {
 	const doc = { getElementById: el, querySelectorAll: () => [] };
 	const Zotero = { Prefs: { get: () => "en" }, locale: "en-US", DataDirectory: { dir: "/z" }, debug() {}, logError: e => { throw e; }, ZotPoPI18N: I18N };
 	const ctx = vm.createContext({ Zotero, IOUtils, PathUtils: { join: (...p) => p.join("/") }, ChromeUtils: {},
-		Services: { scriptloader: { loadSubScript: (url, scope) => { vm.runInContext(fs.readFileSync(new URL("../content/jcr.js", import.meta.url), "utf8") + "\nthis.ZotPoPJCR = ZotPoPJCR;", vm.createContext(scope)); } } } });
+		Services: { scriptloader: { loadSubScriptWithOptions: (url, { target }) => { vm.runInContext(fs.readFileSync(new URL("../content/jcr.js", import.meta.url), "utf8") + "\nthis.ZotPoPJCR = ZotPoPJCR;", vm.createContext(target)); } } } });
 	vm.runInContext(fs.readFileSync(new URL("../src/zotpop.js", import.meta.url), "utf8"), ctx);
 	Zotero.ZotPoP.rootURI = "chrome://zotpop/";
 	return { plugin: Zotero.ZotPoP, doc, el, writes, files };

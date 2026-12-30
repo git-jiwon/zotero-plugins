@@ -33,7 +33,8 @@ Publish or Perish (PoP), CSV, PDF, API key, Bluesky, Hacker News, Wikipedia (위
   library", not "Search & Import Papers"). Proper names keep their capitals.
 - **No jargon** (no API names in prose): say "request", not "API", and "API key" only where the
   user types one. No HTTP status codes in a sentence, no "endpoint" (AI server address,
-  AI 서버 주소), no "UTC 자정" (say 한국 시간 오전 9시).
+  AI 서버 주소), no "UTC 자정": every account's OpenAlex budget comes back at an hour of its own,
+  so say the time the refusal named (`openAlexBack`), or 한도가 다시 채워진 뒤 without one.
 - **Errors say what happened and what to do.** Every Korean error ends in what to do (-세요,
   never -십시오); every English one has a clause after the cause ("Try again in a minute",
   "Check … in Settings → ZotPoP"). A bare "failed: <detail>" is not enough.

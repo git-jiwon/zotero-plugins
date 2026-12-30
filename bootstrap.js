@@ -2,6 +2,8 @@
 "use strict";
 
 var chromeHandle = null;
+// A script of the plugin, read into `target`. In this form because Zotero 11 will stop reading a plugin's files the shorter way.
+const readScript = (url, target = globalThis) => Services.scriptloader.loadSubScriptWithOptions(url, { target, allowUnsafeURL: true });
 
 function install() {}
 function uninstall() {}
@@ -15,9 +17,9 @@ async function startup({ id, version, rootURI }) {
 		["content", "zotpop", rootURI + "content/"]
 	]);
 
-	Services.scriptloader.loadSubScript(rootURI + "content/i18n.js", Zotero);
-	Services.scriptloader.loadSubScript(rootURI + "content/updater.js");
-	Services.scriptloader.loadSubScript(rootURI + "src/zotpop.js");
+	readScript(rootURI + "content/i18n.js", Zotero);
+	readScript(rootURI + "content/updater.js");
+	readScript(rootURI + "src/zotpop.js");
 	await Zotero.ZotPoP.init({ id, version, rootURI });
 
 	for (let win of Zotero.getMainWindows()) {
@@ -31,6 +33,11 @@ function onMainWindowLoad({ window }) {
 
 function onMainWindowUnload({ window }) {
 	Zotero.ZotPoP?.removeFromWindow(window);
+}
+
+// Zotero 11 opens the library in tabs, each with a toolbar of its own, and says so when one has loaded. What stands in it goes with it.
+function onLibraryViewLoad({ window }) {
+	Zotero.ZotPoP?.addToLibraries(window);
 }
 
 function shutdown(data, reason) {

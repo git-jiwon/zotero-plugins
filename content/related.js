@@ -36,7 +36,7 @@ var ZotPoPRelated = (() => {
 	const flat = v => String(v == null ? "" : v).normalize("NFKD").replace(/\p{M}+/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 	const round = n => Math.round(n * 100) / 100;
 	const chunks = (list, n) => { let out = []; for (let i = 0; i < list.length; i += n) out.push(list.slice(i, i + n)); return out; };
-	function abortError() { let e = new Error("Search cancelled"); e.name = "AbortError"; return e; }
+	function abortError() { return Object.defineProperty(new Error("Search cancelled"), "name", { value: "AbortError", configurable: true, writable: true }); }
 	const normDOI = (sources, v) => (sources?.normalizeDOI ? sources.normalizeDOI(v) : String(v || "").toLowerCase()) || "";
 
 	/* What was learned from OpenAlex, kept between runs: reference lists by work id and by DOI.

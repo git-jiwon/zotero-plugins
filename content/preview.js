@@ -4,7 +4,8 @@ var ZotPoPPreview = (function () {
 	"use strict";
 	const PDF_ROOT = "resource://zotero/reader/pdf/";
 	const MAX_BYTES = 50 * 1024 * 1024;
-	const aborted = () => Object.assign(new Error("Preview cancelled"), { name: "AbortError" });
+	const named = (message, name) => Object.defineProperty(new Error(message), "name", { value: name, configurable: true, writable: true });
+	const aborted = () => named("Preview cancelled", "AbortError");
 
 	function safeURL(value) {
 		try {
@@ -47,9 +48,9 @@ var ZotPoPPreview = (function () {
 
 	function pdfBytes(value) {
 		let bytes = value instanceof Uint8Array ? value : new Uint8Array(value);
-		if (bytes.byteLength > MAX_BYTES) throw Object.assign(new Error("PDF is too large for preview"), { name: "PreviewSizeError" });
+		if (bytes.byteLength > MAX_BYTES) throw named("PDF is too large for preview", "PreviewSizeError");
 		let header = String.fromCharCode(...bytes.subarray(0, 1024));
-		if (!header.includes("%PDF-")) throw Object.assign(new Error("The link did not return a PDF"), { name: "NotPDFError" });
+		if (!header.includes("%PDF-")) throw named("The link did not return a PDF", "NotPDFError");
 		return bytes;
 	}
 
@@ -124,12 +125,14 @@ var ZotPoPPreview = (function () {
 		signal.addEventListener("abort", onAbort, { once: true });
 		try {
 			let xhr = await zotero.HTTP.request("GET", url, {
-				responseType: "arraybuffer", timeout: 45000, errorDelayMax: 0,
+				// A refusal is taken as it comes: Zotero 10 would wait for as long as the server names, and closing the preview would not end it.
+				responseType: "arraybuffer", timeout: 45000, errorDelayMax: 0, successCodes: false,
 				headers: { Accept: "application/pdf" },
 				cancellerReceiver: fn => { cancel = fn; if (signal.aborted) fn(); }
 			});
 			if (signal.aborted) throw aborted();
 			if (xhr.responseURL && !safeURL(xhr.responseURL)) throw new Error("Unsupported preview redirect");
+			if (!(xhr.status >= 200 && xhr.status < 300)) throw Object.assign(new Error("HTTP " + xhr.status), { status: xhr.status });
 			return pdfBytes(xhr.response);
 		}
 		catch (e) { if (signal.aborted) throw aborted(); throw e; }
@@ -248,7 +251,7 @@ var ZotPoPPreview = (function () {
 					catch (e) {
 						if (!active() || e.name === "AbortError") { task?.destroy?.().catch?.(() => {}); return; }
 						release();
-						lastError = e.name === "NotPDFError" || e.name === "PreviewSizeError" ? e : Object.assign(e, { name: e.name || "Error" });
+						lastError = e;
 					}
 				}
 				if (urls.length && active()) onState({ ...info, status: lastError?.name === "NotPDFError" ? "unavailable" : "error", error: lastError, page: 1, pageCount: 0 });
