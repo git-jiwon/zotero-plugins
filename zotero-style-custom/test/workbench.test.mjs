@@ -3478,6 +3478,126 @@ test('the journals tab shows the stored catalog with local positions and absent-
  f.bench.destroy();
 });
 
+test('with the table that ships, the journals tab names OpenAlex\'s mean for what it is and keeps the IF column for impact factors',async()=>{
+ const f=fixture();
+ // OpenAlex's registry: its figure is the two-year mean citedness. Only Nature has an official impact factor.
+ const registry=[{title:'Science',rank:1,key:'science',issns:['0036-8075'],abbreviation:'',impactFactor:20.04,year:null,quartile:null,publisher:'AAAS',metric:'openalex-2yr-mean-citedness'},
+  {title:'Nature',rank:2,key:'nature',issns:['0028-0836'],abbreviation:'',impactFactor:18.92,year:null,quartile:null,publisher:'Nature Portfolio',metric:'openalex-2yr-mean-citedness'},
+  {title:'Cell',rank:3,key:'cell',issns:['0092-8674'],abbreviation:'',impactFactor:17.5,year:null,quartile:null,publisher:'Cell Press',metric:'openalex-2yr-mean-citedness'}];
+ const asked=[],state=f.runtime.state;f.runtime.state=ref=>({...state(ref),impactFactor:null});
+ f.runtime.journalImpact=(title,issn)=>{asked.push([title,issn]);return title==='Nature'?{value:56.1,year:2025,source:'https://www.nature.com/metrics'}:null;};
+ f.runtime.journalIdentity={identify:venue=>{const r=registry.find(x=>x.title===venue);return r?{quartile:null,abbreviation:'',issns:r.issns,impactFactor:null,citedness:r.impactFactor,year:null,publisher:r.publisher}:null;},
+  registryFigure:()=>'citedness',registryRanked:()=>registry,registryRank:title=>registry.find(x=>x.title===title)?.rank||null};
+ await f.bench.show('journals');
+ const heads=()=>[...f.body().querySelectorAll('.sc-journal-table thead th')].map(th=>th.textContent);
+ assert.deepEqual(heads(),['로컬 순번','저널','저장 Q','출판사','내 문헌','OpenAlex 분야','로컬 분야 순위','OA 2년 평균','IF 2025']);
+ const cells=()=>[...f.body().querySelectorAll('tr.sc-journal')].map(r=>[r.dataset.venue,r.querySelector('.sc-col-oa').textContent,r.querySelector('.sc-col-if').textContent]);
+ assert.deepEqual(cells(),[['Science','20.0','—'],['Nature','18.9','56.1']],'ordered by the mean; the IF only where it is known');
+ for(const tr of f.body().querySelectorAll('tr.sc-journal'))assert.equal(tr.querySelectorAll('td').length,heads().length);
+ assert.match(f.body().querySelector('tr[data-venue="Science"] .sc-col-if').title,/IF 미확인/);
+ assert.match(f.body().querySelector('.sc-journal-count').textContent,/저널 2종 · IF 확인된 저널 1/);
+ assert.match(f.body().querySelector('.sc-journal-source').textContent,/공식 JIF와는 다른 값/);
+ assert.deepEqual([...f.body().querySelector('[aria-label="저널 정렬"]').querySelectorAll('option')].map(o=>o.textContent)[0],'OA 2년 평균 높은 순');
+ // The facts of one journal: both figures under their own names, and no "JIF" over OpenAlex's.
+ const facts=()=>Object.fromEntries([...f.body().querySelectorAll('.sc-fact')].map(r=>[r.querySelector('dt').textContent,r.querySelector('dd').textContent]));
+ await f.click('Science');
+ assert.equal(facts().IF,'미확인');assert.equal(facts()['OA 2년 평균'],'20.0');assert.equal('JIF' in facts(),false);
+ assert.equal(facts()['로컬 순번'],'1번째 / 3');
+ await f.click('Science');await f.click('Nature');
+ assert.equal(facts().IF,'56.1 · 2025');assert.equal(facts()['OA 2년 평균'],'18.9');
+ // Every stored journal: a row asks for its IF when it is drawn, by its title and its ISSNs.
+ await f.click('Nature');asked.length=0;await f.click('저장 저널 3');
+ assert.deepEqual(cells(),[['Science','20.0','—'],['Nature','18.9','56.1'],['Cell','17.5','—']]);
+ assert.deepEqual(asked.filter(([title])=>title==='Cell'),[['Cell','0092-8674']],'once');
+ f.bench.destroy();
+});
+
+test('with the table that ships, an IF of the reader\'s own on a paper is its journal\'s too, and an official one comes before it',async()=>{
+ const f=fixture(),state=f.runtime.state;
+ f.runtime.state=ref=>({...state(ref),impactFactor:44.7,impactYear:null,impactSource:'Extra: if',impactSuccessor:''});
+ f.runtime.journalImpact=title=>title==='Nature'?{value:56.1,year:2025,source:'https://www.nature.com/metrics'}:null;
+ f.runtime.journalIdentity={identify:()=>null,registryFigure:()=>'citedness',registryRanked:()=>[],registryRank:()=>null};
+ await f.bench.show('journals');
+ const shown=()=>Object.fromEntries([...f.body().querySelectorAll('tr.sc-journal')].map(r=>[r.dataset.venue,r.querySelector('.sc-col-if').textContent]));
+ assert.deepEqual(shown(),{Nature:'56.1',Science:'44.7'});
+ assert.match(f.body().querySelector('tr[data-venue="Science"] .sc-col-if').title,/Extra: if/,'with where it came from');
+ f.bench.destroy();
+ // A paper of a renamed journal shows its successor's figure, marked; the journal itself has none.
+ const g=fixture(),other=g.runtime.state;
+ Object.assign(g.runtime,{state:ref=>({...other(ref),impactFactor:4.3,impactYear:2025,impactSource:'Microbiology-SGM · JIF 2025',impactSuccessor:'Microbiology-SGM'}),journalImpact:()=>null,
+  journalIdentity:{identify:()=>null,registryFigure:()=>'citedness',registryRanked:()=>[],registryRank:()=>null}});
+ await g.bench.show('journals');
+ assert.deepEqual([...g.body().querySelectorAll('tr.sc-journal .sc-col-if')].map(td=>td.textContent),['—','—']);
+ // The paper's card and the table for comparing papers carry the mark too, and the card says whose figure it is.
+ await g.bench.show('explore');
+ const card=g.body().querySelector('.sc-paper-card [data-metric=impact]');
+ assert.equal(card.querySelector('.sc-metric-value').textContent,'~4.3');assert.match(card.title,/후속 저널 Microbiology-SGM의 IF/);
+ await g.bench.show('matrix');await g.click('CSV 복사');
+ assert.match(g.calls.filter(c=>c[0]==='copy').at(-1)[1],/"~4\.3"/);
+ g.bench.destroy();
+});
+
+test('a journal whose name the registry does not have is ranked by the mean its paper\'s ISSN finds, and that mean is among its facts',async()=>{
+ const f=fixture(),state=f.runtime.state;
+ const table={Nature:{citedness:18.92,impactFactor:null,year:null,issns:['0028-0836']}};
+ f.runtime.state=ref=>({...state(ref),impactFactor:null});
+ let revision=0;   // the facts of the journals are kept until the table they come from is another
+ f.runtime.journalIdentity={identify:v=>table[v]||null,registryFigure:()=>'citedness',registryRanked:()=>[],registryRank:()=>null,registryRevision:()=>revision};
+ f.runtime.journalImpact=()=>null;
+ f.runtime.journalCitedness=()=>({name:'Science',citedness:21.01});
+ await f.bench.show('journals');
+ const cells=()=>[...f.body().querySelectorAll('tr.sc-journal')].map(r=>[r.dataset.venue,r.querySelector('.sc-col-oa').textContent,r.querySelector('.sc-col-if').textContent]);
+ assert.deepEqual(cells(),[['Science','21.0','—'],['Nature','18.9','—']],'ordered by it');
+ // The name of a journal that has another one now: the ISSN leads to its successor, and the mean is that one's.
+ f.runtime.journals={lookupDetail:()=>({record:null,estimate:null,successor:{to:'Science Today'},predates:false})};
+ revision++;await f.bench.render();
+ assert.deepEqual(cells(),[['Nature','18.9','—'],['Science','—','—']]);
+ delete f.runtime.journals;revision++;await f.bench.render();
+ const facts=()=>[...f.body().querySelectorAll('.sc-fact')].map(r=>[r.querySelector('dt').textContent,r.querySelector('dd').textContent]).filter(([name])=>/OA 2년|발행/.test(name));
+ await f.click('Science');
+ assert.deepEqual(facts(),[['OA 2년 평균','21.0']]);
+ // OpenAlex's own answer has the number of papers beside the figure. An answer kept from before that number was has the figure alone.
+ for(const [works,said] of [[null,[['OA 2년 평균','21.0']]],[1200,[['발행·피인용','1.2k편 · 2년 평균 피인용 21']]]]){
+  f.runtime.journalProfile=()=>({name:'Science',citedness:21,works,topics:[]});
+  await f.bench.render();
+  assert.deepEqual(facts(),said);
+ }
+ // Q is worked out from the mean here: nothing is said of a source's category. A table of the reader's own keeps the word of caution.
+ assert.match(f.body().textContent,/CAS 등 추가 등급 조회는/);assert.doesNotMatch(f.body().textContent,/원본 카테고리가 확인되지 않은/);
+ f.runtime.journalIdentity={...f.runtime.journalIdentity,registryFigure:()=>'impact'};
+ await f.bench.render();
+ assert.match(f.body().textContent,/저장 Q는 원본 카테고리가 확인되지 않은 값입니다/);
+ f.bench.destroy();
+});
+
+test('an open journal and the heading of a field are as wide as the columns that are showing',async()=>{
+ const f=fixture();
+ await f.bench.show('journals');await f.click('Nature');
+ const spans=()=>[...new Set([...f.body().querySelectorAll('.sc-journal-profile-row > td, .sc-journal-group > th')].map(cell=>cell.getAttribute('colspan')))];
+ const heads=f.body().querySelectorAll('.sc-journal-table thead th').length;
+ assert.deepEqual(spans(),[String(heads)]);
+ // A narrow panel hides two of them.
+ f.win.getComputedStyle=element=>({display:/sc-col-(abbr|pub)/.test(element.getAttribute?.('class')||'')?'none':'table-cell',getPropertyValue:()=>''});
+ await f.click('분야별로 묶기');
+ assert.ok(f.body().querySelector('.sc-journal-group > th')&&f.body().querySelector('.sc-journal-profile-row > td'));
+ assert.deepEqual(spans(),[String(heads-2)]);
+ f.bench.destroy();
+});
+
+test('an inbox row has an IF only where the journal\'s impact factor is known, never OpenAlex\'s mean under that name',async()=>{
+ const f=fixture();
+ f.runtime.journalIdentity={identify:v=>/^(Nature|Mean Journal)$/.test(v)?{impactFactor:null,citedness:7.5,year:null}:null,registryFigure:()=>'citedness',colours:()=>({fill:'#eef',ink:'#335',edge:'#99a'})};
+ f.runtime.journalImpact=title=>title==='Nature'?{value:56.1,year:2025,source:'https://www.nature.com/metrics'}:null;
+ const news=[['W1','Nature'],['W2','Mean Journal'],['W3','Unknown Journal']].map(([id,venue],i)=>({id,title:'Paper '+id,venue,date:'2026-09-0'+(9-i),type:'article',people:['Ada'],citations:1,doi:'10.1/'+id}));
+ const rows=[{id:'A1',name:'Ada',seen:[],news}];
+ f.runtime.watchedAuthors=()=>rows;f.runtime.watchedAuthorsByNews=()=>rows;
+ await f.bench.show('authors');
+ const said=[...f.body().querySelectorAll('.sc-author-inbox-row')].map(row=>[row.querySelector('.sc-paper-venue').textContent,(row.textContent.match(/IF [\d.]+/)||[''])[0]]);
+ assert.deepEqual(said,[['Nature','IF 56.1'],['Mean Journal',''],['Unknown Journal','']]);
+ assert.match([...f.body().querySelectorAll('.sc-inbox-fact')].find(x=>/^IF/.test(x.textContent)).title,/2025/);
+ f.bench.destroy();
+});
+
 test('a selection scope with nothing selected falls back to the library, and the way back is a button',async()=>{
  const f=fixture();
  await f.bench.show('explore');
@@ -5037,6 +5157,10 @@ test('보유 문헌 요약의 IF·인용 중앙값은 그 기준으로 정렬하
  citeFact().click();await settle();
  assert.equal(f.bench.state.sort,'citations-desc');
  assert.equal(citeFact().getAttribute('aria-pressed'),'true');
+ // An IF that is the successor's of a paper's journal is not counted in: the tile has no room for its mark.
+ f.runtime.state=ref=>({citations:3,impactFactor:ref.id===1?8:4,impactSuccessor:ref.id===1?'':'Its Successor'});
+ await f.bench.load();await f.bench.show('explore');
+ assert.match(ifFact().textContent,/8\.0/);assert.equal(ifFact().title.split(/[·\n]/)[0].trim(),`1/${f.papers.length}편 기준`);
  f.bench.destroy();
 });
 

@@ -139,7 +139,7 @@ redistributed here. The two-year mean citedness follows the same formula as
 the Journal Impact Factor over OpenAlex's open citation graph, but it is a
 different figure and is never presented as a JIF.
 
-Eighty-six impact factors come instead from the publishers' own metrics pages,
+A hundred impact factors come instead from the publishers' own metrics pages,
 each record naming the page it was read from and the date it was checked.
 
 Journal Citation Reports figures are licensed to their subscriber and are not

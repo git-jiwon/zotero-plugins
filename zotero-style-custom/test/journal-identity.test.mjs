@@ -349,7 +349,9 @@ test('shipped journals with colliding normalized titles retain distinct metrics 
     assert.notEqual(rows[0].impactFactor, rows[1].impactFactor);
     for (const row of rows) {
       assert.equal(journals.registryLookup(row.title).impactFactor, row.impactFactor);
-      assert.equal(journals.identify(row.title).impactFactor, row.impactFactor);
+      // The shipped registry's figure is OpenAlex's mean: it is given under that name, and never as an impact factor.
+      assert.equal(journals.identify(row.title).citedness, row.impactFactor);
+      assert.equal(journals.identify(row.title).impactFactor, null);
       assert.equal(journals.registryRank(row.title), row.rank);
       assert.deepEqual(journals.registryLevels(row.title), row.levels);
       for (const issn of row.issns) assert.equal(journals.registryByIssn(issn.replace('-', '')).title, row.title);
@@ -363,7 +365,9 @@ test('shipped journals with colliding normalized titles retain distinct metrics 
     assert.deepEqual(journals.registryLevels(ambiguous), []);
     assert.deepEqual(journals.registryFieldRanks(ambiguous), []);
     assert.equal(journals.identify(ambiguous).impactFactor, null);
+    assert.equal(journals.identify(ambiguous).citedness, null);
   }
+  assert.equal(journals.registryFigure(), 'citedness', 'and the table says what its figures are');
   /* Independently aggregate every returned row identity. A normalized-title
      collision previously duplicated another journal's memberships and ranks.
 

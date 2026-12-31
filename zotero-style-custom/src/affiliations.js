@@ -67,24 +67,32 @@
   function principals(people) {
     /* OpenAlex sometimes lists one person twice on a work (and an older store
        may hold both). One person counts once: the same id, else the same
-       normalised name, with the corresponding flag kept if either copy has it. */
+       normalised name, with the corresponding flag, and the place at the end of
+       the list, kept if either copy has it. */
     const keyOf = person => text(person.id) || text(person.name).normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
     const byKey = new Map(), list = [];
     for (const person of Array.isArray(people) ? people : []) {
       if (!person || !text(person.name)) continue;
       const key = keyOf(person);
-      if (byKey.has(key)) { const kept = byKey.get(key); if (person.corresponding && !kept.corresponding) kept.corresponding = true; continue; }
+      if (byKey.has(key)) {
+        const kept = byKey.get(key);
+        if (person.corresponding) kept.corresponding = true;
+        if (person.position === 'last' && kept.position !== 'first') kept.position = 'last';
+        continue;
+      }
       const copy = {...person}; byKey.set(key, copy); list.push(copy);
     }
     if (!list.length) return null;
     const first = list.find(person => person.position === 'first') || list[0];
     const flagged = list.filter(person => person.corresponding);
     const last = list.find(person => person.position === 'last') || list[list.length - 1];
-    /* Every flagged author is kept. The compact display wants one, and prefers
-       a corresponding author who is not the first author: a first author who
-       is also corresponding used to stop the search there, so a second
-       corresponding author was never looked for. */
-    const elsewhere = flagged.find(person => person !== first);
+    /* Every flagged author is kept; the compact display wants one. Where the
+       paper's last author is among several, it is that one: the last name is the
+       group's, and the others stand beside it as a count. Otherwise it is the
+       first flagged author who is not the first author, whose own flag does not
+       end the search. */
+    const others = flagged.filter(person => person !== first);
+    const elsewhere = others.find(person => person.position === 'last') || others[0];
     const corresponding = flagged.length ? (elsewhere || null) : (list.length > 1 && last !== first ? last : null);
     return {
       first,

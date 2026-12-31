@@ -69,7 +69,8 @@ async function startup(data) {
       if (await IOUtils.exists(oldPath) && (await IOUtils.stat(oldPath)).size <= 50 * 1024 * 1024) legacy = JSON.parse(await IOUtils.readUTF8(oldPath));
     } catch (error) { Zotero.logError(error); }
     // Journal figures arrive in two layers. The plugin ships only what it may pass on:
-    // OpenAlex, which is CC0. Licensed figures -- a Journal Citation Reports export the
+    // OpenAlex, which is CC0, and the impact factors a hundred journals print on pages of
+    // their publishers. Licensed figures -- a Journal Citation Reports export the
     // reader's institution entitles them to -- are never packaged and never published;
     // they are read from this folder in the Zotero data directory, and where one exists
     // it wins, so a subscriber keeps seeing their own numbers.

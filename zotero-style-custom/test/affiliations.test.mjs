@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const affiliations = require("../src/affiliations.js");
+const Runtime = require("../src/runtime.js");
 
 const person = (name, position, extra = {}) =>
   ({name, position, ror: "", country: "", institution: "", corresponding: false, ...extra});
@@ -107,7 +108,38 @@ test("no authors means no claim about where the paper came from", () => {
   assert.equal(affiliations.principals([{name: ""}]), null);
 });
 
+test("of several corresponding authors the last author stands for the paper, wherever the others are in the list", () => {
+  const first = person("Student", "first", {corresponding: true});
+  const early = person("Colleague", "middle", {ror: "R2", country: "DE", institution: "MPI", corresponding: true});
+  const late = person("Partner", "middle", {corresponding: true});
+  const last = person("Head", "last", {ror: "R1", country: "KR", institution: "KAIST", corresponding: true});
+  const picked = affiliations.principals([first, early, late, last]);
+  assert.equal(picked.corresponding.name, "Head");
+  assert.equal(picked.others, 3, "the others are counted");
+  assert.deepEqual(picked.allCorresponding.map(p => p.name), ["Student", "Colleague", "Partner", "Head"], "and kept in the paper's order");
+  assert.equal(affiliations.summarise([first, early, late, last]).corresponding.institution, "KAIST", "with the place that goes with the name");
+  // The last author is not marked: the first of those who are, apart from the first author.
+  assert.equal(affiliations.principals([first, early, late, {...last, corresponding: false}]).corresponding.name, "Colleague");
+  // A paper by two: the last author answers for it, also where the first one does as well.
+  assert.equal(affiliations.principals([first, last]).corresponding.name, "Head");
+});
+
 /* ---- Audit 2026-10-04, item 5: every corresponding author is kept ---- */
+test("a last author who is listed twice is still the last author, in the paper and in the store", () => {
+  const twice = [
+    {name: "First", position: "first", corresponding: false, id: "A1"}, {name: "Second", position: "middle", corresponding: true, id: "A2"},
+    {name: "Last", position: "middle", corresponding: false, id: "A9"}, {name: "Last", position: "last", corresponding: true, id: "A9"}];
+  const {principals} = affiliations;
+  assert.deepEqual([principals(twice).corresponding.name, principals(twice).others], ["Last", 1]);
+  const stored = Runtime.dedupePeople(twice);
+  assert.deepEqual(stored.map(person => [person.name, person.position, person.corresponding]), [["First", "first", false], ["Second", "middle", true], ["Last", "last", true]]);
+  assert.equal(principals(stored).corresponding.name, "Last");
+  // A sole author listed twice stays the first one.
+  const sole = [{name: "Sole", position: "first", corresponding: true, id: "A1"}, {name: "Sole", position: "last", corresponding: true, id: "A1"}];
+  assert.deepEqual([principals(sole).first.position, principals(sole).corresponding], ["first", null]);
+  assert.equal(twice[2].position, "middle", "what was handed in is not altered");
+});
+
 test("a first author who is also corresponding does not hide the co-corresponding author", () => {
   const first = person("Kim", "first", {ror: "R1", country: "KR", institution: "KAIST", corresponding: true});
   const co = person("Mueller", "middle", {ror: "R2", country: "DE", institution: "MPI", corresponding: true});

@@ -2,7 +2,10 @@
   {
     "title": "Nature",
     "aliases": [],
-    "issns": [],
+    "issns": [
+      "0028-0836",
+      "1476-4687"
+    ],
     "impactFactor": 56.1,
     "year": 2025,
     "sourceURL": "https://www.nature.com/nature-portfolio/about-journals/journal-metrics",
@@ -12,7 +15,9 @@
   {
     "title": "Nature Communications",
     "aliases": [],
-    "issns": [],
+    "issns": [
+      "2041-1723"
+    ],
     "impactFactor": 18.1,
     "year": 2025,
     "sourceURL": "https://www.nature.com/nature-portfolio/about-journals/journal-metrics",
@@ -22,7 +27,10 @@
   {
     "title": "Nature Reviews Microbiology",
     "aliases": [],
-    "issns": [],
+    "issns": [
+      "1740-1526",
+      "1740-1534"
+    ],
     "impactFactor": 104.6,
     "year": 2025,
     "sourceURL": "https://www.nature.com/nature-portfolio/about-journals/journal-metrics",
@@ -44,7 +52,10 @@
   {
     "title": "Nature Chemical Biology",
     "aliases": [],
-    "issns": [],
+    "issns": [
+      "1552-4450",
+      "1552-4469"
+    ],
     "impactFactor": 15.8,
     "year": 2025,
     "sourceURL": "https://www.nature.com/nature-portfolio/about-journals/journal-metrics",
@@ -54,7 +65,12 @@
   {
     "title": "Nature Biotechnology",
     "aliases": [],
-    "issns": [],
+    "issns": [
+      "0733-222X",
+      "1087-0156",
+      "1546-1696",
+      "2331-3684"
+    ],
     "impactFactor": 44.5,
     "year": 2025,
     "sourceURL": "https://www.nature.com/nature-portfolio/about-journals/journal-metrics",
@@ -64,7 +80,9 @@
   {
     "title": "Scientific Reports",
     "aliases": [],
-    "issns": [],
+    "issns": [
+      "2045-2322"
+    ],
     "impactFactor": 4.9,
     "year": 2025,
     "sourceURL": "https://www.nature.com/nature-portfolio/about-journals/journal-metrics",
@@ -74,7 +92,10 @@
   {
     "title": "Nature Protocols",
     "aliases": [],
-    "issns": [],
+    "issns": [
+      "1750-2799",
+      "1754-2189"
+    ],
     "impactFactor": 18.4,
     "year": 2025,
     "sourceURL": "https://www.nature.com/nature-portfolio/about-journals/journal-metrics",
@@ -84,7 +105,10 @@
   {
     "title": "Nature Reviews Genetics",
     "aliases": [],
-    "issns": [],
+    "issns": [
+      "1471-0056",
+      "1471-0064"
+    ],
     "impactFactor": 51.4,
     "year": 2025,
     "sourceURL": "https://www.nature.com/nature-portfolio/about-journals/journal-metrics",
@@ -94,12 +118,15 @@
   {
     "title": "Nature Methods",
     "aliases": [],
-    "issns": [],
-    "impactFactor": 28.3,
+    "issns": [
+      "1548-7091",
+      "1548-7105"
+    ],
+    "impactFactor": 28.2,
     "year": 2025,
     "sourceURL": "https://www.nature.com/nature-portfolio/about-journals/journal-metrics",
-    "checkedAt": "2026-09-13",
-    "evidence": "2025 JIF column: 28.3."
+    "checkedAt": "2026-12-31",
+    "evidence": "2025 JIF column: 28.2."
   },
   {
     "title": "Nature Structural & Molecular Biology",
@@ -107,7 +134,10 @@
       "Nature Structural and Molecular Biology",
       "Nature Structural Molecular Biology"
     ],
-    "issns": [],
+    "issns": [
+      "1545-9985",
+      "1545-9993"
+    ],
     "impactFactor": 10.1,
     "year": 2025,
     "sourceURL": "https://www.nature.com/nature-portfolio/about-journals/journal-metrics",
@@ -117,7 +147,10 @@
   {
     "title": "Nature Reviews Molecular Cell Biology",
     "aliases": [],
-    "issns": [],
+    "issns": [
+      "1471-0072",
+      "1471-0080"
+    ],
     "impactFactor": 118.0,
     "year": 2025,
     "sourceURL": "https://www.nature.com/nature-portfolio/about-journals/journal-metrics",
@@ -127,7 +160,9 @@
   {
     "title": "Nature Reviews Methods Primers",
     "aliases": [],
-    "issns": [],
+    "issns": [
+      "2662-8449"
+    ],
     "impactFactor": 54.2,
     "year": 2025,
     "sourceURL": "https://www.nature.com/nature-portfolio/about-journals/journal-metrics",
@@ -137,7 +172,9 @@
   {
     "title": "Nature Catalysis",
     "aliases": [],
-    "issns": [],
+    "issns": [
+      "2520-1158"
+    ],
     "impactFactor": 48.3,
     "year": 2025,
     "sourceURL": "https://www.nature.com/nature-portfolio/about-journals/journal-metrics",
@@ -147,7 +184,9 @@
   {
     "title": "Nature Reviews Chemistry",
     "aliases": [],
-    "issns": [],
+    "issns": [
+      "2397-3358"
+    ],
     "impactFactor": 50.3,
     "year": 2025,
     "sourceURL": "https://www.nature.com/nature-portfolio/about-journals/journal-metrics",
@@ -157,7 +196,9 @@
   {
     "title": "Nature Machine Intelligence",
     "aliases": [],
-    "issns": [],
+    "issns": [
+      "2522-5839"
+    ],
     "impactFactor": 29.8,
     "year": 2025,
     "sourceURL": "https://www.nature.com/nature-portfolio/about-journals/journal-metrics",
@@ -167,7 +208,10 @@
   {
     "title": "Nature Geoscience",
     "aliases": [],
-    "issns": [],
+    "issns": [
+      "1752-0894",
+      "1752-0908"
+    ],
     "impactFactor": 20.6,
     "year": 2025,
     "sourceURL": "https://www.nature.com/nature-portfolio/about-journals/journal-metrics",
@@ -177,7 +221,9 @@
   {
     "title": "Nature Ecology & Evolution",
     "aliases": [],
-    "issns": [],
+    "issns": [
+      "2397-334X"
+    ],
     "impactFactor": 17.1,
     "year": 2025,
     "sourceURL": "https://www.nature.com/nature-portfolio/about-journals/journal-metrics",
@@ -187,7 +233,9 @@
   {
     "title": "Nature Biomedical Engineering",
     "aliases": [],
-    "issns": [],
+    "issns": [
+      "2157-846X"
+    ],
     "impactFactor": 26.3,
     "year": 2025,
     "sourceURL": "https://www.nature.com/nature-portfolio/about-journals/journal-metrics",
@@ -483,7 +531,9 @@
   {
     "title": "Communications Biology",
     "aliases": [],
-    "issns": [],
+    "issns": [
+      "2399-3642"
+    ],
     "impactFactor": 5.8,
     "year": 2025,
     "sourceURL": "https://www.nature.com/nature-portfolio/about-journals/journal-metrics",
@@ -493,11 +543,183 @@
   {
     "title": "npj Science of Food",
     "aliases": [],
-    "issns": [],
+    "issns": [
+      "2396-8370"
+    ],
     "impactFactor": 9.7,
     "year": 2025,
     "sourceURL": "https://www.nature.com/nature-portfolio/about-journals/journal-metrics",
     "checkedAt": "2026-09-13",
     "evidence": "2025 JIF column: 9.7."
+  },
+  {
+    "title": "Nature Genetics",
+    "aliases": [],
+    "issns": [
+      "1061-4036",
+      "1546-1718"
+    ],
+    "impactFactor": 25.5,
+    "year": 2025,
+    "sourceURL": "https://www.nature.com/nature-portfolio/about-journals/journal-metrics",
+    "checkedAt": "2026-12-31",
+    "evidence": "2025 JIF column: 25.5."
+  },
+  {
+    "title": "Nature Medicine",
+    "aliases": [],
+    "issns": [
+      "1078-8956",
+      "1546-170X",
+      "1744-7933"
+    ],
+    "impactFactor": 52.3,
+    "year": 2025,
+    "sourceURL": "https://www.nature.com/nature-portfolio/about-journals/journal-metrics",
+    "checkedAt": "2026-12-31",
+    "evidence": "2025 JIF column: 52.3."
+  },
+  {
+    "title": "Nature Materials",
+    "aliases": [],
+    "issns": [
+      "1476-1122",
+      "1476-4660"
+    ],
+    "impactFactor": 38.0,
+    "year": 2025,
+    "sourceURL": "https://www.nature.com/nature-portfolio/about-journals/journal-metrics",
+    "checkedAt": "2026-12-31",
+    "evidence": "2025 JIF column: 38.0."
+  },
+  {
+    "title": "Nature Neuroscience",
+    "aliases": [],
+    "issns": [
+      "1097-6256",
+      "1546-1726"
+    ],
+    "impactFactor": 20.3,
+    "year": 2025,
+    "sourceURL": "https://www.nature.com/nature-portfolio/about-journals/journal-metrics",
+    "checkedAt": "2026-12-31",
+    "evidence": "2025 JIF column: 20.3."
+  },
+  {
+    "title": "Nature Reviews Cancer",
+    "aliases": [],
+    "issns": [
+      "1474-175X",
+      "1474-1768"
+    ],
+    "impactFactor": 60.7,
+    "year": 2025,
+    "sourceURL": "https://www.nature.com/nature-portfolio/about-journals/journal-metrics",
+    "checkedAt": "2026-12-31",
+    "evidence": "2025 JIF column: 60.7."
+  },
+  {
+    "title": "Nature Reviews Neuroscience",
+    "aliases": [],
+    "issns": [
+      "1471-003X",
+      "1471-0048"
+    ],
+    "impactFactor": 29.0,
+    "year": 2025,
+    "sourceURL": "https://www.nature.com/nature-portfolio/about-journals/journal-metrics",
+    "checkedAt": "2026-12-31",
+    "evidence": "2025 JIF column: 29.0."
+  },
+  {
+    "title": "Nature Reviews Immunology",
+    "aliases": [],
+    "issns": [
+      "1474-1733",
+      "1474-1741"
+    ],
+    "impactFactor": 62.2,
+    "year": 2025,
+    "sourceURL": "https://www.nature.com/nature-portfolio/about-journals/journal-metrics",
+    "checkedAt": "2026-12-31",
+    "evidence": "2025 JIF column: 62.2."
+  },
+  {
+    "title": "Nature Immunology",
+    "aliases": [],
+    "issns": [
+      "1529-2908",
+      "1529-2916"
+    ],
+    "impactFactor": 26.5,
+    "year": 2025,
+    "sourceURL": "https://www.nature.com/nature-portfolio/about-journals/journal-metrics",
+    "checkedAt": "2026-12-31",
+    "evidence": "2025 JIF column: 26.5."
+  },
+  {
+    "title": "Nature Nanotechnology",
+    "aliases": [],
+    "issns": [
+      "1748-3387",
+      "1748-3395"
+    ],
+    "impactFactor": 37.7,
+    "year": 2025,
+    "sourceURL": "https://www.nature.com/nature-portfolio/about-journals/journal-metrics",
+    "checkedAt": "2026-12-31",
+    "evidence": "2025 JIF column: 37.7."
+  },
+  {
+    "title": "Nature Cell Biology",
+    "aliases": [],
+    "issns": [
+      "1465-7392",
+      "1476-4679"
+    ],
+    "impactFactor": 22.7,
+    "year": 2025,
+    "sourceURL": "https://www.nature.com/nature-portfolio/about-journals/journal-metrics",
+    "checkedAt": "2026-12-31",
+    "evidence": "2025 JIF column: 22.7."
+  },
+  {
+    "title": "Nature Reviews Drug Discovery",
+    "aliases": [],
+    "issns": [
+      "1474-1776",
+      "1474-1784"
+    ],
+    "impactFactor": 91.2,
+    "year": 2025,
+    "sourceURL": "https://www.nature.com/nature-portfolio/about-journals/journal-metrics",
+    "checkedAt": "2026-12-31",
+    "evidence": "2025 JIF column: 91.2."
+  },
+  {
+    "title": "Nature Photonics",
+    "aliases": [],
+    "issns": [
+      "1749-4885",
+      "1749-4893"
+    ],
+    "impactFactor": 38.1,
+    "year": 2025,
+    "sourceURL": "https://www.nature.com/nature-portfolio/about-journals/journal-metrics",
+    "checkedAt": "2026-12-31",
+    "evidence": "2025 JIF column: 38.1."
+  },
+  {
+    "title": "Nature Physics",
+    "aliases": [],
+    "issns": [
+      "1745-2473",
+      "1745-2481"
+    ],
+    "impactFactor": 18.0,
+    "year": 2025,
+    "sourceURL": "https://www.nature.com/nature-portfolio/about-journals/journal-metrics",
+    "checkedAt": "2026-12-31",
+    "evidence": "2025 JIF column: 18.0."
   }
 ]

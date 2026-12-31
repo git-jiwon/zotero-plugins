@@ -26,16 +26,18 @@ const round = (value, places = 2) => (value === null ? null : Number(value.toFix
 
 /* The countries a paper was written in, most-represented first, and never more than a handful: a row
    on a phone has room for two or three flags. The corresponding author's country is kept apart,
-   because that is the one that says whose paper it is. */
+   because that is the one that says whose paper it is: of several, the last author's if that is one
+   of them, else the first after the first author, as the item list names them. */
 function countriesOf(people) {
   const list = Array.isArray(people) ? people : [];
   const count = new Map();
-  let lead = '';
+  let lead = '', rank = 0;
   for (const person of list) {
     const country = String(person && person.country || '').trim().toUpperCase();
     if (!/^[A-Z]{2}$/.test(country)) continue;
     count.set(country, (count.get(country) || 0) + 1);
-    if (person.corresponding && !lead) lead = country;
+    const place = !person.corresponding ? 0 : person.position === 'last' ? 3 : person.position === 'first' ? 1 : 2;
+    if (place > rank) { lead = country; rank = place; }
   }
   const order = [...count].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([code]) => code);
   // The corresponding author's country goes first whether or not it is the most common one.
@@ -141,7 +143,8 @@ function factsFor({item = {}, work = {}, reading = null} = {}) {
   const {countries, lead} = countriesOf(work.people);
   const affs = affiliationsOf(work.people);
   const out = {};
-  const jif = num(metrics.impactFactor);
+  // The figure of a journal's successor is shown with a mark in Zotero; the phone has none for it.
+  const jif = metrics.impactSuccessor ? null : num(metrics.impactFactor);
   if (jif !== null) out.jif = round(jif);
   const cited = num(metrics.citations) ?? num(work.citations);
   if (cited !== null) out.cited = cited;

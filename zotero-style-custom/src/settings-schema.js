@@ -1232,7 +1232,7 @@
       "type": "password",
       "default": "",
       "secret": true,
-      "description": "별도 저널 등급 조회용입니다. IF는 공식 카탈로그·검증된 저장값과 자동 매칭합니다."
+      "description": "저널 등급을 조회할 때 씁니다. 공식 IF가 표에 없는 저널은 조회한 뒤 easyScholar의 SCI IF가 IF 열에 나옵니다."
     },
     {
       "key": "bridgeSetupStatus",

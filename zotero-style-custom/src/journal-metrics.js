@@ -1,12 +1,11 @@
-/* Impact figures for journals the curated catalogue does not cover.
+/* A figure for the journals that have no impact factor in the table.
 
-   The catalogue holds 86 journals with real Clarivate JIFs; this library spans
-   255, so two thirds of the rows were blank and the reader had to go and look
-   them up somewhere else. OpenAlex publishes a two-year mean citedness for
-   essentially every indexed journal, which is close in spirit to a JIF but is
-   NOT one, so it is kept as a separate, separately-labelled figure and never
-   allowed to overwrite a curated value. Pure: URL building and response
-   shaping; the caller makes every request. */
+   The table holds the impact factors of a hundred journals, as their publishers
+   print them; a library spans far more. OpenAlex publishes a two-year mean
+   citedness for essentially every indexed journal, which is close in spirit to
+   a JIF but is NOT one, so it is kept as a separate figure in a column of its
+   own and never takes the place of an impact factor. Pure: URL building and
+   response shaping; the caller makes every request. */
 (function (root) {
   'use strict';
 

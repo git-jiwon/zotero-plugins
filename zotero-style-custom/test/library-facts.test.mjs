@@ -22,6 +22,15 @@ test('the countries a paper was written in, the corresponding author first', () 
   assert.equal(countriesOf(many).countries.length, 4);
 });
 
+test('of several corresponding authors the phone puts the country of the one the item list names first', () => {
+  const P = (position, corresponding, country) => ({name: position, position, corresponding, country});
+  const lead = (...people) => countriesOf(people).lead;
+  assert.equal(lead(P('first', true, 'CN'), P('middle', true, 'KR'), P('last', true, 'US')), 'US', 'the last author');
+  assert.equal(lead(P('first', true, 'CN'), P('middle', true, 'KR'), P('middle', true, 'JP'), P('last', false, 'US')), 'KR', 'the first of the others');
+  assert.equal(lead(P('first', true, 'CN'), P('last', false, 'US')), 'CN');
+  assert.equal(countriesOf([P('first', true, 'CN'), P('last', true, 'US')]).countries[0], 'US');
+});
+
 test('a paper carries only what the phone cannot work out for itself', () => {
   const facts = factsFor({
     item: {metrics: {impactFactor: 35.1134, citations: 12}, seconds: 3119.4},

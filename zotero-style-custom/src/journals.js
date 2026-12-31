@@ -4,9 +4,10 @@
   /* Where a figure is allowed to have come from. openalex.org is here because
      the openly licensed catalogue is built from it; what it publishes is a
      two-year mean citedness and not a JIF, so a record sourced there carries
-     metric:"openalex-2yr-mean-citedness" and the display layer keeps the two
-     apart. This list is also what parsePage is allowed to re-read, and the
-     plugin already talks to api.openalex.org in src/journal-metrics.js. */
+     metric:"openalex-2yr-mean-citedness" and the lookup gives it under a name
+     of its own (`estimate`), never as the record. This list is also what
+     parsePage is allowed to re-read, and the plugin already talks to
+     api.openalex.org in src/journal-metrics.js. */
   const hosts = /(^|\.)(nature\.com|springer\.com|springernature\.com|academic\.oup\.com|science\.org|pnas\.org|asm\.org|cell\.com|sciencedirect\.com|elsevier\.com|wiley\.com|acs\.org|frontiersin\.org|plos\.org|microbiologyresearch\.org|mdpi\.com|annualreviews\.org|royalsocietypublishing\.org|jmb\.or\.kr|biomedcentral\.com|embopress\.org|clarivate\.com|openalex\.org)$/i;
   // A leading article is not part of a journal's name ("The ISME Journal" is
   // "ISME Journal" in the JCR); the JCR spells out what Zotero abbreviates; and a
@@ -46,11 +47,19 @@
   }
   function name(value) { const key=plain(value); return SPELLED[key]||key; }
   /* The year the successor title began, for the titles SPELLED sends to a new
-     name. A paper older than that was published in a different journal, so the
-     successor's present IF says nothing about it. null: renamed, year not
-     known, so the figure is shown but marked. Not a rename (same journal under
-     a spelling): Angewandte Chemie, Frontiers in Bioscience, PNAS. */
-  const RENAMES={'journal of general microbiology':1994,'genome announcements':2018,'current protocols in molecular biology':2021,'european journal of biochemistry':2005,'journal of applied bacteriology':1997,'agricultural and biological chemistry':1992,'biotechnology techniques':1999,'biotechnology for biofuels':2022,'bmc evolutionary biology':2021,'molecular and general genetics mgg':2001,'molecular and general genetics':2001,'bioelectrochemistry and bioenergetics':2000,'standards in genomic sciences':null};
+     name and for those below, whose papers are registered with the ISSN of
+     today's journal. A paper older than that was published in a different
+     journal, so the successor's present IF says nothing about it. Not a rename
+     (same journal under a spelling): Angewandte Chemie, Frontiers in Bioscience,
+     PNAS. */
+  const RENAMES={'journal of general microbiology':1994,'genome announcements':2018,'current protocols in molecular biology':2021,'european journal of biochemistry':2005,'journal of applied bacteriology':1997,'agricultural and biological chemistry':1992,'biotechnology techniques':2000,'biotechnology for biofuels':2022,'bmc evolutionary biology':2021,'molecular and general genetics mgg':2001,'molecular and general genetics':2001,'bioelectrochemistry and bioenergetics':2000,'standards in genomic sciences':2019,
+    'bio technology':1996,'bio technology nature publishing company':1996,'biotechnology n y':1996,'nature structural biology':2004,'experientia':1997,
+    'international journal of systematic bacteriology':2000,'mircen journal of applied microbiology and biotechnology':1990,
+    'european journal of applied microbiology':1984,'european journal of applied microbiology and biotechnology':1984,
+    'archiv für mikrobiologie':1974,'zeitschrift für vererbungslehre':2001,'zeitschrift für induktive abstammungs und vererbungslehre':2001,
+    'mgg molecular and general genetics':2001};
+  // A title as RENAMES has it. The ü is also written u or ue, and Crossref has most of the German titles with the letter broken.
+  const former=title=>plain(title).replace(/ f(?:u|ue| )r /,' für ');
   const STOP=new Set(['of','the','and','in','for','on','a','an','de','der','journal']);
   function overlaps(a,b) {
     const tokens=v=>plain(v).split(' ').filter(t=>t.length>=3&&!STOP.has(t));
@@ -107,6 +116,8 @@
     if(out===undefined){out=/^\d{4}-\d{2}-\d{2}$/.test(text)&&Number.isFinite(Date.parse(text));if(dateVerdicts.size>2000)dateVerdicts.clear();dateVerdicts.set(text,out);}
     return out;
   }
+  // An impact factor, from a publisher's own page or a reader's own JCR export. A figure of any other kind says which in `metric`.
+  const official=record=>!record.metric;
   function valid(record) { return sound(record,Array.isArray(record.issns)?record.issns.map(issn):null); }
   // codes: the record's ISSNs as issn() reads them, for a caller that needs them again.
   function sound(record,codes) {
@@ -141,51 +152,73 @@
       for(const code of codes)put(ids,code,r);
       if(all.push(r)%STRIDE===0)yield;
     }
-    function choose(matches) {
-      let unique=[...new Set(matches)];if(!unique.length)return null;
+    // The rows of one journal, or none where what the paper says fits two.
+    function oneJournal(matches) {
+      let unique=[...new Set(matches)];
       // The JCR export is the authority: when it names the journal, a number read
       // off a publisher page months earlier is not allowed to contradict it.
       const jcr=unique.filter(r=>r.authority==='jcr');if(jcr.length)unique=jcr;
-      if(new Set(unique.map(r=>name(r.title))).size>1)return null;
-      const newest=Math.max(...unique.map(r=>r.year||0));const candidates=unique.filter(r=>(r.year||0)===newest);
-      if(new Set(candidates.map(r=>r.impactFactor)).size>1)return null;
-      return candidates.sort((a,b)=>b.checkedAt.localeCompare(a.checkedAt))[0];
+      return new Set(unique.map(r=>name(r.title))).size>1?[]:unique;
     }
-    function resolve(item) {
+    /* One title can name two different journals (Microbiology: Russian 0026-2617
+       and the Society's 1465-2080). With no ISSN to decide, records whose ISSNs
+       share nothing are not the same journal, so no figure is better than the
+       wrong one. A record with no ISSN at all is compatible with any. */
+    function apart(rows) {
+      const sets=rows.map(r=>new Set(r.issns.map(issn)));
+      return sets.some((a,i)=>a.size&&sets.some((b,j)=>j>i&&b.size&&![...a].some(x=>b.has(x))));
+    }
+    /* Every row that stands for the paper's journal, of either kind of figure. An
+       ISSN decides where it is known. A publisher's page prints no ISSN, or one
+       of the two, so the rows under the same title come along when they share an
+       ISSN with those, or have none, only one journal has that title and the ISSN
+       found no figure of that kind (a row of the reader's JCR export stands over
+       a publisher's, however either was found). */
+    function rowsOf(item) {
       const field=k=>{try{return item.getField(k)||'';}catch(_){return '';}};
       const names=[field('publicationTitle'),field('journalAbbreviation')].filter(Boolean);
       const identifiers=(String(field('ISSN')).match(/\d{4}-?\d{3}[\dXx]/g)||[]).map(issn).filter(Boolean);
-      const idMatches=identifiers.flatMap(id=>at(ids,id));
-      if(idMatches.length)return choose(idMatches);
+      const byIssn=oneJournal(identifiers.flatMap(id=>at(ids,id)));
+      if(byIssn.length) {
+        const key=name(byIssn[0].title),own=new Set(byIssn.flatMap(r=>r.issns.map(issn)));
+        const named=at(titles,key).filter(r=>name(r.title)===key),shared=apart(named);
+        return oneJournal([...byIssn,...named.filter(r=>r.issns.length?r.issns.some(code=>own.has(issn(code))):!shared&&!byIssn.some(b=>official(b)===official(r)&&(b.authority==='jcr'||r.authority!=='jcr')))]);
+      }
+      if(identifiers.some(id=>at(ids,id).length))return [];
       const byName=[...new Set(names.flatMap(title=>at(titles,name(title))))];
-      /* One title can name two different journals (Microbiology: Russian 0026-2617
-         and the Society's 1465-2080). With no ISSN to decide, records whose ISSNs
-         share nothing are not the same journal, so no figure is better than the
-         wrong one. A record with no ISSN at all is compatible with any. */
-      const sets=byName.map(r=>new Set(r.issns.map(issn)));
-      const apart=sets.some((a,i)=>a.size&&sets.some((b,j)=>j>i&&b.size&&![...a].some(x=>b.has(x))));
-      if(apart)return null;
-      return choose(byName);
+      return apart(byName)?[]:oneJournal(byName);
     }
-    /* The record, and what is true about how it was reached: a successor
-       journal (the paper's own journal was renamed, or the ISSN led to a
-       journal that shares nothing with the name the paper gives) and whether
-       the paper is older than the rename, in which case there is no figure. */
+    // One journal's newest figure of a kind; none where two of the same year disagree.
+    function newest(rows) {
+      if(!rows.length)return null;
+      const year=Math.max(...rows.map(r=>r.year||0));const candidates=rows.filter(r=>(r.year||0)===year);
+      if(new Set(candidates.map(r=>r.impactFactor)).size>1)return null;
+      return candidates.sort((a,b)=>b.checkedAt.localeCompare(a.checkedAt))[0];
+    }
+    /* The record: the journal's impact factor, from a row that has one. A row of
+       OpenAlex's is given beside it as `estimate`, and never in its place. With
+       them, what is true about how they were reached: a successor journal (the
+       paper's own journal was renamed, or the ISSN led to a journal that shares
+       nothing with the name the paper gives) and whether the paper is older than
+       the rename, in which case there is no figure. */
     function lookupDetail(item) {
-      const record=resolve(item);
-      if(!record)return {record:null,successor:null,predates:false};
+      const rows=rowsOf(item),figure=newest(rows.filter(official)),estimate=newest(rows.filter(r=>!official(r)));
+      const record=figure||estimate;
       const field=k=>{try{return item.getField(k)||'';}catch(_){return '';}};
       const own=field('publicationTitle'),paperYear=Number((String(field('date')).match(/\b(1[5-9]\d\d|20\d\d)\b/)||[])[1])||null;
-      const key=plain(own);
+      const key=former(own),renamed=Object.prototype.hasOwnProperty.call(RENAMES,key)?RENAMES[key]:null;
+      const before=year=>!!(year&&paperYear&&paperYear<year);
+      if(!record)return {record:null,estimate:null,successor:null,predates:before(renamed)};
       let successor=null;
-      if(own&&Object.prototype.hasOwnProperty.call(RENAMES,key))
-        successor={from:own,to:record.title,year:RENAMES[key]};
+      // A table of the reader's own may have the journal by the name it had then: that is the paper's journal.
+      if(renamed&&former(record.title)!==key)
+        successor={from:own,to:record.title,year:renamed};
       else if(own&&name(own)!==name(record.title)&&![...record.aliases].some(a=>name(a)===name(own))
-        &&(String(field('ISSN')).match(/\d{4}-?\d{3}[\dXx]/g)||[]).map(issn).filter(Boolean).some(id=>record.issns.map(issn).includes(id))
+        &&(String(field('ISSN')).match(/\d{4}-?\d{3}[\dXx]/g)||[]).map(issn).filter(Boolean).some(id=>rows.some(r=>r.issns.map(issn).includes(id)))
         &&![record.title,...record.aliases,field('journalAbbreviation')].some(t=>t&&overlaps(own,t)))
         successor={from:own,to:record.title,year:null};
-      const predates=!!(successor&&successor.year&&paperYear&&paperYear<successor.year);
-      return {record:predates?null:record,successor,predates};
+      const predates=before(successor?.year);
+      return {record:predates?null:figure,estimate:predates?null:estimate,successor,predates};
     }
     const lookup=item=>lookupDetail(item).record;
     return {lookup,lookupDetail,records:all};
@@ -251,6 +284,6 @@
     const newest=Math.max(...found.map(r=>r.year));const values=found.filter(r=>r.year===newest);
     return values.length && new Set(values.map(v=>v.impactFactor)).size===1?values[0]:null;
   }
-  const api={name,issn,valid,create,building,parsing,memoized,memoizedSteps,parsePage,RENAMES};root.CustomStyleJournals=api;
+  const api={name,issn,official,valid,create,building,parsing,memoized,memoizedSteps,parsePage,RENAMES};root.CustomStyleJournals=api;
   if(typeof module!=='undefined'&&module.exports)module.exports=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

@@ -6784,14 +6784,16 @@ test('the corresponding author has a column of their own: the name, muted when o
   assert.doesNotMatch(cell.firstChild.getAttribute('style'), /color/, 'and no fixed grey, which a selected row would hide');
   assert.match(cell.title, /^교신저자 P I Boss · MIT \(US\)\n교신저자 표시가 없어 마지막 저자를 교신저자로 간주했습니다\./);
 
-  // Several corresponding authors: the one the institution column draws, how many more, and all of them in the tooltip.
+  // Several corresponding authors: the last author if they are one of them, how many more, and all of them in the tooltip, the one in the cell first.
   for (const person of people) person.corresponding = true;
-  assert.equal(plugin.value('correspondingAuthor', ref), 'M Middle');
+  assert.equal(plugin.value('correspondingAuthor', ref), 'P I Boss');
   cell = plugin.renderCell('correspondingAuthor', 0, '', {}, document);
-  assert.equal(cell.textContent, 'M Middle+2');
+  assert.equal(cell.textContent, 'P I Boss+2');
   assert.equal(cell.children[1].textContent, '+2');
-  assert.equal(cell.title, ['교신저자 Sheila Ingemann Jensen · Technical University of Denmark (DK)', '교신저자 M Middle · 소속 미상',
-    '교신저자 P I Boss · MIT (US)', '1저자가 교신저자를 겸합니다.', '국제 공동연구'].join('\n'));
+  assert.equal(cell.title, ['교신저자 P I Boss · MIT (US)', '교신저자 Sheila Ingemann Jensen · Technical University of Denmark (DK)',
+    '교신저자 M Middle · 소속 미상', '1저자가 교신저자를 겸합니다.', '국제 공동연구'].join('\n'));
+  // The institution column names the same person's place.
+  assert.match(plugin.renderCell('correspondingInstitution', 0, '', {}, document).textContent, /MIT/);
 
   // The first author answers alone: the same name as the first author, as the institution column names the same lab again.
   people.splice(1);

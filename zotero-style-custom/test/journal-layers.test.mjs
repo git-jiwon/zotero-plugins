@@ -167,6 +167,15 @@ test('the self-check line lets a reader tell their own figures from the shipped 
   await assert.rejects(SelfCheck.journalLayerReport(empty.runtime, {}), /no journal figures loaded/);
 });
 
+test('the count and the named record are of impact factors: OpenAlex\'s figures in the table are neither', async () => {
+  const f = fixture({layers: {'if-catalog.json': 'shipped', 'journal-registry.json': 'shipped', 'jcr-categories.json': 'shipped'}, catalog: [...CATALOG,
+    {title: 'Mean of Everything', aliases: [], issns: ['2049-3630'], impactFactor: 400, year: null, metric: 'openalex-2yr-mean-citedness', sourceURL: 'https://openalex.org/S1', checkedAt: '2026-09-22'}]});
+  assert.equal(f.runtime.journalFigureLayers().tables[0].count, 2);
+  const said = await SelfCheck.journalLayerReport(f.runtime, {io: f.io, join: (a, b) => a + '/' + b});
+  assert.match(said, /최고 Journal of Fixtures 12\.5/);
+  assert.doesNotMatch(said, /Mean of Everything/);
+});
+
 test('the self-check item is registered, reports both layers and opens nothing', () => {
   const source = fs.readFileSync(new URL('../src/selfcheck.js', import.meta.url), 'utf8');
   const at = source.indexOf('journalLayerReport(runtime, {io:');

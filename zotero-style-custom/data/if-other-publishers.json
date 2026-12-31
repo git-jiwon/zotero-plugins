@@ -158,7 +158,9 @@
   {
     "title": "Frontiers in Microbiology",
     "aliases": [],
-    "issns": [],
+    "issns": [
+      "1664-302X"
+    ],
     "impactFactor": 5.8,
     "year": 2025,
     "sourceURL": "https://www.frontiersin.org/about/impact",
@@ -168,7 +170,9 @@
   {
     "title": "Frontiers in Bioengineering and Biotechnology",
     "aliases": [],
-    "issns": [],
+    "issns": [
+      "2296-4185"
+    ],
     "impactFactor": 5.8,
     "year": 2025,
     "sourceURL": "https://www.frontiersin.org/about/impact",
@@ -178,7 +182,9 @@
   {
     "title": "Frontiers in Molecular Biosciences",
     "aliases": [],
-    "issns": [],
+    "issns": [
+      "2296-889X"
+    ],
     "impactFactor": 4.4,
     "year": 2025,
     "sourceURL": "https://www.frontiersin.org/about/impact",
@@ -188,7 +194,9 @@
   {
     "title": "Frontiers in Genetics",
     "aliases": [],
-    "issns": [],
+    "issns": [
+      "1664-8021"
+    ],
     "impactFactor": 3.0,
     "year": 2025,
     "sourceURL": "https://www.frontiersin.org/about/impact",
@@ -198,7 +206,10 @@
   {
     "title": "Bioinformatics",
     "aliases": [],
-    "issns": [],
+    "issns": [
+      "1367-4803",
+      "1367-4811"
+    ],
     "impactFactor": 5.5,
     "year": 2025,
     "sourceURL": "https://academic.oup.com/bioinformatics/pages/About",
@@ -208,7 +219,10 @@
   {
     "title": "Molecular Biology and Evolution",
     "aliases": [],
-    "issns": [],
+    "issns": [
+      "0737-4038",
+      "1537-1719"
+    ],
     "impactFactor": 5.3,
     "year": 2024,
     "sourceURL": "https://academic.oup.com/mbe/pages/About",
@@ -243,7 +257,9 @@
   {
     "title": "ACS Synthetic Biology",
     "aliases": [],
-    "issns": [],
+    "issns": [
+      "2161-5063"
+    ],
     "impactFactor": 4.5,
     "year": 2025,
     "sourceURL": "https://pubs.acs.org/page/asbcd6/about.html",
@@ -253,7 +269,10 @@
   {
     "title": "Journal of Agricultural and Food Chemistry",
     "aliases": [],
-    "issns": [],
+    "issns": [
+      "0021-8561",
+      "1520-5118"
+    ],
     "impactFactor": 6.7,
     "year": 2025,
     "sourceURL": "https://pubs.acs.org/jafcau/pages/About",
@@ -263,7 +282,11 @@
   {
     "title": "Biochemistry",
     "aliases": [],
-    "issns": [],
+    "issns": [
+      "0006-2960",
+      "1520-4995",
+      "1943-295X"
+    ],
     "impactFactor": 2.7,
     "year": 2025,
     "sourceURL": "https://pubs.acs.org/page/bichaw/about.html",
@@ -273,7 +296,9 @@
   {
     "title": "ACS Catalysis",
     "aliases": [],
-    "issns": [],
+    "issns": [
+      "2155-5435"
+    ],
     "impactFactor": 13.6,
     "year": 2025,
     "sourceURL": "https://pubs.acs.org/page/accacs/about.html?src=IC001_ST0002D_T007683_physch_0226_MAC_PhysBeyondChem",
@@ -283,7 +308,10 @@
   {
     "title": "ACS Central Science",
     "aliases": [],
-    "issns": [],
+    "issns": [
+      "2374-7943",
+      "2374-7951"
+    ],
     "impactFactor": 11.1,
     "year": 2025,
     "sourceURL": "https://pubs.acs.org/page/acscii/about.html?mobileUi=0",
@@ -330,7 +358,10 @@
   {
     "title": "Journal of Molecular Biology",
     "aliases": [],
-    "issns": [],
+    "issns": [
+      "0022-2836",
+      "1089-8638"
+    ],
     "impactFactor": 4.5,
     "year": null,
     "sourceURL": "https://www.sciencedirect.com/journal/journal-of-molecular-biology/vol/437/issue/22",
@@ -340,7 +371,10 @@
   {
     "title": "Metabolic Engineering",
     "aliases": [],
-    "issns": [],
+    "issns": [
+      "1096-7176",
+      "1096-7184"
+    ],
     "impactFactor": 6.8,
     "year": null,
     "sourceURL": "https://www.sciencedirect.com/journal/metabolic-engineering/vol/29/suppl/C",
@@ -363,7 +397,10 @@
   {
     "title": "FEMS Microbiology Reviews",
     "aliases": [],
-    "issns": [],
+    "issns": [
+      "0168-6445",
+      "1574-6976"
+    ],
     "impactFactor": 16.9,
     "year": 2025,
     "sourceURL": "https://academic.oup.com/femsre/pages/About",
@@ -424,7 +461,10 @@
   {
     "title": "Synthetic and Systems Biotechnology",
     "aliases": [],
-    "issns": [],
+    "issns": [
+      "2097-1206",
+      "2405-805X"
+    ],
     "impactFactor": 4.4,
     "year": null,
     "sourceURL": "https://www.sciencedirect.com/journal/synthetic-and-systems-biotechnology/vol/7/issue/1",
@@ -434,7 +474,10 @@
   {
     "title": "Gene",
     "aliases": [],
-    "issns": [],
+    "issns": [
+      "0378-1119",
+      "1879-0038"
+    ],
     "impactFactor": 2.4,
     "year": null,
     "sourceURL": "https://www.sciencedirect.com/journal/gene/vol/908/suppl/C",
@@ -444,7 +487,10 @@
   {
     "title": "Plasmid",
     "aliases": [],
-    "issns": [],
+    "issns": [
+      "0147-619X",
+      "1095-9890"
+    ],
     "impactFactor": 2.3,
     "year": null,
     "sourceURL": "https://www.sciencedirect.com/browse/calls-for-papers",
@@ -454,7 +500,10 @@
   {
     "title": "International Journal of Systematic and Evolutionary Microbiology",
     "aliases": [],
-    "issns": [],
+    "issns": [
+      "1466-5026",
+      "1466-5034"
+    ],
     "impactFactor": 2.3,
     "year": 2025,
     "sourceURL": "https://www.microbiologyresearch.org/article-journal-metrics",
@@ -472,5 +521,19 @@
     "sourceURL": "https://www.cell.com/pb-assets/Health%20Advance/ux3/jbs_metrics_data_final-1751990404240.csv",
     "checkedAt": "2026-09-13",
     "evidence": "Official publisher CSV: impact_factor=11; if_year=2024."
+  },
+  {
+    "title": "Nucleic Acids Research",
+    "aliases": [],
+    "issns": [
+      "0305-1048",
+      "1362-4954",
+      "1362-4962"
+    ],
+    "impactFactor": 15.0,
+    "year": 2025,
+    "sourceURL": "https://academic.oup.com/nar/pages/About",
+    "checkedAt": "2026-12-31",
+    "evidence": "Official journal About page explicitly lists 2025 Impact Factor 15.0."
   }
 ]

@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "version": "0.62.1",
+ "version": "0.62.2",
  "baseline": "Installed Ethereal Style 6.0.76: all 50 simple and dotted preference feature IDs plus requested workflows",
  "sourceFeatureIDs": [
   "AIGenerateRemark",
@@ -1006,7 +1006,7 @@
   {
    "id": "journalCitedness",
    "origin": "additional requested workflow",
-   "name": "카탈로그 밖 저널 지표 추정",
+   "name": "저널의 OpenAlex 2년 평균 피인용",
    "implementation": {
     "file": "src/journal-metrics.js",
     "marker": "function pickSource"
@@ -1014,7 +1014,7 @@
    "tests": [
     "test/journal-metrics.test.mjs"
    ],
-   "entryPoint": "IF 열 · 우클릭 → 라이브러리 저널 지표 채우기",
+   "entryPoint": "OA 2년 평균 피인용 열 · 우클릭 → 라이브러리 저널 지표 채우기",
    "condition": "",
    "status": "implemented"
   },

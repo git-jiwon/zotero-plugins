@@ -243,6 +243,21 @@
   const hostWin=()=>isAway()?away:win;
   const hostDoc=()=>(isAway()&&away.document)||doc;
   const styleOf=element=>{const view=hostWin();return typeof view.getComputedStyle==='function'?view.getComputedStyle(element):undefined;};
+  /* One cell across the whole table, as wide as the columns that are showing: a narrow panel hides some,
+     and a span wider than the table grows empty ones. It follows the table as that changes width. */
+  const shownColumns=table=>{
+   const heads=[...(table?.querySelectorAll('thead th')||[])];
+   let shown=0;
+   try{shown=heads.filter(th=>styleOf(th).display!=='none').length;}catch(_){}
+   return shown||heads.length||1;
+  };
+  function spanColumns(table,cells){
+   if(!cells.length)return;
+   const fit=()=>{const n=String(shownColumns(table));for(const cell of cells)if(cell.getAttribute('colspan')!==n)cell.setAttribute('colspan',n);};
+   fit();
+   const Observer=hostWin().ResizeObserver||win.ResizeObserver;
+   if(table&&typeof Observer==='function')try{new Observer(fit).observe(table);}catch(_){}
+  }
   /* From a window of its own, what the panel does in Zotero's window (a paper selected in the
      list, a PDF opened in a tab) happens behind it. Zotero's window is brought forward for those. */
   const showMain=()=>{if(isAway()){try{win.focus();}catch(_){}}};
@@ -2106,7 +2121,7 @@
     const n={unread:0,reading:0,done:0};let seconds=0,thisMonth=0;const ifs=[],cites=[];
     const month=new Date();month.setDate(1);month.setHours(0,0,0,0);
     for(const it of items){n[it.status==='done'?'done':it.status==='reading'?'reading':'unread']++;seconds+=Number(it.seconds)||0;
-     if(Number.isFinite(Number(it.impactFactor))&&it.impactFactor!==null&&it.impactFactor!=='')ifs.push(Number(it.impactFactor));
+     if(!it.impactSuccessor&&Number.isFinite(Number(it.impactFactor))&&it.impactFactor!==null&&it.impactFactor!=='')ifs.push(Number(it.impactFactor));
      if(Number.isFinite(Number(it.citations))&&it.citations!==null&&it.citations!=='')cites.push(Number(it.citations));
      const added=runtime.localStamp?runtime.localStamp(it.dateAdded)?.getTime():Date.parse(it.dateAdded||'');if(added>=month.getTime())thisMonth++;}
     const median=list=>{if(!list.length)return null;const v=[...list].sort((a,b)=>a-b),m=Math.floor(v.length/2);return v.length%2?v[m]:(v[m-1]+v[m])/2;};
@@ -2314,7 +2329,8 @@
      navigate(hit.kind==='note'?'notes':'annotations');});
    }
    const metrics=node('div',null,heading,{class:'sc-metrics'});
-   metric(metrics,{unit:'IF',name:'impact',text:item.impactFactor??'',tone:impactTone(item.impactFactor),label:'저널 영향력 지수'});
+   metric(metrics,{unit:'IF',name:'impact',text:impactText(item)??'',tone:impactTone(item.impactFactor),label:item.impactSuccessor
+    ?T('후속 저널 {0}의 IF입니다. 이 논문이 실린 시점의 저널과 같은 값이 아닐 수 있습니다.').replace('{0}',item.impactSuccessor):'저널 영향력 지수'});
    metric(metrics,{unit:'인용',name:'citations',text:item.citations==null||item.citations===''?'':fmtN(item.citations),label:item.citationSource?`인용 수 · ${item.citationSource}`:'인용 수 · 출처 미확인'});
    // Stars only once a paper has been rated: five hollow stars on every row were noise.
    // The slot is always there, so the figures line up down the list; it is
@@ -6219,7 +6235,7 @@
     const evidence=ref&&typeof runtime.evidenceOf==='function'?runtime.evidenceOf(ref):{};
     const marks=basketByPaper.get(String(item.id))||[];
     return {...item,basket:marks.map(e=>(e.page?'p.'+e.page+' ':'')+'“'+(e.text||T(e.type==='image'?'그림 주석':e.type==='ink'?'필기 주석':'내용 없음'))+'”'+(e.comment?' — '+e.comment:'')).join('\n'),...Object.fromEntries(EVIDENCE.map(([key])=>['ev_'+key,evidence[key]||''])),tags:(item.tags||[]).join(' · '),remark:entry.remark||'',summary:entry.summary||'',
-     status:T(STATUS[item.status]||item.status||'안 읽음'),
+     impactFactor:impactText(item),status:T(STATUS[item.status]||item.status||'안 읽음'),
      seconds:seconds>0?(runtime.formatReadTime?runtime.formatReadTime(seconds,{compact:true}):`${seconds}초`):''};
    });
    const data=model.matrix(values,fields,flip);
@@ -8064,8 +8080,10 @@
     const date=String(work.date||'').slice(0,10);
     if(date)parts.push(el=>node('span',date,el,{class:'sc-paper-year'}));
     const info=!preprint&&work.venue?runtime.journalIdentity?.identify?.(String(work.venue).trim()):null;
-    const impact=info&&info.impactFactor!=null&&info.impactFactor!==''&&typeof info.impactFactor!=='boolean'&&Number.isFinite(Number(info.impactFactor))?Number(info.impactFactor):null;
-    if(impact!=null)parts.push(el=>node('span',`IF ${impact.toFixed(1)}`,el,{class:'sc-inbox-fact',title:T('저장된 저널 IF')+(info.year?` (${info.year})`:'')}));
+    // A reader's own registry has the JIF; otherwise the table of publishers' own figures. A journal in neither says nothing.
+    const own=info&&info.impactFactor!=null&&info.impactFactor!==''&&typeof info.impactFactor!=='boolean'&&Number.isFinite(Number(info.impactFactor))?{value:Number(info.impactFactor),year:info.year}:null;
+    const impact=own||(!preprint&&work.venue?runtime.journalImpact?.(String(work.venue).trim())||null:null);
+    if(impact)parts.push(el=>node('span',`IF ${impact.value.toFixed(1)}`,el,{class:'sc-inbox-fact',title:T('저장된 저널 IF')+(impact.year?` (${impact.year})`:'')}));
     const cited=Number(work.citations??mine?.citations);
     if(Number.isFinite(cited)&&(work.citations!=null||mine?.citations!=null))parts.push(el=>node('span',T(`인용 ${cited.toLocaleString(LOC())}`),el,{class:'sc-inbox-fact',title:T('지금까지 이 논문을 인용한 논문 수')}));
     people.forEach((person,index)=>{
@@ -8802,17 +8820,8 @@
     tr.querySelector('.sc-journal-name')?.setAttribute('aria-expanded','true');
     const row=doc.createElementNS(HTML,'tr');row.className='sc-watch-expand';row.dataset.authorId=person.id;
     if(!animate)row.dataset.settled='true';
-    // As many columns as are showing: a narrow panel hides some, and a span wider than the table grows empty ones.
-    const table=tr.parentNode.closest('table');
-    const columns=()=>{
-     const heads=[...(table?.querySelectorAll('thead th')||[])];
-     if(!heads.length)return 8;
-     let shown=heads.length;
-     try{shown=heads.filter(th=>styleOf(th).display!=='none').length||heads.length;}catch(_){}
-     return shown;
-    };
-    const cell=node('td',null,row,{colspan:String(columns())});
-    if(table&&typeof (hostWin().ResizeObserver||win.ResizeObserver)==='function'){try{new (hostWin().ResizeObserver||win.ResizeObserver)(()=>{const n=String(columns());if(cell.getAttribute('colspan')!==n)cell.setAttribute('colspan',n);}).observe(table);}catch(_){}}
+    const cell=node('td',null,row);
+    spanColumns(tr.parentNode.closest('table'),[cell]);
     const panel=node('div',null,cell,{class:'sc-watch-expand-body',tabindex:'-1',role:'region','aria-label':T(`${person.name} 상세`)});
     tr.after(row);
     // Opened by a press on the row: the row goes to the top of the scroll area with its panel under it.
@@ -9056,6 +9065,8 @@
   /* A figure the panel has not looked up yet is not the same as a figure that
      is zero. An em dash says "not known"; 0 says none. Both keep the column
      width, so the figures still line up down the list. */
+  // A paper's IF as text: "~" before the figure of the journal its own has become.
+  const impactText=item=>item.impactFactor!=null&&item.impactFactor!==''&&item.impactSuccessor?'~'+item.impactFactor:item.impactFactor;
   function metric(parent,{icon,text,tone,label,name,unit}){
    const known=text!==''&&text!==null&&text!==undefined;
    const span=node('span',null,parent,{class:'sc-metric',title:known?label:`${T(label)} · ${T('아직 확인하지 않음')}`});
@@ -9094,9 +9105,14 @@
    const out=node('span',null,legend,{class:'sc-legend-entry'});node('span',null,out,{class:'sc-legend-dot sc-legend-external','data-shape':outside});node('span','내 라이브러리에 없음',out,{class:'sc-legend-name'});
    const coupled=node('span',null,legend,{class:'sc-legend-entry'});node('span',null,coupled,{class:'sc-legend-line'});node('span','공통 참고문헌',coupled,{class:'sc-legend-name'});
   }
-  /* OpenAlex subject browsing and local JIF comparisons. Official JCR
-     categories remain a separate external view; stored standalone Q values
-     have no verified category context. */
+  /* OpenAlex subject browsing and local comparisons of the stored table's
+     figure. Official JCR categories remain a separate external view; stored
+     standalone Q values have no verified category context.
+     The table that ships has OpenAlex's two-year mean citedness. That is not an
+     impact factor, so it goes by its own name in a column of its own, and the
+     IF column beside it has a figure only where the journal's is known. A
+     reader's own table, from the JCR, has the JIF. */
+  const openTable=()=>runtime.journalIdentity?.registryFigure?.()==='citedness';
   const JOURNAL_ICONS={
    impact:[['line',{x1:3,y1:12.6,x2:3,y2:8.6}],['line',{x1:8,y1:12.6,x2:8,y2:4.6}],['line',{x1:13,y1:12.6,x2:13,y2:7}]],
    quartile:[['circle',{cx:8,cy:6.4,r:3.4}],['path',{d:'M5.8 9.2L4.8 13.4l3.2-1.6 3.2 1.6-1-4.2'}]],
@@ -9161,21 +9177,27 @@
    const levels=journalLevels(venue,profile);
    const issns=[...new Set([...(id?.issns||[]),...String(record.issn||'').split(/[,;\s]+/).map(x=>x.trim()).filter(x=>/^\d{4}-?\d{3}[\dXx]$/.test(x)).map(x=>x.length===8?x.slice(0,4)+'-'+x.slice(4):x.toUpperCase())])];
    const first=items[0];
-   const registryImpact=id?.impactFactor!=null&&id.impactFactor!==''&&typeof id.impactFactor!=='boolean'
-    &&Number.isFinite(Number(id.impactFactor))&&Number(id.impactFactor)>=0;
-   const impact=registryImpact?Number(id.impactFactor):(first.impactFactor!=null?Number(first.impactFactor):null);
-   const year=registryImpact?(id.year??null):(first.impactYear||null);
+   const figureOf=value=>value!=null&&value!==''&&typeof value!=='boolean'&&Number.isFinite(Number(value))&&Number(value)>=0?Number(value):null;
+   // The journal's IF: the reader's own table, else the official figure that ships, else what its first paper shows (typed into Extra, or easyScholar's).
+   const jif=figureOf(id?.impactFactor)!=null?{value:Number(id.impactFactor),year:id.year??null,source:T('저장된 JIF 자료')}
+    :openTable()&&runtime.journalImpact?.(venue,issns.join(' '))
+    ||(first.impactFactor!=null&&!first.impactSuccessor?{value:Number(first.impactFactor),year:first.impactYear||null,source:first.impactSource||''}:null);
+   const impact=jif?.value??null,year=jif?.year??null;
+   /* What the journal is ranked by here. A name the registry does not have (PubMed's "Science (New York, N.Y.)") is found by its
+      paper's ISSN, but for the name of a journal that has another one now: the mean is its successor's. */
+   const meanOf=ref=>ref&&!runtime.journals?.lookupDetail?.(ref)?.successor?runtime.journalCitedness?.(ref)?.citedness:null;
+   const figure=openTable()?figureOf(id?.citedness)??figureOf(profile?.citedness)??figureOf(meanOf(runtime.Z.Items.get(Number(first.id)))):impact;
    const read=items.filter(i=>i.status==='done').length;
    const cited=items.map(i=>Number(i.citations)||0);
    const years=items.map(i=>Number(i.year)).filter(Number.isFinite);
    const globalRank=runtime.journalIdentity?.registryRank?.(venue)||null;
-   return {venue,items,id,profile,impact,year,quartile:id?.quartile??null,abbreviation:id?.abbreviation||'',globalRank,
+   return {venue,items,id,profile,figure,impact,year,quartile:id?.quartile??null,abbreviation:id?.abbreviation||'',globalRank,
     publisher:profile?.publisher||id?.label||id?.publisher||'',issns,fields:levels.map(l=>journalPathLabel(l)),topics:profile?.topics||[],levels,
     fieldRanks:runtime.journalIdentity?.registryFieldRanks?.(venue)||[],
     hIndex:profile?.hIndex??null,works:profile?.works??null,citedness:profile?.citedness??null,isOA:!!profile?.isOA,inDoaj:!!profile?.inDoaj,apc:profile?.apc??null,
     country:profile?.country||'',homepage:profile?.homepage||'',openAlexID:profile?.openAlexID||'',
     papers:items.length,read,avgCited:cited.length?Math.round(cited.reduce((a,b)=>a+b,0)/cited.length):0,
-    span:years.length?[Math.min(...years),Math.max(...years)]:null,source:registryImpact?T('저장된 JIF 자료'):first.impactSource||''};
+    span:years.length?[Math.min(...years),Math.max(...years)]:null,source:jif?.source||''};
   }
   /* A journal the library does not hold, straight from the registry: the
      figure, quartile, abbreviation, publisher and ISSNs are all there; only
@@ -9185,16 +9207,24 @@
   class StoredJournal{
    constructor(row,items,levels){
     this.row=row;this.venue=row.title;this.items=items;this.levels=levels;
-    this.impact=row.impactFactor??null;this.year=row.year??null;this.quartile=row.quartile??null;
+    this.figure=row.impactFactor??null;this.quartile=row.quartile??null;
     this.abbreviation=row.abbreviation||'';this.globalRank=row.rank;this.publisher=row.publisher||'';
    }
+   // The journal's IF. The table that ships has none of its own: a row asks for it when it is drawn.
+   get jif(){
+    if(this.held===undefined)this.held=openTable()?runtime.journalImpact?.(this.venue,(this.row.issns||[]).join(' '))||null
+     :this.figure!=null?{value:this.figure,year:this.row.year??null,source:T('저장된 JIF 자료')}:null;
+    return this.held;
+   }
+   get impact(){return this.jif?.value??null;}
+   get year(){return this.jif?.year??null;}
+   get source(){return this.jif?.source||'';}
    get id(){return this.known===undefined?this.known=runtime.journalIdentity?.identify?.(this.venue)||null:this.known;}
    get issns(){return (this.row.issns||[]).map(x=>String(x).length===8?String(x).slice(0,4)+'-'+String(x).slice(4):String(x));}
    get fields(){return this.levels.map(l=>journalPathLabel(l));}
    get fieldRanks(){return runtime.journalIdentity?.registryFieldRanks?.(this.venue)||[];}
    get papers(){return this.items.length;}
    get read(){return this.items.filter(i=>i.status==='done').length;}
-   get source(){return T('저장된 JIF 자료');}
   }
   Object.assign(StoredJournal.prototype,{profile:null,topics:Object.freeze([]),hIndex:null,works:null,citedness:null,isOA:false,inDoaj:false,apc:null,
    country:'',homepage:'',openAlexID:'',avgCited:0,span:null,registryOnly:true});
@@ -9494,13 +9524,15 @@
    let typing=null;
    find.addEventListener('input',()=>{journalView.query=find.value;win.clearTimeout(typing);typing=win.setTimeout(()=>{typing=null;redrawJournalList();},120);});
    const sortPick=node('select',null,controls,{'aria-label':'저널 정렬'});
-   for(const [value,label] of [['if','IF 높은 순'],['name','이름순'],['papers','내 문헌 많은 순'],['quartile','저장 Q 순 (카테고리 미확인)'],['fieldrank','로컬 분야 순위 높은 순']]){const o=node('option',label,sortPick,{value});if(journalView.sort===value)o.selected=true;}
+   const open=openTable();
+   for(const [value,label] of [['if',open?'OA 2년 평균 높은 순':'IF 높은 순'],['name','이름순'],['papers','내 문헌 많은 순'],['quartile','저장 Q 순 (카테고리 미확인)'],['fieldrank','로컬 분야 순위 높은 순']]){const o=node('option',label,sortPick,{value});if(journalView.sort===value)o.selected=true;}
    sortPick.addEventListener('change',()=>{journalView.sort=sortPick.value;render();});
    const grouped=viewButton(journalView.grouped?'목록으로':'분야별로 묶기',()=>{journalView.grouped=!journalView.grouped;render();},controls,{'aria-pressed':String(journalView.grouped)});
    grouped.classList.add('sc-journal-toggle');
    const known=all.filter(j=>j.levels.length).length;
-   node('span',journalView.scope==='all'?`저장 저널 ${all.length.toLocaleString(LOC())}종 · OpenAlex 분야 있음 ${known.toLocaleString(LOC())} · 내 서재 ${all.filter(j=>j.papers).length}`:`저널 ${all.length}종 · JIF 있는 저널 ${all.filter(j=>j.impact!=null).length} · 분야 알려진 저널 ${known}`,controls,{class:'sc-muted sc-journal-count'});
-   node('p','OpenAlex 분야별 저장 JIF 비교입니다. 로컬 순위·Q는 자체 계산이며, 저장 Q는 카테고리 미확인 원본값입니다.',body,{class:'sc-muted sc-journal-source'});
+   node('span',journalView.scope==='all'?`저장 저널 ${all.length.toLocaleString(LOC())}종 · OpenAlex 분야 있음 ${known.toLocaleString(LOC())} · 내 서재 ${all.filter(j=>j.papers).length}`:open?`저널 ${all.length}종 · IF 확인된 저널 ${all.filter(j=>j.impact!=null).length} · 분야 알려진 저널 ${known}`:`저널 ${all.length}종 · JIF 있는 저널 ${all.filter(j=>j.impact!=null).length} · 분야 알려진 저널 ${known}`,controls,{class:'sc-muted sc-journal-count'});
+   node('p',open?'OpenAlex의 2년 평균 피인용을 분야별로 비교합니다. 공식 JIF와는 다른 값이며, 순위와 Q도 이 값으로 계산했습니다. IF는 공식값이나 직접 넣은 값이 있는 저널에만 나옵니다.'
+    :'OpenAlex 분야별 저장 JIF 비교입니다. 로컬 순위·Q는 자체 계산이며, 저장 Q는 카테고리 미확인 원본값입니다.',body,{class:'sc-muted sc-journal-source'});
    /* One line, three menus, large to small: 대분류 › 분야 › 세부 분야. Each
       menu lists what is under the choice to its left, largest first, with
       its count; a smaller level can be picked on its own, and the levels
@@ -9569,7 +9601,7 @@
    // A journal's place in its subject, looked up once a draw: a sort asks for it at every comparison.
    const places=new Map(),placeOf=j=>{let at=places.get(j);if(at===undefined){const best=selectedJournalRanks(j)[0];places.set(j,at=best?best.rank/best.of:9);}return at;};
    // Overall order is a local catalog position, never an official JCR category rank.
-   const order={if:(a,b)=>(a.globalRank&&b.globalRank)?a.globalRank-b.globalRank:(b.impact??-1)-(a.impact??-1)||a.venue.localeCompare(b.venue),name:(a,b)=>a.venue.localeCompare(b.venue),papers:(a,b)=>b.papers-a.papers||(b.impact??-1)-(a.impact??-1),fieldrank:(a,b)=>placeOf(a)-placeOf(b)||(b.impact??-1)-(a.impact??-1)||a.venue.localeCompare(b.venue),quartile:(a,b)=>(a.quartile??9)-(b.quartile??9)||(b.impact??-1)-(a.impact??-1)}[journalView.sort]||((a,b)=>0);
+   const order={if:(a,b)=>(a.globalRank&&b.globalRank)?a.globalRank-b.globalRank:(b.figure??-1)-(a.figure??-1)||a.venue.localeCompare(b.venue),name:(a,b)=>a.venue.localeCompare(b.venue),papers:(a,b)=>b.papers-a.papers||(b.figure??-1)-(a.figure??-1),fieldrank:(a,b)=>placeOf(a)-placeOf(b)||(b.figure??-1)-(a.figure??-1)||a.venue.localeCompare(b.venue),quartile:(a,b)=>(a.quartile??9)-(b.quartile??9)||(b.figure??-1)-(a.figure??-1)}[journalView.sort]||((a,b)=>0);
    const listArea=node('div',null,body,{class:'sc-journal-list'});
    journalView.redraw=()=>keepPlace(()=>{
    listArea.replaceChildren();
@@ -9602,8 +9634,11 @@
       papers here, fields, and the figure; the column names once at the top. */
    const table=node('table',null,listArea,{class:'sc-journal-table'});
    const thead=node('thead',null,table);const hr=node('tr',null,thead,{class:'sc-journal-head'});
-   const commonYear=shown[0].year&&shown.every(j=>String(j.year||'')===String(shown[0].year))?shown[0].year:null;
-   for(const [label,cls] of [['로컬 JIF 순번','sc-col-rank'],['저널','sc-col-name'],['저장 Q','sc-col-q'],['약어','sc-col-abbr'],['출판사','sc-col-pub'],['내 문헌','sc-col-n'],['OpenAlex 분야','sc-col-fields'],['로컬 분야 순위','sc-col-fieldrank'],[`JIF${commonYear?' '+commonYear:''}`,'sc-col-if']])node('th',label,hr,{scope:'col',class:cls});
+   // One year for the column where every figure in it has the same: a journal without a year has it in none, and one without an IF has no say in the open table.
+   const dated=open?shown.filter(j=>j.impact!=null):shown;
+   const commonYear=dated.length&&dated[0].year&&dated.every(j=>String(j.year||'')===String(dated[0].year))?dated[0].year:null;
+   // The table that ships has no abbreviations; it has the figure it ranks by, beside the IF.
+   for(const [label,cls] of [[open?'로컬 순번':'로컬 JIF 순번','sc-col-rank'],['저널','sc-col-name'],['저장 Q','sc-col-q'],...(open?[]:[['약어','sc-col-abbr']]),['출판사','sc-col-pub'],['내 문헌','sc-col-n'],['OpenAlex 분야','sc-col-fields'],['로컬 분야 순위','sc-col-fieldrank'],...(open?[['OA 2년 평균','sc-col-oa']]:[]),[`${open?'IF':'JIF'}${commonYear?' '+commonYear:''}`,'sc-col-if']])node('th',label,hr,{scope:'col',class:cls});
    const tbody=node('tbody',null,table);
    if(journalView.grouped){
     const groups=new Map();
@@ -9614,24 +9649,27 @@
     // The journals of no known field come last, however many they are.
     const sections=[...groups.values()].sort((a,b)=>(a.unknown?1:0)-(b.unknown?1:0)||b.list.length-a.list.length||a.label.localeCompare(b.label));
     for(const {label:field,list} of sections){
-     const gr=node('tr',null,tbody,{class:'sc-journal-group'});node('th',`${field} · ${list.length}종`,gr,{colspan:'9',scope:'colgroup',class:'sc-hit-group'});
+     const gr=node('tr',null,tbody,{class:'sc-journal-group'});node('th',`${field} · ${list.length}종`,gr,{scope:'colgroup',class:'sc-hit-group'});
      list.sort(order).forEach(j=>journalRow(j,tbody,j.globalRank));
     }
    }else{
     shown.forEach(j=>journalRow(j,tbody,j.globalRank));
    }
+   spanColumns(table,[...tbody.querySelectorAll('.sc-journal-group > th, .sc-journal-profile-row > td')]);
    });
    function redrawJournalList(){if(disposed||state.tab!=='journals'||!listArea.isConnected)return;journalView.redraw();}
    journalView.redraw();
    if(!String(runtime.pref?.('journalRankKey','')||'').trim()){
-    node('p','저장 Q는 원본 카테고리가 확인되지 않은 값입니다. CAS 등 추가 등급 조회는 easyScholar 키(선택)가 필요합니다.',
+    node('p',open?'CAS 등 추가 등급 조회는 easyScholar 키(선택)가 필요합니다.':'저장 Q는 원본 카테고리가 확인되지 않은 값입니다. CAS 등 추가 등급 조회는 easyScholar 키(선택)가 필요합니다.',
      body,{class:'sc-muted'});
    }
   }
+  const localComparison=()=>openTable()?'OpenAlex 분야별 2년 평균 피인용의 로컬 비교 · 공식 JCR 순위 아님':'OpenAlex 분야와 저장 JIF의 로컬 비교 · 공식 JCR 순위 아님';
   function journalRow(j,tbody,rank){
-   const open=journalView.open.has(j.venue);
+   const open=journalView.open.has(j.venue),oa=openTable();
    const tr=node('tr',null,tbody,{class:'sc-journal'+(open?' sc-journal-open':''),'data-venue':j.venue});
-   node('td',rank!=null?rank.toLocaleString(LOC()):'',tr,{class:'sc-col-rank sc-journal-rank',title:rank!=null?`저장된 목록에서 ${rank.toLocaleString(LOC())}번째 (JIF 순, 공식 JCR 순위 아님)`:'저장된 목록에 없음'});
+   node('td',rank!=null?rank.toLocaleString(LOC()):'',tr,{class:'sc-col-rank sc-journal-rank',title:rank==null?'저장된 목록에 없음'
+    :oa?`저장된 목록에서 ${rank.toLocaleString(LOC())}번째 (OpenAlex 2년 평균 피인용 순, 공식 JCR 순위 아님)`:`저장된 목록에서 ${rank.toLocaleString(LOC())}번째 (JIF 순, 공식 JCR 순위 아님)`});
    if(!j.papers)tr.classList.add('sc-journal-absent');
    // The name in the journal's own colour, as text: the colour is the mark.
    const nameCell=node('td',null,tr,{class:'sc-col-name'});
@@ -9641,7 +9679,7 @@
    if(j.id&&identity?.colours){try{const tone=identity.colours(j.id,{dark:darkScheme()});const ink=tone.ink;if(ink){title.style.color=ink;title.style.fontWeight='600';}}catch(_){}}
    const qCell=node('td',null,tr,{class:'sc-col-q'});
    if(j.quartile)node('span',`Q${j.quartile}?`,qCell,{class:'sc-quartile','data-q':String(j.quartile),title:`저장된 Q${j.quartile} · 카테고리 미확인`});
-   node('td',D(j.abbreviation||''),tr,{class:'sc-col-abbr',title:D(j.abbreviation||'')});
+   if(!oa)node('td',D(j.abbreviation||''),tr,{class:'sc-col-abbr',title:D(j.abbreviation||'')});
    node('td',D(j.publisher||''),tr,{class:'sc-col-pub',title:D(j.publisher||'')});
    node('td',j.papers?String(j.papers):'—',tr,{class:'sc-col-n'+(j.papers?'':' sc-none'),title:j.papers?`내 문헌 ${j.papers}편`:'내 서재에 없는 저널'});
    const fieldsCell=node('td',null,tr,{class:'sc-col-fields'});
@@ -9659,13 +9697,15 @@
    const rankCell=node('td',null,tr,{class:'sc-col-fieldrank'});
    const ranks=selectedJournalRanks(j),best=ranks[0]||null;
    if(!best){rankCell.textContent='—';rankCell.classList.add('sc-journal-if-none');
-    rankCell.title=T(j.impact==null?'JIF가 없으면 분야 안에서 줄을 세울 수 없습니다.':'선택한 OpenAlex 경로의 로컬 JIF 비교 순위가 없습니다.');}
+    rankCell.title=T(j.figure!=null?(oa?'선택한 OpenAlex 경로의 로컬 비교 순위가 없습니다.':'선택한 OpenAlex 경로의 로컬 JIF 비교 순위가 없습니다.')
+     :oa?'OpenAlex 2년 평균 피인용이 없으면 분야 안에서 줄을 세울 수 없습니다.':'JIF가 없으면 분야 안에서 줄을 세울 수 없습니다.');}
    else{
     const place=node('span',`${best.rank.toLocaleString(LOC())}/${best.of.toLocaleString(LOC())}`,rankCell,{class:'sc-field-rank'});
     place.dataset.q=String(best.quartile);
-    rankCell.title=T('OpenAlex 분야와 저장 JIF의 로컬 비교 · 공식 JCR 순위 아님')+'\n'+ranks.map(r=>T(`${journalPathLabel(r)||r.name} ${r.of.toLocaleString(LOC())}종 중 ${r.rank.toLocaleString(LOC())}위 · 상위 ${r.percentile}% · 로컬 Q${r.quartile}`)).join('\n');
+    rankCell.title=T(localComparison())+'\n'+ranks.map(r=>T(`${journalPathLabel(r)||r.name} ${r.of.toLocaleString(LOC())}종 중 ${r.rank.toLocaleString(LOC())}위 · 상위 ${r.percentile}% · 로컬 Q${r.quartile}`)).join('\n');
    }
-   const figure=node('td',j.impact!=null?j.impact.toFixed(1):'—',tr,{class:'sc-col-if sc-journal-if',title:j.impact!=null?`JIF ${j.impact.toFixed(1)}${j.year?' ('+j.year+')':''}${j.source?' · '+j.source:''}`:'IF 미확인'});
+   if(oa){const mean=node('td',j.figure!=null?j.figure.toFixed(1):'—',tr,{class:'sc-col-oa',title:'OpenAlex 2년 평균 피인용 (공식 JIF 아님)'});if(j.figure==null)mean.classList.add('sc-journal-if-none');}
+   const figure=node('td',j.impact!=null?j.impact.toFixed(1):'—',tr,{class:'sc-col-if sc-journal-if',title:j.impact!=null?`${oa?'IF':'JIF'} ${j.impact.toFixed(1)}${j.year?' ('+j.year+')':''}${j.source?' · '+j.source:''}`:'IF 미확인'});
    if(j.impact==null)figure.classList.add('sc-journal-if-none');
    else figure.dataset.tone=j.impact>=10?'top':j.impact>=5?'high':j.impact>=2?'mid':'low';
    // The two lookups, laid over the row's right side while the pointer is on it.
@@ -9682,7 +9722,7 @@
    if(j.items.length&&String(runtime.pref?.('journalRankKey','')||'').trim()){
     button('등급 조회',async()=>{await runtime.refreshPublicationRanks([runtime.Z.Items.get(Number(j.items[0].id))]);await load();message('저널 등급 조회를 마쳤습니다.');},actions);
    }
-   if(open){const pr=node('tr',null,tbody,{class:'sc-journal-profile-row'});const cell=node('td',null,pr,{colspan:'9'});journalProfile(j,cell);}
+   if(open){const pr=node('tr',null,tbody,{class:'sc-journal-profile-row'});const cell=node('td',null,pr);journalProfile(j,cell);}
   }
   function journalProfile(j,card){
    const box=node('div',null,card,{class:'sc-journal-profile'});
@@ -9696,7 +9736,10 @@
     if(value instanceof win.Node||typeof value==='object')dd.appendChild(value);else dd.textContent=String(T(value));
     return row;
    };
-   fact('impact','JIF',j.impact!=null?`${j.impact.toFixed(1)}${j.year?' · '+j.year:''}`:'미확인',{title:j.source||'저장된 JIF 자료',tone:j.impact==null?'':j.impact>=10?'top':j.impact>=5?'high':j.impact>=2?'mid':'low'});
+   const oa=openTable();
+   fact('impact',oa?'IF':'JIF',j.impact!=null?`${j.impact.toFixed(1)}${j.year?' · '+j.year:''}`:'미확인',{title:j.source||(oa?'IF 미확인':'저장된 JIF 자료'),tone:j.impact==null?'':j.impact>=10?'top':j.impact>=5?'high':j.impact>=2?'mid':'low'});
+   // Once: a journal OpenAlex was asked about has the figure of that day beside its number of papers, below.
+   if(oa&&j.figure!=null&&(j.citedness==null||j.works==null))fact('impact','OA 2년 평균',j.figure.toFixed(1),{title:'OpenAlex 2년 평균 피인용 (공식 JIF 아님)'});
    fact('quartile','저장 Q',j.quartile?`Q${j.quartile}?`:'미확인',{title:'카테고리 미확인 · 공식 카테고리별 사분위로 사용할 수 없습니다'});
    fact('abbreviation','약어',j.abbreviation||null,{title:'JCR 표준 약어'});
    fact('publisher','출판사',j.publisher||null);
@@ -9716,9 +9759,9 @@
     const parent=r.level==='subfield'?r.field:r.domain;
     const label=rankNames.get(r.name)>1&&parent?`${parent} › ${r.name}`:r.name;
     fact('quartile',label,`${r.rank.toLocaleString(LOC())}위 / ${r.of.toLocaleString(LOC())}종 · 상위 ${r.percentile}% · 로컬 Q${r.quartile}`,
-     {title:(journalPathLabel(r)||r.name)+'\n'+T('OpenAlex 분야와 저장 JIF의 로컬 비교 · 공식 JCR 순위 아님'),tone:r.quartile===1?'top':r.quartile===2?'high':r.quartile===3?'mid':'low'});
+     {title:(journalPathLabel(r)||r.name)+'\n'+T(localComparison()),tone:r.quartile===1?'top':r.quartile===2?'high':r.quartile===3?'mid':'low'});
    }
-   if(j.globalRank)fact('quartile','로컬 JIF 순번',`${j.globalRank.toLocaleString(LOC())}번째 / ${(runtime.journalIdentity?.registryRanked?.()||[]).length.toLocaleString(LOC())}`,{title:'저장된 목록의 JIF 순번 · 공식 JCR 카테고리 순위 아님'});
+   if(j.globalRank)fact('quartile',oa?'로컬 순번':'로컬 JIF 순번',`${j.globalRank.toLocaleString(LOC())}번째 / ${(runtime.journalIdentity?.registryRanked?.()||[]).length.toLocaleString(LOC())}`,{title:oa?'저장된 목록의 OpenAlex 2년 평균 피인용 순번 · 공식 JCR 카테고리 순위 아님':'저장된 목록의 JIF 순번 · 공식 JCR 카테고리 순위 아님'});
    fact('library','내 서재',j.papers?`${j.papers}편 · 읽음 ${j.read} · 평균 피인용 ${j.avgCited}${j.span?' · '+(j.span[0]===j.span[1]?j.span[0]:j.span[0]+'–'+j.span[1]):''}`:'없음',{title:'이 서재에서 이 저널의 문헌'});
    if(!j.profile)node('p','추가 OpenAlex 프로필은 “빈 칸 채우기”로 조회할 수 있습니다. 저장된 분류는 표와 상세에서 동일하게 표시됩니다.',box,{class:'sc-muted sc-fact-note'});
    /* When OpenAlex was last asked, and a press that asks again about this journal

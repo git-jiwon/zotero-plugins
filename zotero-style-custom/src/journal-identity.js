@@ -450,7 +450,8 @@
         if (!found.abbreviation) found.abbreviation = row.abbreviation || '';
         if (!found.publisher) found.publisher = row.publisher || '';
         if (!found.issns) found.issns = row.issns || [];
-        if (found.impactFactor == null) found.impactFactor = row.impactFactor ?? null;
+        if (found.impactFactor == null) found.impactFactor = impactOf(row);
+        if (found.citedness == null) found.citedness = citednessOf(row);
         if (found.year == null) found.year = row.year ?? null;
       }
     }
@@ -493,17 +494,24 @@
       return {family, label: info.label, hue: typeof info.hue === 'function' ? info.hue(name) : info.hue, known: true, viaPublisher: true,
         mark: abbreviate(name) || monogram(row.abbreviation || name),
         publisher: row.publisher, quartile: row.quartile, abbreviation: row.abbreviation,
-        issns: row.issns || [], impactFactor: row.impactFactor ?? null, year: row.year ?? null};
+        issns: row.issns || [], impactFactor: impactOf(row), citedness: citednessOf(row), year: row.year ?? null};
     }
     return {family: 'other', label: '', hue: derivedHue(name), mark: abbreviate(name) || monogram(name), known: false,
       publisher: row ? row.publisher : '', quartile: row ? row.quartile : null, abbreviation: row ? row.abbreviation : '',
-      issns: row ? (row.issns || []) : [], impactFactor: row ? (row.impactFactor ?? null) : null, year: row ? (row.year ?? null) : null};
+      issns: row ? (row.issns || []) : [], impactFactor: row ? impactOf(row) : null, citedness: row ? citednessOf(row) : null, year: row ? (row.year ?? null) : null};
   }
 
   /* The registry: one row per JCR journal, loaded once, looked up by the same
      flattened title the rules use and by ISSN. Absent under test or before the
      data file loads, every lookup simply misses and the old behaviour stands. */
   let REGISTRY = null, REGISTRY_REVISION = 0;
+  /* What the figure of a row is. The registry that ships is OpenAlex's, and says so on every row (metric): its figure is
+     the two-year mean citedness, which is not an impact factor and is not given out as one. A reader's own registry, from
+     the JCR, has the impact factor and no such mark. */
+  const impactOf = row => row.metric ? null : row.impactFactor ?? null;
+  const citednessOf = row => row.metric ? row.impactFactor ?? null : null;
+  // The same for the whole registry, which ranks its journals by that figure: 'citedness' or 'impact'.
+  const registryFigure = () => REGISTRY?.figure || 'impact';
   function loadRegistry(payload) { for (const work = registrySteps(payload);;) { const step = work.next(); if (step.done) return step.value; } }
   /* The registry's tables, some rows at a time (a generator): ninety thousand rows are read at Zotero's start, which goes
      on between two steps. Lookups answer from the registry before until the last step. */
@@ -524,7 +532,8 @@
       return path;
     };
     const rows = [...new Set(list)], keys = [];
-    const registry = {byExactTitle: new Map(), byTitle: new Map(), byIssn: new Map(), keys, rows, size: list.length, subjects: names};
+    const registry = {byExactTitle: new Map(), byTitle: new Map(), byIssn: new Map(), keys, rows, size: list.length, subjects: names,
+      figure: rows.length && rows[0].metric ? 'citedness' : 'impact'};
     const titleCounts = new Map(), usedKeys = new Set(), STRIDE = 100;
     // A row's flattened title is asked for three times; it is worked out once.
     for (const row of rows) {
@@ -565,8 +574,8 @@
   // The registry's own name for a journal, by whatever spelling it was asked: two spellings with one key are one journal.
   function registryKey(title) { const row = registryLookup(title); return row ? rowKeys().get(row) || null : null; }
   const atOnce = work => { for (;;) { const step = work.next(); if (step.done) return step.value; } };
-  /* The whole registry in one order -- JIF descending, ties by name -- with
-     each row's place in it. The user wants to see where a journal stands
+  /* The whole registry in one order -- by its figure (registryFigure),
+     highest first, ties by name -- with each row's place in it. The user wants to see where a journal stands
      among all of them, and which journals they do not hold at all, not only
      the 255 in the library. Built once on first use. */
   function registryRanked() {
@@ -629,9 +638,10 @@
     }
     return null;
   }
-  /* Local JIF comparisons inside the bundled OpenAlex subject paths. These
-     are not official JCR category ranks. Identical displayed JIFs receive a
-     shared competition rank; missing JIFs do not enter the comparison.
+  /* Local comparisons of the registry's figure (registryFigure) inside the
+     bundled OpenAlex subject paths. These are not official JCR category ranks.
+     Figures that read the same receive a shared competition rank; a journal
+     without one does not enter the comparison.
      Worked out for every journal at once, some rows at a time; what is kept
      is each journal's groups and its place in them, and the full answer is
      written out for the journal asked about. */
@@ -855,7 +865,7 @@
       : {...badge, ink, fill: hsl(h, sat, 93), edge: hsl(h, Math.round(sat * 0.85), 84)};
   }
 
-  const api = {registryFieldRanks, registryKey, registryRanksReady, rankSteps, storedLevels, registryLevels, resolveLevels, registryRevision, identify, colours, monogram, abbreviate, derivedHue, natureHue, hexToHsl, hslToHex, contrast, readable, inkOn, badgeInkFor, BADGE_FONT_PX, MIN_CONTRAST, DARK_BG, tonesFor, familyForPublisher, familyInfo, PUBLISHER_FAMILY, loadRegistry, registrySteps, registryLookup, registryByIssn, registryRanked, registryRank, _registrySize: () => (REGISTRY ? REGISTRY.size : 0), FAMILIES, NATURE_TITLES, ABBREVIATIONS, JOURNAL_HUES, JOURNAL_COLOURS, _cacheSize: () => seen.size};
+  const api = {registryFieldRanks, registryFigure, registryKey, registryRanksReady, rankSteps, storedLevels, registryLevels, resolveLevels, registryRevision, identify, colours, monogram, abbreviate, derivedHue, natureHue, hexToHsl, hslToHex, contrast, readable, inkOn, badgeInkFor, BADGE_FONT_PX, MIN_CONTRAST, DARK_BG, tonesFor, familyForPublisher, familyInfo, PUBLISHER_FAMILY, loadRegistry, registrySteps, registryLookup, registryByIssn, registryRanked, registryRank, _registrySize: () => (REGISTRY ? REGISTRY.size : 0), FAMILIES, NATURE_TITLES, ABBREVIATIONS, JOURNAL_HUES, JOURNAL_COLOURS, _cacheSize: () => seen.size};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.CustomStyleJournalIdentity = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -46,8 +46,9 @@
     const {dir, tables} = runtime.journalFigureLayers();
     if (!tables.length) throw new Error('the runtime records no journal tables');
     const catalog = Array.isArray(runtime.catalog) ? runtime.catalog : [];
+    // An impact factor: OpenAlex's means stand in the shipped table too, marked by their metric, and never in that column.
     const highest = catalog.reduce((best, row) =>
-      Number.isFinite(row && row.impactFactor) && (!best || row.impactFactor > best.impactFactor) ? row : best, null);
+      Number.isFinite(row && row.impactFactor) && !row.metric && (!best || row.impactFactor > best.impactFactor) ? row : best, null);
     const said = [];
     for (const table of tables) {
       if (!table.layer) { said.push(`${table.file}: 읽지 않음`); continue; }
