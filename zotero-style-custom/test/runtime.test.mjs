@@ -6343,8 +6343,8 @@ test('a narrow status, date or citation column leaves out the word, the time or 
   assert.deepEqual(parts('ext-added'), ['stamp', 87, 127]);
   // The number (3.4 em), or the number and its bar.
   assert.deepEqual(parts('ext-citations'), ['citations', 62, 81]);
-  // An IF figure to two places, "8.8" (or "13" for 12.8), and all of it, "88.8".
-  assert.deepEqual(parts('ext-if'), ['figure', 38, 45]);
+  // An IF figure to two places, "~8.8" (or "~13" for 12.8), and all of it, "~88.8".
+  assert.deepEqual(parts('ext-if'), ['figure', 45, 52]);
   // Any other column has nothing to leave out, and neither has "3시간 전".
   assert.equal(parts('title'), null);
   Z.Prefs.set('extensions.style-custom.dateDisplay', 'relative', true);
@@ -6964,6 +6964,27 @@ test('a narrow IF column shows "13" for 12.8, never "12.€"; the cell\'s text i
   assert.equal(plugin.compactWidths(window, state, tree, {dataKey: 'ext-if'}).measure, true, 'a fit still measures the rows');
 });
 
+test('the room at the sides of an IF figure goes before any of the figure, so "~5.7" stands whole in a column of 31', async () => {
+  const {document, window} = await narrowList();
+  const {plugin} = fixture();
+  plugin.applyLocale();
+  plugin.featureColumns = new Map([['if', 'ext-if'], ['citations', 'ext-citations']]);
+  const tree = {props: {id: 'tbl'}}, state = {listeners: []};
+  const visible = [{dataKey: 'title', primary: true}, {dataKey: 'ext-if'}, {dataKey: 'ext-citations'}];
+  const at = width => {
+    const tight = plugin.tightColumns(window, state, tree, visible, new Map(Object.entries({title: 300, 'ext-if': width, 'ext-citations': 30})));
+    const side = /\.virtualized-table-body \.cell\.ext-if\{padding-inline:(\d+)px!important\}/.exec(document.getElementById('style-custom-columns').textContent);
+    return [tight.includes('ext-if') ? 'short' : 'whole', side ? Number(side[1]) : 8];
+  };
+  // "~88.8" is 35 here and "~8.8" (or "~13") 28; Zotero leaves 8 at each side.
+  assert.deepEqual([60, 51, 50, 44, 39].map(at), [['whole', 8], ['whole', 8], ['whole', 7], ['whole', 4], ['whole', 2]], 'every figure whole');
+  assert.deepEqual([38, 36, 32, 31, 20].map(at), [['short', 5], ['short', 4], ['short', 2], ['short', 2], ['short', 2]], '"~13" for 12.8, and "~5.7" as it is');
+  for (const [width, room] of [[50, 35], [44, 35], [39, 35], [38, 28], [36, 28], [32, 28]]) assert.ok(width - 2 * at(width)[1] >= room, `${width}: the figure has its ${room}`);
+  assert.doesNotMatch(document.getElementById('style-custom-columns').textContent, /ext-citations\{padding-inline/, 'the column of figures only');
+  // The room comes back with the width.
+  assert.deepEqual(at(60), ['whole', 8]);
+});
+
 test('a fit measures a narrow column\'s rows by what they hold, the part it hides included', async t => {
   const {parseHTML} = await import('linkedom');
   const {document, window} = parseHTML(`<html><head></head><body><div id="tbl" class="virtualized-table">
@@ -6974,25 +6995,31 @@ test('a fit measures a narrow column\'s rows by what they hold, the part it hide
   plugin.featureColumns = new Map([['if', 'ext-if']]);
   const columns = [{dataKey: 'title', minWidth: 50, primary: true}, {dataKey: 'ext-if', minWidth: 14}, {dataKey: 'venue', minWidth: 20}];
   const given = {title: 300, 'ext-if': 30, venue: 120};
-  const tree = {props: {id: 'tbl'}, _getVisibleColumns: () => columns, _columns: {onResize: widths => { Object.assign(given, widths); }}};
+  let drawn = 0;
+  const tree = {props: {id: 'tbl'}, _getVisibleColumns: () => columns, _columns: {onResize: widths => { Object.assign(given, widths); drawn++; }}};
   window.ZoteroPane = {itemsView: {tree}};
   window.CSS = {escape: s => s};
   plugin.storedWidths = () => new Map(Object.entries(given));
   const createElementNS = document.createElementNS.bind(document);
   document.createElementNS = (ns, tag) => tag === 'canvas' ? {getContext: () => ({font: '', measureText: text => ({width: String(text).length * 7})})} : createElementNS(ns, tag);
   const base = {font: '13px sans-serif', fontSize: '13px', fontFamily: 'sans-serif', overflow: 'visible', marginLeft: '0px', marginRight: '0px', paddingLeft: '0px', paddingRight: '0px'};
-  // The narrow column hides "12.8" (the browser's own display:none) and shows "13" in its place.
-  window.getComputedStyle = el => el.classList?.contains('sc-drop') ? {...base, display: 'none'} : base;
+  // The narrow column hides "12.8" (the browser's own display:none) and shows "13" in its place. A row's cell has Zotero's 8 at each side, or what a narrow figure leaves of it.
+  const side = () => (/\.cell\.ext-if\{padding-inline:(\d+)px/.exec(document.getElementById('style-custom-columns')?.textContent || '')?.[1] ?? 8) + 'px';
+  window.getComputedStyle = el => el.classList?.contains('sc-drop') ? {...base, display: 'none'} : el.matches?.('.virtualized-table-body .cell') ? {...base, paddingLeft: side(), paddingRight: side()} : base;
   for (const key of Object.keys(given)) document.querySelector(`.virtualized-table-header .cell.${key}`).getBoundingClientRect = () => ({width: given[key]});
   document.querySelector('.virtualized-table-body .figure').getBoundingClientRect = () => ({width: 14, left: 0});
   Object.defineProperty(document.querySelector('.virtualized-table-body'), 'clientWidth', {value: 900, configurable: true});
   const state = {listeners: []};
   plugin.windows.set(window, state);
   plugin.attachColumnFit(window, state);
+  plugin.tightColumns(window, state, tree, columns, new Map(Object.entries(given)));
+  assert.deepEqual([state.columnLayout.tight, state.columnLayout.close, side()], [['ext-if'], {'ext-if': 2}, '2px']);
   document.querySelector('.resizer.venue').dispatchEvent(new window.Event('dblclick', {bubbles: true}));
-  // "12.8" is 28, and the cell's padding 16: the column opens to the whole figure, not to the "13" on screen.
-  assert.equal(given['ext-if'], 44);
-  assert.deepEqual(state.columnLayout.tight, [], 'and shows it');
+  // "12.8" is 28, its cell's padding 16, and a fit leaves 16 more: the column opens to the whole figure, not to the "13" on screen,
+  // and in one step, though the cells had 2 at each side when they were measured.
+  assert.equal(given['ext-if'], 60);
+  assert.equal(drawn, 1);
+  assert.deepEqual([state.columnLayout.tight, state.columnLayout.close, side()], [[], {}, '8px'], 'and shows it');
   state.rollCleanup?.();
 });
 

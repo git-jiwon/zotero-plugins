@@ -3512,6 +3512,24 @@ test('with the table that ships, the journals tab names OpenAlex\'s mean for wha
  f.bench.destroy();
 });
 
+test('a journal without a figure is in the list of all journals with the reader\'s papers beside it, and without a place',async()=>{
+ const f=fixture(),row=(title,rank,impactFactor,issn)=>({title,rank,key:title.toLowerCase(),issns:[issn],abbreviation:'',impactFactor,year:null,quartile:null,publisher:'House',metric:'openalex-2yr-mean-citedness'});
+ const registry=[row('Science',1,20.04,'0036-8075'),row('Cell',2,17.5,'0092-8674'),row('Nature',null,null,'0028-0836'),row('Old Letters',null,null,'1111-2222')],of=title=>registry.find(x=>x.title===title);
+ const state=f.runtime.state;f.runtime.state=ref=>({...state(ref),impactFactor:null});f.runtime.journalImpact=()=>null;
+ f.runtime.journalIdentity={identify:venue=>of(venue)?{quartile:null,abbreviation:'',issns:of(venue).issns,impactFactor:null,citedness:of(venue).impactFactor,year:null,publisher:'House'}:null,
+  registryFigure:()=>'citedness',registryRanked:()=>registry,registryRank:title=>of(title)?.rank||null,registryKey:title=>of(title)?.key||null};
+ await f.bench.show('journals');
+ const rows=()=>[...f.body().querySelectorAll('tr.sc-journal')].map(r=>[r.dataset.venue,...['rank','n','oa'].map(c=>r.querySelector('.sc-col-'+c).textContent)]);
+ await f.click('저장 저널 4');
+ assert.deepEqual(rows(),[['Science','1','1','20.0'],['Cell','2','—','17.5'],['Nature','','1','—'],['Old Letters','','—','—']]);
+ for(const venue of ['Nature','Old Letters'])assert.equal(f.body().querySelector(`tr[data-venue="${venue}"] .sc-col-rank`).title,'저장된 목록에 값이 없어 순번이 없음');
+ // The places are counted among the journals that have one.
+ await f.click('Science');
+ const facts=Object.fromEntries([...f.body().querySelectorAll('.sc-fact')].map(r=>[r.querySelector('dt').textContent,r.querySelector('dd').textContent]));
+ assert.equal(facts['로컬 순번'],'1번째 / 2');
+ f.bench.destroy();
+});
+
 test('with the table that ships, an IF of the reader\'s own on a paper is its journal\'s too, and an official one comes before it',async()=>{
  const f=fixture(),state=f.runtime.state;
  f.runtime.state=ref=>({...state(ref),impactFactor:44.7,impactYear:null,impactSource:'Extra: if',impactSuccessor:''});
@@ -3535,6 +3553,20 @@ test('with the table that ships, an IF of the reader\'s own on a paper is its jo
  await g.bench.show('matrix');await g.click('CSV 복사');
  assert.match(g.calls.filter(c=>c[0]==='copy').at(-1)[1],/"~4\.3"/);
  g.bench.destroy();
+});
+
+test('a paper whose journal has no known impact factor shows OpenAlex\'s mean, marked, on its card, in the comparison and in the CSV',async()=>{
+ const f=fixture(),state=f.runtime.state;
+ // Kept with more digits than are shown.
+ f.runtime.state=ref=>ref.id===1?{...state(ref),impactFactor:null,impactEstimate:{value:17.234,name:'Science',checkedAt:'2026-12-16'}}:{...state(ref),impactFactor:null,impactEstimate:null};
+ await f.bench.show('explore');
+ const cards=[...f.body().querySelectorAll('.sc-paper-card [data-metric=impact]')];
+ assert.deepEqual(cards.map(card=>card.querySelector('.sc-metric-value')?.textContent),['~17.2','—']);
+ assert.equal(cards[0].title,'OpenAlex 2년 평균 피인용 (공식 JIF 아님)');
+ assert.equal(cards[0].dataset.empty,undefined);assert.equal(cards[1].dataset.empty,'true');
+ await f.bench.show('matrix');await f.click('CSV 복사');
+ assert.match(f.calls.filter(c=>c[0]==='copy').at(-1)[1],/"~17\.2"/);
+ f.bench.destroy();
 });
 
 test('a journal whose name the registry does not have is ranked by the mean its paper\'s ISSN finds, and that mean is among its facts',async()=>{
@@ -3584,17 +3616,19 @@ test('an open journal and the heading of a field are as wide as the columns that
  f.bench.destroy();
 });
 
-test('an inbox row has an IF only where the journal\'s impact factor is known, never OpenAlex\'s mean under that name',async()=>{
+test('an inbox row has the journal\'s impact factor, OpenAlex\'s mean with a "~" where none is known, and nothing where there is neither',async()=>{
  const f=fixture();
  f.runtime.journalIdentity={identify:v=>/^(Nature|Mean Journal)$/.test(v)?{impactFactor:null,citedness:7.5,year:null}:null,registryFigure:()=>'citedness',colours:()=>({fill:'#eef',ink:'#335',edge:'#99a'})};
- f.runtime.journalImpact=title=>title==='Nature'?{value:56.1,year:2025,source:'https://www.nature.com/metrics'}:null;
+ f.runtime.journalImpact=(title,issn,{estimate}={})=>title==='Nature'?{value:56.1,year:2025,source:'https://www.nature.com/metrics'}
+  :title==='Mean Journal'&&estimate?{value:7.52,year:null,source:'https://openalex.org/S1',estimate:true}:null;
  const news=[['W1','Nature'],['W2','Mean Journal'],['W3','Unknown Journal']].map(([id,venue],i)=>({id,title:'Paper '+id,venue,date:'2026-09-0'+(9-i),type:'article',people:['Ada'],citations:1,doi:'10.1/'+id}));
  const rows=[{id:'A1',name:'Ada',seen:[],news}];
  f.runtime.watchedAuthors=()=>rows;f.runtime.watchedAuthorsByNews=()=>rows;
  await f.bench.show('authors');
- const said=[...f.body().querySelectorAll('.sc-author-inbox-row')].map(row=>[row.querySelector('.sc-paper-venue').textContent,(row.textContent.match(/IF [\d.]+/)||[''])[0]]);
- assert.deepEqual(said,[['Nature','IF 56.1'],['Mean Journal',''],['Unknown Journal','']]);
- assert.match([...f.body().querySelectorAll('.sc-inbox-fact')].find(x=>/^IF/.test(x.textContent)).title,/2025/);
+ const said=[...f.body().querySelectorAll('.sc-author-inbox-row')].map(row=>[row.querySelector('.sc-paper-venue').textContent,(row.textContent.match(/IF ~?[\d.]+/)||[''])[0]]);
+ assert.deepEqual(said,[['Nature','IF 56.1'],['Mean Journal','IF ~7.5'],['Unknown Journal','']]);
+ const facts=[...f.body().querySelectorAll('.sc-inbox-fact')].filter(x=>/^IF/.test(x.textContent));
+ assert.match(facts[0].title,/2025/);assert.equal(facts[1].title,'OpenAlex 2년 평균 피인용 (공식 JIF 아님)');
  f.bench.destroy();
 });
 
@@ -5161,6 +5195,10 @@ test('보유 문헌 요약의 IF·인용 중앙값은 그 기준으로 정렬하
  f.runtime.state=ref=>({citations:3,impactFactor:ref.id===1?8:4,impactSuccessor:ref.id===1?'':'Its Successor'});
  await f.bench.load();await f.bench.show('explore');
  assert.match(ifFact().textContent,/8\.0/);assert.equal(ifFact().title.split(/[·\n]/)[0].trim(),`1/${f.papers.length}편 기준`);
+ // OpenAlex's means are what most rows show: they are counted in, and the median has their mark and says how many of them there are.
+ f.runtime.state=ref=>({citations:3,impactFactor:ref.id===1?8:null,impactEstimate:ref.id===2?{value:6.04}:null});
+ await f.bench.load();await f.bench.show('explore');
+ assert.match(ifFact().textContent,/~7\.0/);assert.deepEqual(ifFact().title.split(' · ').slice(0,2),[`2/${f.papers.length}편 기준`,'그중 1편은 OpenAlex 2년 평균']);
  f.bench.destroy();
 });
 

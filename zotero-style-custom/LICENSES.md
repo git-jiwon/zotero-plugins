@@ -131,13 +131,15 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 The taxonomy of 26 fields and 252 subfields, and the names, ISSNs, subject
 paths and two-year mean citedness of 89,510 journals, built from the OpenAlex
 `sources`, `subfields`, `fields` and `domains` endpoints by
-`scripts/build-open-catalog.mjs`.
+`scripts/build-open-catalog.mjs`. For some journals the figure is OpenAlex's
+later one: `corrected` in the catalogue and the registry says when and why.
 
 OpenAlex data is released into the public domain under CC0 1.0
 (https://creativecommons.org/publicdomain/zero/1.0/), so it may be
 redistributed here. The two-year mean citedness follows the same formula as
 the Journal Impact Factor over OpenAlex's open citation graph, but it is a
-different figure and is never presented as a JIF.
+different figure. The plugin names it as OpenAlex's, and where the IF column has
+it, for a journal whose impact factor is not known, it is grey and marked "~".
 
 A hundred impact factors come instead from the publishers' own metrics pages,
 each record naming the page it was read from and the date it was checked.

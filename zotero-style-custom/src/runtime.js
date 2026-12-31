@@ -633,8 +633,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     if(kind==='date'){const D=typeof win.Date==='function'?win.Date:Date;for(const hour of [10,22]){try{sample.push(new D(2028,11,28,hour,58,58).toLocaleString());}catch(_){}}}
     const shape=kind==='time'?this.readTimeShape():null;
     if(kind==='time'&&!shape)return null;
-    const tilde=kind==='figure'&&this.ownColumnKey(column)==='oaCitedness'?'~':'';
-    const signature=[kind,size,family,words.join('/'),sample.join('/'),shape?shape.full:'',tilde].join('|');
+    const signature=[kind,size,family,words.join('/'),sample.join('/'),shape?shape.full:''].join('|');
     const cache=state.compactCache||(state.compactCache=new Map()),known=cache.get(column.dataKey);
     if(known&&known.signature===signature)return known;
     let ctx=null;
@@ -653,8 +652,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       const day=text('8888-88-88');
       compact=day+PAD;full=day+GAP+text('88:88')+PAD;tiny=text('88-88')+PAD;
     }else if(kind==='figure'){
-      // paintJournal's figure, in its heaviest weight: "88.8", or "13" where it is ten or more.
-      compact=text(tilde+'8.8',640)+PAD;full=text(tilde+'88.8',640)+PAD;
+      // paintJournal's figure, in its heaviest weight and with the "~" of a mean: "~88.8", or "~13" where it is ten or more.
+      compact=text('~8.8',640)+PAD;full=text('~88.8',640)+PAD;
     }else if(kind==='time'){
       compact=text(shape.keep,shape.weight)+PAD;full=text(shape.full,shape.weight)+PAD;
     }else if(kind==='institution'){
@@ -671,6 +670,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     if(tiny)found.tiny=Math.ceil(tiny)+1;
     // Narrow below `full`, but a fit measures the rows, as it did before these kinds had a narrow form.
     if(kind==='figure'||kind==='time'||kind==='institution')found.measure=true;
+    // The room beside a figure goes before any of it does: the cell's padding, but for two pixels at each side (tightColumns).
+    if(kind==='figure')found.room=PAD-4;
     cache.set(column.dataKey,found);
     return found;
   }
@@ -945,7 +946,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       ["lastRead","마지막 읽음","130"],["tagCount","태그 수","70"],
       ["translatedTitle","번역 제목","220"],["summary","요약","220"],
       ["annotationCount","주석 수","90"],["noteCount","노트 수","70"],["venue","출판물","170"],
-      // A different scale from the JIF beside it, so a column of its own, hidden until asked for.
+      // OpenAlex's mean of every journal, where the IF column has it only for want of an impact factor: a different scale, so a column of its own, hidden until asked for.
       ["oaCitedness","OA 2년 평균 피인용","110"],
       ["signals","신호","160"],["affiliation","소속","210"],
       // The same facts as Affiliation, one to a column, so each can be sorted and
@@ -1038,7 +1039,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     }
     return changed;
   }
-  metrics(item) {
+  // journal: what the table has for the paper's journal, from a caller that has looked it up.
+  metrics(item, journal = this.journals.lookupDetail ? this.journals.lookupDetail(item) : {record: this.journals.lookup(item), successor: null}) {
     const old = this.entry(item);
     const liveAPI = this.Z.ZoteroStyle?.api;
     const userLibrary = item.libraryID === this.Z.Libraries.userLibraryID;
@@ -1072,26 +1074,26 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     if (live.citations === null && legacyCitation.citations !== null) Object.assign(live, legacyCitation);
     if (number(live.citations)) { merged.citations = live.citations; merged.citationSource = live.citationSource; merged.citationCheckedAt = null; }
     else if (!number(merged.citations)) { merged.citations = null; merged.citationSource = null; }
-    /* Only an impact factor goes in the IF column: the table's, else the
-       reader's own (typed into Extra, easyScholar's answer, or what the older
-       plugin had, whose store may be gone by now), else none. OpenAlex's mean
-       of the same journal (detail.estimate) has a column of its own.
+    /* Only an impact factor is kept as one: the table's, else the reader's
+       own (typed into Extra, easyScholar's answer, or what the older plugin
+       had, whose store may be gone by now), else none. OpenAlex's mean of the
+       same journal (journal.estimate) is shown for it, with a mark, and is not
+       stored: see impactEstimate.
        A renamed journal's figure belongs to the successor. For a paper from
        before the rename there is none (a 1976 J Gen Microbiol paper was showing
        Microbiology's 4.3), from easyScholar or the older plugin either; after it,
        the figure stays but is marked as the successor's. An IF typed into Extra
        is the reader's own and stays. */
-    const detail = this.journals.lookupDetail ? this.journals.lookupDetail(item) : {record: this.journals.lookup(item), successor: null};
     const impactKey = this.journalTools.name(item.getField("publicationTitle")) + "|" + String(item.getField("ISSN") || "") + "|c2";
     const older = cached.impactKey === impactKey && cached.impactSource === 'Style journal cache: sciif' ? cached : null;
     const typed = /^Extra: /.test(live.impactSource || '') ? live : null;
-    const journal = detail.record, given = (detail.predates ? [typed] : [live, older]).find(from => from && number(from.impactFactor));
-    merged.impactFactor = journal ? journal.impactFactor : given ? given.impactFactor : null;
-    merged.impactYear = journal ? journal.year : null;
-    merged.impactSource = journal ? `${journal.title} · JIF ${journal.year ?? this.t("연도 미표기")} · ${journal.sourceURL} · checked ${journal.checkedAt}` : given ? given.impactSource : null;
+    const record = journal.record, given = (journal.predates ? [typed] : [live, older]).find(from => from && number(from.impactFactor));
+    merged.impactFactor = record ? record.impactFactor : given ? given.impactFactor : null;
+    merged.impactYear = record ? record.year : null;
+    merged.impactSource = record ? `${record.title} · JIF ${record.year ?? this.t("연도 미표기")} · ${record.sourceURL} · checked ${record.checkedAt}` : given ? given.impactSource : null;
     // easyScholar's answer and the older plugin's figure are kept by the name the journal has now, so they are the successor's as well.
-    const successor = detail.successor?.to || '', kept = title => this.journalTools.name(title);
-    merged.impactSuccessor = successor && (journal || given && given !== typed && kept(item.getField("publicationTitle")) === kept(successor)) ? successor : '';
+    const successor = journal.successor?.to || '', kept = title => this.journalTools.name(title);
+    merged.impactSuccessor = successor && (record || given && given !== typed && kept(item.getField("publicationTitle")) === kept(successor)) ? successor : '';
     merged.impactKey = impactKey;
     const lookup=old.citationLookup;
     if (lookup?.status === "ok" && lookup.identity === citationKey && Number.isSafeInteger(lookup.count) && lookup.count >= 0) {
@@ -1193,18 +1195,20 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   }
 
   computeState(item) {
-    const metrics = this.metrics(item);
+    const journal = this.journals.lookupDetail?.(item), metrics = this.metrics(item, journal);
     const tags = item.getTags(), counted = this.pref("autoStatus", true)&&this.featureEnabled("readStatus") ? metrics.seconds : 0;
     const state = this.model.readState(tags, item.getField("extra"), counted);
     let statusReason = this.model.statusReason?.(tags, counted) || '';
     if (this.entry(item).unreadOverride && state.status !== "done") { state.status = "unread"; statusReason = 'tag-unread'; }
-    return { ...metrics, ...state, statusReason,lastRead:this.entry(item).lastRead||'',dateAdded:String(item.getField('dateAdded')||''),dateModified:String(item.getField('dateModified')||'') };
+    // Beside the stored figures, not among them: metrics() keeps impact factors only.
+    const impactEstimate = metrics.impactFactor == null ? this.impactEstimate(item, journal) : null;
+    return { ...metrics, ...state, impactEstimate, statusReason,lastRead:this.entry(item).lastRead||'',dateAdded:String(item.getField('dateAdded')||''),dateModified:String(item.getField('dateModified')||'') };
   }
   value(key, item) {
     try {
       /* A sort key, not the figure: see sortKey. The cell draws the figure
-         from displayValue. The IF column is Clarivate's JIF alone; OpenAlex's
-         two-year citedness, a different scale, has its own column. */
+         from displayValue. The IF column goes by the figure it shows, the
+         journal's impact factor or OpenAlex's mean in its place. */
       if (key === "citations" && this.state(item).citationLegacy) return this.sortKey("");
       if (key === "if" || key === "oaCitedness" || key === "citations") return this.sortKey(this.displayValue(key, item));
       if (key === "journalMark") return this.journalAbbreviationOf(item);
@@ -1944,15 +1948,12 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     else if (typeof value === "string" && /^[012]\|/.test(value)) value = "";
     if (value === "") {
       if (key === "if" && this.isRegular(item)) {
-        // Most journals publish no impact factor that may be shipped: the cell stays
-        // blank. OpenAlex's two-year mean citedness is a different figure, so it is
-        // not drawn here; the tooltip says which column has it.
-        const estimate = this.journalCitedness(item), {predates, successor} = this.journals.lookupDetail?.(item) || {};
+        // Neither an impact factor nor a mean of OpenAlex's: the cell stays blank and its tooltip says why.
+        const {predates, successor} = this.journals.lookupDetail?.(item) || {};
         this.paintJournal(cell, item, doc, P, {figure: null, estimate: false});
         cell.style.color = P.faint;
         if (predates && successor) { cell.title = this.t("이 논문이 나온 뒤 저널 이름이 바뀌었습니다(지금 {0}). 지금 저널의 IF는 넣지 않습니다.").replace('{0}', successor.to); return cell; }
-        if (estimate) { cell.title = this.t("공식 JIF 미확인. OpenAlex 값은 ‘OA 2년 평균 피인용’ 열에서 확인할 수 있습니다."); return cell; }
-        cell.title = this.t(item.getField("publicationTitle") ? "이 저널의 공식 IF를 아직 확인하지 못했습니다. 저널명과 ISSN을 확인하세요." : "저널 정보가 없습니다. 프리프린트·책·데이터셋에는 저널 IF가 적용되지 않을 수 있습니다.");
+        cell.title = this.t(item.getField("publicationTitle") ? "이 저널은 공식 IF도, 쓸 만한 OpenAlex 값도 찾지 못했습니다. 저널명과 ISSN을 확인하세요." : "저널 정보가 없습니다. 프리프린트·책·데이터셋에는 저널 IF가 적용되지 않을 수 있습니다.");
       }
       if (key === "citations" && this.isRegular(item)) {
         const state=this.entry(item), id=this.citationTools.identity(this.citationRecord(item));
@@ -2259,7 +2260,10 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       cell.title = mark?.title || "";
       return cell;
     } else if (key === "if") {
-      this.paintJournal(cell, item, doc, P, {figure: label, estimate: false, successor: this.isRegular(item) ? this.state(item).impactSuccessor || '' : ''});
+      const paper = this.isRegular(item) ? this.state(item) : {}, estimate = paper.impactFactor == null ? paper.impactEstimate : null;
+      this.paintJournal(cell, item, doc, P, {figure: label, estimate: !!estimate, name: estimate?.name, successor: paper.impactSuccessor || ''});
+      if (estimate) cell.title = cell.title.split('\n')[0] + (estimate.checkedAt ? ` · checked ${String(estimate.checkedAt).slice(0, 10)}` : '') + '\n'
+        + this.t("공식 IF를 찾지 못해 OpenAlex 값으로 채웠습니다. 대개 비슷하지만, 뉴스·논평이나 학회 초록을 많이 싣는 저널(Nature, Science, Lancet 등)은 공식 IF보다 많이 낮게 나옵니다.");
     } else if (key === "oaCitedness") {
       const estimate = this.isRegular(item) ? this.journalCitedness(item) : null;
       this.paintJournal(cell, item, doc, P, {figure: label, estimate: true, name: estimate?.name});
@@ -2313,7 +2317,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       const source = metrics[key === "if" ? "impactSource" : "citationSource"] || this.t("저장된 메타데이터");
       // The citation count in full, grouped, where the cell shows it in thousands.
       const whole = key === "citations" && Number(label) >= 1000 ? Number(label).toLocaleString("en-US") : label;
-      if (key === "if" && cell.title) cell.title += ` · ${source}`; else cell.title = `${whole} · ${source}`;
+      // OpenAlex's mean has said above where it is from.
+      if (key === "if" && cell.title) cell.title += metrics.impactFactor == null && metrics.impactEstimate ? '' : ` · ${source}`; else cell.title = `${whole} · ${source}`;
       if (key === "citations" && metrics.citationCheckedAt) cell.title += ` · ${metrics.citationCheckedAt}`;
       if (key === "citations" && metrics.citationLegacy) cell.title += "\n" + this.t("옛 캐시의 값으로 날짜와 출처를 알 수 없습니다(legacy · unverified). 정렬과 합계에는 넣지 않습니다. 우클릭 → 인용 수 새로고침으로 제목·연도·1저자가 정확히 일치하는 논문을 찾아 바꿉니다.");
       if (key === "citations" && this.entry(item).citationAttempt?.status === "error") cell.title += " · " + this.t("최근 조회 실패, 마지막 확인값 유지");
@@ -2375,8 +2380,9 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     return {mark: color, ink};
   }
   publicationTags(item) {
-    const result=[];const metrics=this.metrics(item);
+    const result=[],known=this.journals.lookupDetail?.(item),metrics=this.metrics(item,known);
     if(metrics.impactFactor!==null)result.push(`IF ${metrics.impactSuccessor?'~':''}${metrics.impactFactor}${metrics.impactYear?' ('+metrics.impactYear+')':''}`);
+    else{const estimate=this.impactEstimate(item,known);if(estimate)result.push(`IF ~${estimate.value.toFixed(1)}`);}
     const journal=String(item.getField('publicationTitle')||''),rank=this.cache.journalRanks?.[this.journalTools.name(journal)]?.rank||this.legacy?.[journal]?.rank;
     const allowed=['sci','ssci','utd24','ajg','sciBase','pku','JCR','JCI','CiteScore','中科院'];
     if(rank&&typeof rank==='object')for(const key of allowed)if(['string','number'].includes(typeof rank[key])&&String(rank[key]).trim())result.push(key+': '+rank[key]);
@@ -3585,8 +3591,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
 
   journalProfileFields(source) {
     return {
-      hIndex: source.hIndex ?? null, works: source.works ?? null, cited: source.cited ?? null,
-      publisher: source.publisher || '', country: source.country || '', homepage: source.homepage || '',
+      hIndex: source.hIndex ?? null, works: source.works ?? null, cited: source.cited ?? null, recent: source.recent ?? null,
+      type: source.type || '', publisher: source.publisher || '', country: source.country || '', homepage: source.homepage || '',
       isOA: !!source.isOA, inDoaj: !!source.inDoaj, apc: source.apc ?? null,
       topics: Array.isArray(source.topics) ? source.topics : [], fields: Array.isArray(source.fields) ? source.fields : []
     };
@@ -3594,11 +3600,12 @@ var CustomStyleRuntime = class CustomStyleRuntime {
 
   // What is known about the journal a paper is in, from the cache alone: the
   // OpenAlex figures and profile when they have been fetched, nothing otherwise.
+  // Its mean is the one the item list has (journalCitedness).
   journalProfile(item) {
     const record = this.journalRecord(item);
     if (!record.name && !record.issn) return null;
     const hit = this.trustedJournalRow(this.journalCache()[this.journalTools2.cacheKey(record)]);
-    return hit && hit.citedness != null ? hit : null;
+    return hit && hit.citedness != null ? {...hit, citedness: this.journalCitedness(item).citedness} : null;
   }
 
   /* Journals cached before the profile fields existed have a figure and
@@ -3654,22 +3661,63 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   }
 
   /* OpenAlex's two-year mean citedness of the paper's journal: what OpenAlex answered when it was asked, and before
-     that the figure in the table that comes with the plugin. It is never an impact factor (see metrics). */
-  journalCitedness(item) {
+     that the figure in the table that comes with the plugin. It is never an impact factor (see metrics). OpenAlex may
+     have been asked for a paper with the journal's other ISSN, or with one where this has none: one journal, one figure.
+     Of one record of OpenAlex's the later look stands: it takes figures back, and a table may be newer than an answer.
+     An answer over double the table's figure, or under half of it, is passed over: a step like that comes from what
+     OpenAlex counts (more of the citing works of a whole field, a journal's meeting abstracts), hardly ever from the
+     journal. An answer that has no count of recent papers has the table's. */
+  journalCitedness(item, journal = this.journals.lookupDetail?.(item)) {
     const record = this.journalRecord(item);
     if (!record.name && !record.issn) return null;
-    const hit = this.trustedJournalRow(this.journalCache()[this.journalTools2.cacheKey(record)]);
-    if (hit && hit.citedness != null) return hit;
-    const row = this.journals.lookupDetail?.(item)?.estimate;
-    return row ? {name: row.title, citedness: row.impactFactor, checkedAt: row.checkedAt} : null;
+    const table = this.tableMean(record, journal);
+    const asked = of => {
+      const hit = this.trustedJournalRow(this.journalCache()[this.journalTools2.cacheKey(of)]);
+      if (!hit || hit.citedness == null) return null;
+      if (!table || hit.openAlexID !== table.openAlexID) return hit;
+      const answer = hit.recent == null ? {...hit, recent: table.recent} : hit, [now, then] = [answer, table].map(this.journalTools2.standIn);
+      return String(hit.checkedAt) < table.checkedAt || now !== null && then !== null && (now > 2 * then || now < then / 2) ? table : answer;
+    };
+    return asked(record) || (table ? journal.estimate.issns.map(issn => asked({issn})).find(hit => hit?.openAlexID === table.openAlexID) || table : null);
+  }
+  /* The table's row for a paper's journal, in the form an answer of OpenAlex's is kept in. A namesake's row (lookupDetail)
+     may be of a new journal with the name of an old one: Applied Microbiology of 1965 has nothing to do with MDPI's. It
+     counts where OpenAlex answered about the paper's own ISSN and named the publisher that the registry has for the row:
+     that is one journal under two records, as one that changed its ISSN has. */
+  tableMean(record, journal) {
+    const row = journal?.estimate;
+    if (!row) return null;
+    if (journal.namesake) {
+      const publisher = row.issns.map(issn => this.journalIdentity?.registryByIssn?.(issn)?.publisher).find(Boolean);
+      if (!publisher || this.journalCache()[this.journalTools2.cacheKey(record)]?.publisher !== publisher) return null;
+    }
+    return {name: row.title, citedness: row.impactFactor, recent: row.recent ?? null, checkedAt: row.checkedAt, openAlexID: String(row.sourceURL).split('/').pop()};
+  }
+  /* What stands for a journal's impact factor where none is known: OpenAlex's mean above, written with "~" wherever a
+     paper's IF is shown, and never kept as an impact factor. null for a paper from before its journal had today's name,
+     for an item that names no journal (a book has the ISSN of its series, or of a journal that reviewed it), and for a
+     mean that is no estimate of anything (standIn): the journal has stopped, the source is no journal, or OpenAlex
+     answered with a record it keeps apart for an older ISSN or a second spelling. The table then has the journal itself,
+     unless its row is that same record. */
+  impactEstimate(item, journal = this.journals.lookupDetail?.(item)) {
+    const record = this.journalRecord(item);
+    if (journal?.predates || !record.name) return null;
+    const found = this.journalCitedness(item, journal), table = this.tableMean(record, journal);
+    if (!found) return null;
+    const shown = mean => { const value = this.journalTools2.standIn(mean); return value === null ? null : {value, name: mean.name || '', checkedAt: mean.checkedAt || ''}; };
+    return shown(found) || (table && table.openAlexID !== found.openAlexID ? shown(table) : null);
   }
   /* A journal's impact factor by its name and ISSN, for what is not a paper of the library: a new paper of a followed
      author, a journal in the list of all of them. null where none is known, where the name is two journals', and for a
-     journal that has another name now: the figure is its successor's. */
-  journalImpact(title, issn = '') {
-    const fields = {publicationTitle: String(title || ''), ISSN: String(issn || '')};
-    const {record, successor} = this.journals.lookupDetail({getField: name => fields[name] || ''});
-    return record && !successor ? {value: record.impactFactor, year: record.year ?? null, source: record.sourceURL} : null;
+     journal that has another name now: the figure is its successor's. With `estimate`, what the IF column would have
+     for a paper of it where there is no impact factor, and said to be that. */
+  journalImpact(title, issn = '', {estimate = false} = {}) {
+    const fields = {publicationTitle: String(title || ''), ISSN: String(issn || '')}, named = {getField: name => fields[name] || ''};
+    const journal = this.journals.lookupDetail(named), record = journal.record;
+    if (journal.successor) return null;
+    if (record) return {value: record.impactFactor, year: record.year ?? null, source: record.sourceURL};
+    const mean = estimate ? this.impactEstimate(named, journal) : null;
+    return mean ? {value: mean.value, year: null, source: 'OpenAlex', estimate: true} : null;
   }
 
   // A service that refuses mid-sweep (OpenAlex meters by the day), or that is
@@ -5519,7 +5567,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   }
   displayValue(key, item) {
     const state = this.state(item);
-    if (key === "if") return state.impactFactor != null && Number.isFinite(Number(state.impactFactor)) ? String(state.impactFactor) : "";
+    if (key === "if") { const figure = state.impactFactor ?? state.impactEstimate?.value; return figure != null && Number.isFinite(Number(figure)) ? String(figure) : ""; }
     if (key === "oaCitedness") { const estimate = this.journalCitedness(item); return estimate && Number.isFinite(Number(estimate.citedness)) ? String(estimate.citedness) : ""; }
     if (key === "citations") return state.citations == null ? "" : String(state.citations);
     if (key === "time") return String(Math.max(0, Number(state.seconds) || 0));
@@ -8739,10 +8787,12 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       const settle = pass => {
         const hd = pass ? doc.querySelector(`#${tree.props.id} .virtualized-table-header .cell.${escape}`) || head : head;
         let widest = 0, byScroll = 0, cells = 0, widestText = '';
+        // The room a narrow figure's cell gave up at its sides (tightColumns) is still part of what the column holds.
+        const side = state.columnLayout?.close?.[dataKey], spared = side == null ? 0 : 2 * (8 - side);
         if (!parts) for (const cell of doc.querySelectorAll(`#${tree.props.id} .virtualized-table-body .cell.${escape}`)) {
           cells++;
           byScroll = Math.max(byScroll, overflow(cell));
-          const width = contentWidth(cell);
+          const width = contentWidth(cell) + spared;
           if (width > widest) { widest = width; widestText = String(cell.textContent || '').trim().slice(0, 60); }
         }
         /* The header's own word, measured the same way (its label box grows
@@ -9017,13 +9067,17 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   tightColumns(win, state, tree, visible, widths) {
     const doc = win.document, id = tree.props.id;
     const escape = value => (win.CSS?.escape ? win.CSS.escape(value) : String(value));
-    const tight = [], bare = [];
+    const tight = [], bare = [], close = {};
     for (const c of visible) {
-      const parts = this.compactWidths(win, state, tree, c);
+      const parts = this.compactWidths(win, state, tree, c), width = widths.get(c.dataKey) || 0;
       /* A column fitted to its rows (parts.measure) is as wide as its widest figure, rounded, where `full` is
          that figure's width rounded up, and one to spare: a pixel more of slack, or a fit would leave "13". */
-      if (parts && (widths.get(c.dataKey) || 0) < parts.full - (parts.measure ? 1.5 : 0.5)) tight.push(c.dataKey);
-      if (parts && parts.tiny && (widths.get(c.dataKey) || 0) < parts.compact - 0.5) bare.push(c.dataKey);
+      const short = !!parts && width < parts.full - (parts.room || 0) - (parts.measure ? 1.5 : 0.5);
+      if (short) tight.push(c.dataKey);
+      if (parts && parts.tiny && width < parts.compact - 0.5) bare.push(c.dataKey);
+      // What a figure is short of, taken from both sides of its cell: "~5.7" stands whole in the narrowest column.
+      const lacking = parts?.room ? (short ? parts.compact : parts.full) - 1 - width : 0;
+      if (lacking > 0.5) close[c.dataKey] = Math.max(2, 8 - Math.ceil(lacking / 2));
     }
     let css = `#${id} .cell[class*="-${id}"]{flex-grow:0!important}`
       + `#${id}.sc-edge-end .virtualized-table-header,#${id}.sc-edge-end .virtualized-table-header .cell{cursor:col-resize!important}`
@@ -9031,6 +9085,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     // A narrow column hides what it can leave out, and says what it has in its place ("13" for "12.8").
     for (const key of tight) css += `#${id} .virtualized-table-body .cell.${escape(key)} .sc-drop{display:none!important}`
       + `#${id} .virtualized-table-body .cell.${escape(key)} [data-short]::after{content:attr(data-short)}`;
+    for (const key of Object.keys(close)) css += `#${id} .virtualized-table-body .cell.${escape(key)}{padding-inline:${close[key]}px!important}`;
     // Narrower than the day: the day without its year ("12-16"), never "2026-12-1".
     for (const key of bare) css += `#${id} .virtualized-table-body .cell.${escape(key)} .sc-year{display:none!important}`;
     /* A header too narrow for its name shows a shorter one, or an icon, never a cut name ("교…",
@@ -9064,6 +9119,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     const layout = state.columnLayout || (state.columnLayout = {});
     layout.tight = tight;
     layout.bare = bare;
+    layout.close = close;
     layout.heads = Object.fromEntries([...heads].map(([key, head]) => [key, head.mode]));
     return tight;
   }
@@ -9306,9 +9362,9 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         const lines=[`저널 ${result.journals}종 중 ${result.found}종 지표 확인 · ${result.missing}종은 OpenAlex에도 없음`];
         if(result.failed) lines.push(`${result.failed}종 조회 실패`);
         if(result.budgetGone) lines.push(this.refusedNote(result),`남은 저널: ${result.remaining}종`,"다시 실행하면 남은 것부터 이어서 채웁니다.");
-        else lines.push("‘OA 2년 평균 피인용’ 열에 나옵니다. JIF와 다른 값이라 IF 열에는 넣지 않습니다.");
+        else lines.push("공식 IF를 모르는 저널은 이 값이 IF 열에 ‘~’와 함께 나옵니다.");
         this.say(win,lines.join("\n"));
-      },upkeep,"journals","이 라이브러리의 저널마다 OpenAlex를 한 번 조회해 ‘OA 2년 평균 피인용’ 열을 채웁니다. JIF와 다른 값이라 IF 열에는 넣지 않습니다.");
+      },upkeep,"journals","이 라이브러리의 저널마다 OpenAlex를 한 번 조회해, 공식 IF를 모르는 저널의 값을 IF 열에 ‘~’와 함께 보여 줍니다.");
       action("읽기 기록 가져오기",async()=>{
         const preview=await this.importLegacyReading({dryRun:true});
         if(!preview.imported){this.say(win,`가져올 읽기 기록이 없습니다. (노트 ${preview.notes}개 · 이미 보유 ${preview.skipped}개 · 대상 불명 ${preview.unresolved}개)`);return;}

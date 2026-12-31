@@ -211,6 +211,8 @@
  const LIST_KINDS=new Set(['type','tag','status','collection','journal']);
  const RANGE_KINDS=new Set(['rating','year','impact','citations']);
  const num=v=>v===''||v===null||v===undefined||!Number.isFinite(Number(v))?null:Number(v);
+ // A paper's IF as its row shows it: the journal's impact factor, or OpenAlex's mean where none is known.
+ const impactOf=item=>num(item.impactFactor)??num(item.impactEstimate?.value);
  function ruleActive(rule){
   if(!rule||!RULE_KINDS.includes(rule.kind))return false;
   if(rule.kind==='word')return !!norm(rule.text).trim();
@@ -262,7 +264,7 @@
    case 'journal':{const v=norm(item.venue).trim();return !!v&&rule.values.some(x=>norm(x).trim()===v);}
    case 'rating':return inRange(Number(item.rating)||0,rule);
    case 'year':return item.year!==''&&item.year!=null&&inRange(Number(item.year),rule);
-   case 'impact':return num(item.impactFactor)!==null&&inRange(Number(item.impactFactor),rule);
+   case 'impact':return impactOf(item)!==null&&inRange(impactOf(item),rule);
    case 'citations':return num(item.citations)!==null&&inRange(Number(item.citations),rule);
    case 'pdf':return Number(item.pdfCount)>0;
    case 'annotation':return Number(item.annotations)>0;
@@ -361,7 +363,7 @@
   const result=[...items];
   const field=({'year-desc':'year','citations-desc':'citations','rating-desc':'rating','time-desc':'seconds','if-desc':'impactFactor'})[order];
   if(order==='title')result.sort((a,b)=>text(a.title).localeCompare(text(b.title))||text(a.id).localeCompare(text(b.id)));
-  else if(field)result.sort((a,b)=>{const value=item=>item[field]!==null&&item[field]!==undefined&&item[field]!==''&&Number.isFinite(Number(item[field]))?Number(item[field]):-Infinity;return (value(b)-value(a)||0)||text(a.title).localeCompare(text(b.title))||text(a.id).localeCompare(text(b.id));});
+  else if(field)result.sort((a,b)=>{const value=item=>(field==='impactFactor'?impactOf(item):num(item[field]))??-Infinity;return (value(b)-value(a)||0)||text(a.title).localeCompare(text(b.title))||text(a.id).localeCompare(text(b.id));});
   return result;
  }
  function csv(rows){return rows.map(row=>row.map(value=>{let s=text(value);if(typeof value!=='number'&&/^\s*[=+@-]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';}).join(',')).join('\r\n');}

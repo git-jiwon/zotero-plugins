@@ -4378,6 +4378,8 @@ A practical framework for reproducible literature synthesis" class="sc-muted sc-
  const LIST_KINDS=new Set(['type','tag','status','collection','journal']);
  const RANGE_KINDS=new Set(['rating','year','impact','citations']);
  const num=v=>v===''||v===null||v===undefined||!Number.isFinite(Number(v))?null:Number(v);
+ // A paper's IF as its row shows it: the journal's impact factor, or OpenAlex's mean where none is known.
+ const impactOf=item=>num(item.impactFactor)??num(item.impactEstimate?.value);
  function ruleActive(rule){
   if(!rule||!RULE_KINDS.includes(rule.kind))return false;
   if(rule.kind==='word')return !!norm(rule.text).trim();
@@ -4429,7 +4431,7 @@ A practical framework for reproducible literature synthesis" class="sc-muted sc-
    case 'journal':{const v=norm(item.venue).trim();return !!v&&rule.values.some(x=>norm(x).trim()===v);}
    case 'rating':return inRange(Number(item.rating)||0,rule);
    case 'year':return item.year!==''&&item.year!=null&&inRange(Number(item.year),rule);
-   case 'impact':return num(item.impactFactor)!==null&&inRange(Number(item.impactFactor),rule);
+   case 'impact':return impactOf(item)!==null&&inRange(impactOf(item),rule);
    case 'citations':return num(item.citations)!==null&&inRange(Number(item.citations),rule);
    case 'pdf':return Number(item.pdfCount)>0;
    case 'annotation':return Number(item.annotations)>0;
@@ -4528,7 +4530,7 @@ A practical framework for reproducible literature synthesis" class="sc-muted sc-
   const result=[...items];
   const field=({'year-desc':'year','citations-desc':'citations','rating-desc':'rating','time-desc':'seconds','if-desc':'impactFactor'})[order];
   if(order==='title')result.sort((a,b)=>text(a.title).localeCompare(text(b.title))||text(a.id).localeCompare(text(b.id)));
-  else if(field)result.sort((a,b)=>{const value=item=>item[field]!==null&&item[field]!==undefined&&item[field]!==''&&Number.isFinite(Number(item[field]))?Number(item[field]):-Infinity;return (value(b)-value(a)||0)||text(a.title).localeCompare(text(b.title))||text(a.id).localeCompare(text(b.id));});
+  else if(field)result.sort((a,b)=>{const value=item=>(field==='impactFactor'?impactOf(item):num(item[field]))??-Infinity;return (value(b)-value(a)||0)||text(a.title).localeCompare(text(b.title))||text(a.id).localeCompare(text(b.id));});
   return result;
  }
  function csv(rows){return rows.map(row=>row.map(value=>{let s=text(value);if(typeof value!=='number'&&/^\s*[=+@-]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';}).join(',')).join('\r\n');}
@@ -7400,7 +7402,8 @@ A practical framework for reproducible literature synthesis" class="sc-muted sc-
   /* The whole registry in one order -- by its figure (registryFigure),
      highest first, ties by name -- with each row's place in it. The user wants to see where a journal stands
      among all of them, and which journals they do not hold at all, not only
-     the 255 in the library. Built once on first use. */
+     the 255 in the library. A journal without a figure is in the list, after
+     all others, and has no place (rank null). Built once on first use. */
   function registryRanked() {
     if (!REGISTRY) return [];
     if (!REGISTRY.ranked) atOnce(orderSteps(REGISTRY));
@@ -7413,7 +7416,7 @@ A practical framework for reproducible literature synthesis" class="sc-muted sc-
     if (registry.ranked) return;
     const {rows, keys} = registry, byFigure = new Map();
     for (let i = 0; i < rows.length; i++) {
-      const figure = Number(rows[i].impactFactor) || 0, group = byFigure.get(figure);
+      const figure = rows[i].impactFactor == null ? -1 : Number(rows[i].impactFactor) || 0, group = byFigure.get(figure);
       if (group) group.push(i); else byFigure.set(figure, [i]);
       if (i % 500 === 499) yield;
     }
@@ -7422,8 +7425,9 @@ A practical framework for reproducible literature synthesis" class="sc-muted sc-
       const group = byFigure.get(figure);
       if (group.length > 1) group.sort((a, b) => String(rows[a].title).localeCompare(String(rows[b].title)));
       for (const i of group) {
-        const rank = ranked.push({...rows[i], rank: ranked.length + 1, key: keys[i]});
-        rankByKey.set(keys[i], rank);
+        const rank = figure < 0 ? null : ranked.length + 1;
+        ranked.push({...rows[i], rank, key: keys[i]});
+        if (rank) rankByKey.set(keys[i], rank);
       }
       yield;
     }
@@ -11259,10 +11263,11 @@ if (typeof module !== 'undefined' && module.exports) module.exports = api;
    }
    // Narrowed to one paper by a search or filter, the summary stays: it is the way back.
    if(items.length>1||state.status||state.query||Object.values(parentOptions()).some(Boolean)){
-    const n={unread:0,reading:0,done:0};let seconds=0,thisMonth=0;const ifs=[],cites=[];
+    const n={unread:0,reading:0,done:0};let seconds=0,thisMonth=0,means=0;const ifs=[],cites=[];
     const month=new Date();month.setDate(1);month.setHours(0,0,0,0);
     for(const it of items){n[it.status==='done'?'done':it.status==='reading'?'reading':'unread']++;seconds+=Number(it.seconds)||0;
-     if(!it.impactSuccessor&&Number.isFinite(Number(it.impactFactor))&&it.impactFactor!==null&&it.impactFactor!=='')ifs.push(Number(it.impactFactor));
+     if(hasImpact(it)){if(!it.impactSuccessor&&Number.isFinite(Number(it.impactFactor)))ifs.push(Number(it.impactFactor));}
+     else if(it.impactEstimate){ifs.push(it.impactEstimate.value);means++;}
      if(Number.isFinite(Number(it.citations))&&it.citations!==null&&it.citations!=='')cites.push(Number(it.citations));
      const added=runtime.localStamp?runtime.localStamp(it.dateAdded)?.getTime():Date.parse(it.dateAdded||'');if(added>=month.getTime())thisMonth++;}
     const median=list=>{if(!list.length)return null;const v=[...list].sort((a,b)=>a-b),m=Math.floor(v.length/2);return v.length%2?v[m]:(v[m-1]+v[m])/2;};
@@ -11287,7 +11292,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = api;
     // Sorts by the same figure it names -- pressing again goes back to 기본 순서, as the column heads do.
     const sortTile=(label,sort,value,basis)=>{if(value==null||value==='')return;const on=state.sort===sort;tiles.push({value,label,pressed:on,title:basis+' · '+T(on?'다시 누르면 기본 순서':'이 순서로 정렬'),onClick:()=>{state.sort=on?'library':sort;const select=filterInputs.get?.('sort');if(select)select.value=state.sort;render();}});};
     // With how many papers each median rests on (in the tooltip): a figure from two of three is not one from three.
-    if(mi!=null)sortTile('IF 중앙값','if-desc',mi.toFixed(1),T(`${ifs.length}/${items.length}편 기준`));
+    // Of the figures the rows show, so one that rests on OpenAlex's means has their mark.
+    if(mi!=null)sortTile('IF 중앙값','if-desc',(means?'~':'')+mi.toFixed(1),T(`${ifs.length}/${items.length}편 기준`)+(means?' · '+T('그중 {0}편은 OpenAlex 2년 평균').replace('{0}',fmtN(means)):''));
     if(mc!=null)sortTile('인용 중앙값','citations-desc',fmtN(Math.round(mc)),T(`${cites.length}/${items.length}편 기준`));
     // Papers put by for later, still waiting in this library: the way onto 읽기 진행's own queue section.
     const queuedHere=state.items.filter(it=>it.status!=='done'&&it.status!=='reading'&&isQueued(it.id));
@@ -11470,8 +11476,9 @@ if (typeof module !== 'undefined' && module.exports) module.exports = api;
      navigate(hit.kind==='note'?'notes':'annotations');});
    }
    const metrics=node('div',null,heading,{class:'sc-metrics'});
-   metric(metrics,{unit:'IF',name:'impact',text:impactText(item)??'',tone:impactTone(item.impactFactor),label:item.impactSuccessor
-    ?T('후속 저널 {0}의 IF입니다. 이 논문이 실린 시점의 저널과 같은 값이 아닐 수 있습니다.').replace('{0}',item.impactSuccessor):'저널 영향력 지수'});
+   metric(metrics,{unit:'IF',name:'impact',text:impactText(item)??'',tone:impactTone(hasImpact(item)?item.impactFactor:item.impactEstimate?.value),label:item.impactSuccessor
+    ?T('후속 저널 {0}의 IF입니다. 이 논문이 실린 시점의 저널과 같은 값이 아닐 수 있습니다.').replace('{0}',item.impactSuccessor)
+    :!hasImpact(item)&&item.impactEstimate?'OpenAlex 2년 평균 피인용 (공식 JIF 아님)':'저널 영향력 지수'});
    metric(metrics,{unit:'인용',name:'citations',text:item.citations==null||item.citations===''?'':fmtN(item.citations),label:item.citationSource?`인용 수 · ${item.citationSource}`:'인용 수 · 출처 미확인'});
    // Stars only once a paper has been rated: five hollow stars on every row were noise.
    // The slot is always there, so the figures line up down the list; it is
@@ -17221,10 +17228,10 @@ if (typeof module !== 'undefined' && module.exports) module.exports = api;
     const date=String(work.date||'').slice(0,10);
     if(date)parts.push(el=>node('span',date,el,{class:'sc-paper-year'}));
     const info=!preprint&&work.venue?runtime.journalIdentity?.identify?.(String(work.venue).trim()):null;
-    // A reader's own registry has the JIF; otherwise the table of publishers' own figures. A journal in neither says nothing.
+    // A reader's own registry has the JIF; otherwise the table of publishers' own figures, and OpenAlex's mean with "~" for a journal in neither.
     const own=info&&info.impactFactor!=null&&info.impactFactor!==''&&typeof info.impactFactor!=='boolean'&&Number.isFinite(Number(info.impactFactor))?{value:Number(info.impactFactor),year:info.year}:null;
-    const impact=own||(!preprint&&work.venue?runtime.journalImpact?.(String(work.venue).trim())||null:null);
-    if(impact)parts.push(el=>node('span',`IF ${impact.value.toFixed(1)}`,el,{class:'sc-inbox-fact',title:T('저장된 저널 IF')+(impact.year?` (${impact.year})`:'')}));
+    const impact=own||(!preprint&&work.venue?runtime.journalImpact?.(String(work.venue).trim(),'',{estimate:true})||null:null);
+    if(impact)parts.push(el=>node('span',`IF ${impact.estimate?'~':''}${impact.value.toFixed(1)}`,el,{class:'sc-inbox-fact',title:impact.estimate?T('OpenAlex 2년 평균 피인용 (공식 JIF 아님)'):T('저장된 저널 IF')+(impact.year?` (${impact.year})`:'')}));
     const cited=Number(work.citations??mine?.citations);
     if(Number.isFinite(cited)&&(work.citations!=null||mine?.citations!=null))parts.push(el=>node('span',T(`인용 ${cited.toLocaleString(LOC())}`),el,{class:'sc-inbox-fact',title:T('지금까지 이 논문을 인용한 논문 수')}));
     people.forEach((person,index)=>{
@@ -18206,8 +18213,9 @@ if (typeof module !== 'undefined' && module.exports) module.exports = api;
   /* A figure the panel has not looked up yet is not the same as a figure that
      is zero. An em dash says "not known"; 0 says none. Both keep the column
      width, so the figures still line up down the list. */
-  // A paper's IF as text: "~" before the figure of the journal its own has become.
-  const impactText=item=>item.impactFactor!=null&&item.impactFactor!==''&&item.impactSuccessor?'~'+item.impactFactor:item.impactFactor;
+  // A paper's IF as text: "~" before the figure of the journal its own has become, and before OpenAlex's mean where no impact factor is known.
+  const hasImpact=item=>item.impactFactor!=null&&item.impactFactor!=='';
+  const impactText=item=>hasImpact(item)?(item.impactSuccessor?'~'+item.impactFactor:item.impactFactor):item.impactEstimate?'~'+item.impactEstimate.value.toFixed(1):item.impactFactor;
   function metric(parent,{icon,text,tone,label,name,unit}){
    const known=text!==''&&text!==null&&text!==undefined;
    const span=node('span',null,parent,{class:'sc-metric',title:known?label:`${T(label)} · ${T('아직 확인하지 않음')}`});
@@ -18331,8 +18339,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = api;
    const read=items.filter(i=>i.status==='done').length;
    const cited=items.map(i=>Number(i.citations)||0);
    const years=items.map(i=>Number(i.year)).filter(Number.isFinite);
-   const globalRank=runtime.journalIdentity?.registryRank?.(venue)||null;
-   return {venue,items,id,profile,figure,impact,year,quartile:id?.quartile??null,abbreviation:id?.abbreviation||'',globalRank,
+   const globalRank=runtime.journalIdentity?.registryRank?.(venue)||null,registryKey=runtime.journalIdentity?.registryKey?.(venue)||null;
+   return {venue,items,id,profile,figure,impact,year,quartile:id?.quartile??null,abbreviation:id?.abbreviation||'',globalRank,registryKey,
     publisher:profile?.publisher||id?.label||id?.publisher||'',issns,fields:levels.map(l=>journalPathLabel(l)),topics:profile?.topics||[],levels,
     fieldRanks:runtime.journalIdentity?.registryFieldRanks?.(venue)||[],
     hIndex:profile?.hIndex??null,works:profile?.works??null,citedness:profile?.citedness??null,isOA:!!profile?.isOA,inDoaj:!!profile?.inDoaj,apc:profile?.apc??null,
@@ -18630,10 +18638,10 @@ if (typeof module !== 'undefined' && module.exports) module.exports = api;
    if(journalView.factsKey!==factsKey){
     const mine=inputs.map(({venue,items,input})=>journalFacts(venue,items,input));
     if(journalView.scope==='all'){
-     // Every registry journal, the library's own facts standing in where the library holds it.
-     const held=new Map(mine.filter(j=>j.globalRank).map(j=>[j.globalRank,j]));
+     // Every registry journal, the library's own facts standing in where the library holds it. One without a figure has no place: its key finds it.
+     const held=new Map(mine.map(j=>[j.globalRank||j.registryKey,j]).filter(([at])=>at));
      const none=[];
-     journalView.facts=registry.map(row=>held.get(row.rank)||registryFacts(row,none));
+     journalView.facts=registry.map(row=>held.get(row.rank||row.key)||registryFacts(row,none));
     }else journalView.facts=mine;
     journalView.factsKey=factsKey;journalView.page=0;
    }
@@ -18809,7 +18817,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = api;
   function journalRow(j,tbody,rank){
    const open=journalView.open.has(j.venue),oa=openTable();
    const tr=node('tr',null,tbody,{class:'sc-journal'+(open?' sc-journal-open':''),'data-venue':j.venue});
-   node('td',rank!=null?rank.toLocaleString(LOC()):'',tr,{class:'sc-col-rank sc-journal-rank',title:rank==null?'저장된 목록에 없음'
+   node('td',rank!=null?rank.toLocaleString(LOC()):'',tr,{class:'sc-col-rank sc-journal-rank',title:rank==null?j.registryOnly||j.registryKey?'저장된 목록에 값이 없어 순번이 없음':'저장된 목록에 없음'
     :oa?`저장된 목록에서 ${rank.toLocaleString(LOC())}번째 (OpenAlex 2년 평균 피인용 순, 공식 JCR 순위 아님)`:`저장된 목록에서 ${rank.toLocaleString(LOC())}번째 (JIF 순, 공식 JCR 순위 아님)`});
    if(!j.papers)tr.classList.add('sc-journal-absent');
    // The name in the journal's own colour, as text: the colour is the mark.
@@ -18902,7 +18910,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = api;
     fact('quartile',label,`${r.rank.toLocaleString(LOC())}위 / ${r.of.toLocaleString(LOC())}종 · 상위 ${r.percentile}% · 로컬 Q${r.quartile}`,
      {title:(journalPathLabel(r)||r.name)+'\n'+T(localComparison()),tone:r.quartile===1?'top':r.quartile===2?'high':r.quartile===3?'mid':'low'});
    }
-   if(j.globalRank)fact('quartile',oa?'로컬 순번':'로컬 JIF 순번',`${j.globalRank.toLocaleString(LOC())}번째 / ${(runtime.journalIdentity?.registryRanked?.()||[]).length.toLocaleString(LOC())}`,{title:oa?'저장된 목록의 OpenAlex 2년 평균 피인용 순번 · 공식 JCR 카테고리 순위 아님':'저장된 목록의 JIF 순번 · 공식 JCR 카테고리 순위 아님'});
+   if(j.globalRank)fact('quartile',oa?'로컬 순번':'로컬 JIF 순번',`${j.globalRank.toLocaleString(LOC())}번째 / ${(runtime.journalIdentity?.registryRanked?.()||[]).filter(row=>row.rank).length.toLocaleString(LOC())}`,{title:oa?'저장된 목록의 OpenAlex 2년 평균 피인용 순번 · 공식 JCR 카테고리 순위 아님':'저장된 목록의 JIF 순번 · 공식 JCR 카테고리 순위 아님'});
    fact('library','내 서재',j.papers?`${j.papers}편 · 읽음 ${j.read} · 평균 피인용 ${j.avgCited}${j.span?' · '+(j.span[0]===j.span[1]?j.span[0]:j.span[0]+'–'+j.span[1]):''}`:'없음',{title:'이 서재에서 이 저널의 문헌'});
    if(!j.profile)node('p','추가 OpenAlex 프로필은 “빈 칸 채우기”로 조회할 수 있습니다. 저장된 분류는 표와 상세에서 동일하게 표시됩니다.',box,{class:'sc-muted sc-fact-note'});
    /* When OpenAlex was last asked, and a press that asks again about this journal

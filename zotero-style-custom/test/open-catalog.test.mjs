@@ -18,6 +18,7 @@ import Model from '../src/jcr-categories.js';
 import Browser from '../src/jcr-browser.js';
 import Journals from '../src/journals.js';
 import Identity from '../src/journal-identity.js';
+import Metrics from '../src/journal-metrics.js';
 
 const FILE = new URL('../data/journal-catalog.json', import.meta.url);
 
@@ -393,6 +394,13 @@ test('every impact record passes the contract src/journals.js enforces', () => {
   assert.equal(Journals.create(impact).records.length, impact.length);
 });
 
+test('a journal that OpenAlex names twice over is found by the one name, unless another journal has it', () => {
+  const index = Journals.create(impact), found = title => index.lookupDetail({getField: key => key === 'publicationTitle' ? title : ''}).estimate;
+  for (const [title, issn] of [['Physical Review B', '2469-9950'], ['Physical Review D', '2470-0010'], ['Journal of Sport and Health Science', '2095-2546']]) assert.ok(found(title)?.issns.includes(issn), title);
+  const titles = new Set(impact.map(record => Journals.name(record.title)));
+  for (const record of impact) for (const alias of record.aliases) assert.ok(!titles.has(Journals.name(alias)), alias);
+});
+
 test('every impact record says the figure is OpenAlex, and is not a JIF', () => {
   const evidence = new Set(impact.map(record => record.evidence));
   assert.equal(evidence.size, 1, 'one sentence, not a sentence per row');
@@ -440,4 +448,29 @@ test('the open registry loads through loadRegistry and keeps its subjects', () =
   assert.ok(lancet.levels.length, 'its subjects come back unpacked as names');
   assert.equal(typeof lancet.levels[0].subfield, 'string');
   assert.ok(Identity.registryLookup('Nature'), 'and a journal is found by title');
+});
+
+test('the three files have one figure of each journal, and one whose figure says nothing of it has no place in the ranking', () => {
+  const figures = new Map(data.journals.map(journal => [journal.key, journal.citedness])), stands = record => record.impactFactor > 0 && record.recent === undefined;
+  const apart = impact.filter(record => figures.get('openalex:' + record.sourceURL.split('/').pop()) !== (stands(record) ? record.impactFactor : undefined));
+  assert.deepEqual(apart.slice(0, 5).map(record => record.title), []);
+  assert.equal(data.journals.length, impact.filter(stands).length, 'the catalogue has no journal that the impact table lacks');
+  // The registry has no identifiers: a row of it is found by its title and ISSNs, which two journals of the catalogue may share.
+  const named = new Map(), nameOf = journal => JSON.stringify([journal.title, journal.issns]);
+  for (const journal of data.journals) named.set(nameOf(journal), [...named.get(nameOf(journal)) || [], journal]);
+  const registry = JSON.parse(readFileSync(new URL('../data/journal-registry.open.json', import.meta.url), 'utf8')).journals;
+  const odd = registry.filter(row => row.impactFactor === null ? row.quartile !== null
+    : !(named.get(nameOf(row)) || []).some(journal => journal.citedness === row.impactFactor && (journal.citednessQuartiles.length ? Math.min(...journal.citednessQuartiles) : null) === row.quartile));
+  assert.deepEqual(odd.slice(0, 5).map(row => row.title), []);
+  assert.equal(registry.filter(row => row.impactFactor === null).length, impact.length - data.journals.length, 'the registry has those as well, without a figure');
+});
+
+test('no journal of the table stands in for an impact factor on the citations of a misdated paper', () => {
+  const usable = record => Metrics.standIn({citedness: record.impactFactor, recent: record.recent}), byISSN = new Map(impact.flatMap(record => record.issns.map(issn => [issn, record])));
+  for (const record of impact) assert.ok(record.recent === undefined || Number.isInteger(record.recent) && record.recent >= 0 && record.recent < Metrics.FEW, record.title);
+  // Stopped or renamed long ago, with one to three papers OpenAlex had put in the last years.
+  for (const issn of ['0959-9428', '0022-4936', '0956-5000', '0366-9033', '1464-0325']) assert.equal(byISSN.has(issn) ? usable(byISSN.get(issn)) : null, null, byISSN.get(issn)?.title);
+  // The highest that stands in is the journal that has the highest impact factor as well.
+  const highest = impact.filter(record => usable(record) !== null).reduce((a, b) => b.impactFactor > a.impactFactor ? b : a);
+  assert.ok(highest.issns.includes('0007-9235'), highest.title + ' ' + highest.impactFactor);
 });

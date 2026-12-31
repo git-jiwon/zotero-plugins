@@ -82,7 +82,7 @@
  *     --pretty          indent the JSON (much larger; default is compact)
  */
 
-import {readFileSync, readdirSync, writeFileSync, appendFileSync, existsSync, statSync, rmSync, mkdirSync} from 'node:fs';
+import {readFileSync, readdirSync, writeFileSync, appendFileSync, existsSync, mkdirSync} from 'node:fs';
 import {homedir, tmpdir} from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -91,6 +91,7 @@ import {fileURLToPath} from 'node:url';
 // shipping rows the plugin will reject at load.
 import Journals from '../src/journals.js';
 import Identity from '../src/journal-identity.js';
+import Metrics from '../src/journal-metrics.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const API = 'https://api.openalex.org';
@@ -104,12 +105,17 @@ const ENDPOINTS = {
 // preprint servers. The citedness floor drops sources OpenAlex indexes but has
 // no two-year figure for, which is exactly the figure this catalogue carries.
 const JOURNAL_FILTER = 'type:journal,summary_stats.2yr_mean_citedness:>0';
-const SELECT = ['id', 'display_name', 'issn_l', 'issn', 'works_count', 'cited_by_count', 'summary_stats', 'topic_share'].join(',');
+const SELECT = ['id', 'display_name', 'issn_l', 'issn', 'works_count', 'cited_by_count', 'counts_by_year', 'summary_stats', 'topic_share'].join(',');
 const PAGE_SIZE = 200;
 // A second subfield joins the first when it carries at least this share of the
 // leading subfield's works. Co-equal subjects get in; the long tail does not.
 const SUBFIELD_SHARE = 0.5;
 const MAX_CATEGORIES = 3;
+// Journals.valid() refuses a figure of 1000 and more. The few sources above it are left without one, never clamped:
+// a clamped figure would be a number nobody measured.
+const LIMIT = 1000;
+// What a row of the cache holds. A cache of another version is not resumed: its rows lack what later steps read.
+const CACHE_VERSION = 2;
 const USER_AGENT = 'zotero-style-custom/build-open-catalog';
 
 /* ---------------------------------------------------------------- options */
@@ -249,7 +255,8 @@ function trimSource(raw) {
     citedness,
     worksCount: Number.isInteger(raw.works_count) ? raw.works_count : null,
     totalCitations: Number.isInteger(raw.cited_by_count) ? raw.cited_by_count : null,
-    hIndex: Number.isInteger(raw?.summary_stats?.h_index) ? raw.summary_stats.h_index : null
+    hIndex: Number.isInteger(raw?.summary_stats?.h_index) ? raw.summary_stats.h_index : null,
+    recent: Metrics.recentPapers(raw.counts_by_year)
   };
 }
 
@@ -259,11 +266,11 @@ function trimSource(raw) {
    before asking for the next, so a run that dies at page 400 costs 400
    requests and not 448. */
 async function journalRows({cache, resume, limit}) {
-  let rows = [];
+  const rows = [];
   let cursor = '*';
-  if (resume && existsSync(cache) && statSync(cache).size) {
-    const lines = readFileSync(cache, 'utf8').split('\n').filter(Boolean);
-    for (const line of lines) {
+  const lines = resume && existsSync(cache) ? readFileSync(cache, 'utf8').split('\n').filter(Boolean) : [];
+  if (lines.length && JSON.parse(lines[0]).cache === CACHE_VERSION) {
+    for (const line of lines.slice(1)) {
       const entry = JSON.parse(line);
       if (entry.cursor !== undefined) { cursor = entry.cursor; continue; }
       rows.push(entry);
@@ -272,8 +279,7 @@ async function journalRows({cache, resume, limit}) {
     if (!cursor) return rows;
   } else {
     mkdirSync(path.dirname(cache), {recursive: true});
-    if (existsSync(cache)) rmSync(cache);
-    rows = [];
+    writeFileSync(cache, JSON.stringify({cache: CACHE_VERSION}) + '\n');
   }
   let pages = 0;
   while (cursor && pages < limit) {
@@ -339,11 +345,16 @@ async function build(config) {
       domain: text(subfield.domain?.display_name), journals: []}];
   }));
   let withoutCategory = 0;
-  const journals = [];
+  /* A figure that says nothing of the journal is not ranked: one that rests on
+     a handful of papers, or is over the limit. Such a journal is left out of
+     the catalogue, has no figure in the registry, and has its papers counted in
+     the impact table, where the IF column passes it over. */
+  const journals = [], unranked = [];
   for (const row of journalRowsAll) {
     const keys = [...new Set(row.subfieldIds.map(id => categoryNameById.get(id)).filter(Boolean))];
-    if (!keys.length) withoutCategory++;
     const journal = {...row, categoryKeys: keys};
+    if (!(row.citedness < LIMIT) || row.recent != null && row.recent < Metrics.FEW) { unranked.push(journal); continue; }
+    if (!keys.length) withoutCategory++;
     journals.push(journal);
     for (const key of keys) categoryOf.get(key).journals.push(journal);
   }
@@ -454,7 +465,8 @@ async function build(config) {
         journalsWithoutCategory: withoutCategory,
         journalsWithoutISSN: journals.filter(journal => !journal.issns.length).length,
         note: 'complete.journals reports that every count in this file agrees with the lists it describes, and that '
-          + 'the filter above was paged to its end. It does not claim OpenAlex indexes every journal that exists.'
+          + 'the filter above was paged to its end. It does not claim OpenAlex indexes every journal that exists. A '
+          + 'journal whose figure rests on fewer than ' + Metrics.FEW + ' papers, or is ' + LIMIT + ' or more, is left out.'
       },
       absent: {
         abbreviation: 'OpenAlex publishes no abbreviated journal title, so the field is omitted and the loader reads null.',
@@ -481,7 +493,7 @@ async function build(config) {
     })).sort((a, b) => a.key.localeCompare(b.key))
   };
 
-  return payload;
+  return {payload, unranked: unranked.map(({key, title, issns, categoryKeys, citedness, recent}) => ({key, title, issns, categoryKeys, citedness: metricValue(citedness), recent}))};
 }
 
 /* ------------------------------------------------- the two derived files */
@@ -492,22 +504,33 @@ async function build(config) {
 const METRIC = 'openalex-2yr-mean-citedness';
 const EVIDENCE = 'OpenAlex 2-year mean citedness (CC0); not the Journal Impact Factor.';
 
-/* One impact record per journal, in the shape src/journals.js validates.
+const inOrder = (payload, unranked) => [...payload.journals, ...unranked].sort((a, b) => a.key.localeCompare(b.key));
+
+/* OpenAlex has the name of some journals twice over: "Physical review. B./Physical
+   review. B". The one name finds such a journal as well, unless another has it. */
+function oneName(journals) {
+  const taken = new Set(journals.map(journal => Journals.name(journal.title)));
+  return title => {
+    const [first, second, ...more] = title.split('/'), name = Journals.name(first);
+    return name && !more.length && name === Journals.name(second) && !taken.has(name) ? [second.trim()] : [];
+  };
+}
+
+/* One impact record per journal, in the shape src/journals.js validates, and
+   with the papers its figure rests on (`recent`) where they are few: the IF
+   column passes such a figure over (standIn, src/journal-metrics.js).
    Journals.valid() is the gate rather than a restatement of its rules, so a
    change there fails this build instead of shipping rows the plugin rejects. */
-function impactRecords(payload) {
+function impactRecords(payload, unranked) {
   const checkedAt = payload.source.capturedAt.slice(0, 10);
   const rows = [];
   const dropped = {aboveLimit: 0, rejected: 0};
-  const examples = [];
-  for (const journal of payload.journals) {
-    // Journals.valid() refuses anything at or above 1000. A handful of
-    // OpenAlex sources are above it; they are dropped, never clamped, because
-    // a clamped figure would be a number nobody measured.
-    if (!(journal.citedness < 1000)) { dropped.aboveLimit++; examples.push(journal.title); continue; }
+  const examples = [], journals = inOrder(payload, unranked), aliases = oneName(journals);
+  for (const journal of journals) {
+    if (!(journal.citedness < LIMIT)) { dropped.aboveLimit++; examples.push(journal.title); continue; }
     const record = {
       title: journal.title,
-      aliases: [],
+      aliases: aliases(journal.title),
       issns: journal.issns.filter(code => Journals.issn(code)),
       impactFactor: journal.citedness,
       // OpenAlex does not stamp the figure with the years it covers, and
@@ -516,7 +539,8 @@ function impactRecords(payload) {
       sourceURL: ENDPOINTS.sources + '/' + journal.key.replace(/^openalex:/, ''),
       checkedAt,
       evidence: EVIDENCE,
-      metric: METRIC
+      metric: METRIC,
+      ...(journal.recent < Metrics.FEW ? {recent: journal.recent} : {})
     };
     if (!Journals.valid(record)) { dropped.rejected++; continue; }
     rows.push(record);
@@ -551,8 +575,9 @@ function publisherIndex() {
 /* The registry, in the shape loadRegistry() reads: rows plus one shared table
    of subject names, each row's levels being [domain, field, subfield] indexes
    into it. The subject names are OpenAlex's own, without the bracketed
-   parents the catalogue needs, because here the index disambiguates. */
-function registryPayload(payload) {
+   parents the catalogue needs, because here the index disambiguates. A journal
+   that is not ranked keeps its publisher and subjects and has no figure. */
+function registryPayload(payload, unranked) {
   const subjects = [], indexOf = new Map();
   const subject = name => {
     const key = text(name);
@@ -569,7 +594,7 @@ function registryPayload(payload) {
   }
   const {byIssn, byId} = publisherIndex();
   const bare = code => String(code).toUpperCase().replace(/[-\s]/g, '');
-  const rows = payload.journals.map(journal => {
+  const rows = inOrder(payload, unranked).map(journal => {
     const id = journal.key.replace(/^openalex:/, '');
     return {
       title: journal.title,
@@ -577,11 +602,11 @@ function registryPayload(payload) {
       // OpenAlex publishes no abbreviated title. The readers derive one from
       // the plugin's own table when this is empty, so nothing is invented.
       abbreviation: '',
-      impactFactor: journal.citedness,
+      impactFactor: journal.citednessRanks ? journal.citedness : null,
       year: null,
       // The best quarter the journal reaches in any of its categories, which
       // is how a single quartile is normally read off several rankings.
-      quartile: journal.citednessQuartiles.length ? Math.min(...journal.citednessQuartiles) : null,
+      quartile: journal.citednessQuartiles?.length ? Math.min(...journal.citednessQuartiles) : null,
       publisher: byId.get(id) || journal.issns.map(code => byIssn.get(bare(code))).find(Boolean) || '',
       levels: journal.categoryKeys.map(key => levelOf.get(key)).filter(Boolean),
       metric: METRIC
@@ -619,7 +644,7 @@ function registryPayload(payload) {
 /* --------------------------------------------------------------------- run */
 
 const config = options(process.argv.slice(2));
-const payload = await build(config);
+const {payload, unranked} = await build(config);
 const write = (file, value) => {
   const json = (config.pretty ? JSON.stringify(value, null, 1) : JSON.stringify(value)) + '\n';
   writeFileSync(file, json);
@@ -627,9 +652,9 @@ const write = (file, value) => {
 };
 
 const catalogBytes = write(config.out, payload);
-const impact = impactRecords(payload);
+const impact = impactRecords(payload, unranked);
 const impactBytes = write(config.ifOut, impact.rows);
-const registry = registryPayload(payload);
+const registry = registryPayload(payload, unranked);
 const registryBytes = write(config.registryOut, registry.payload);
 
 // Load each derived file through the module that will read it at runtime, so
@@ -641,7 +666,7 @@ if (loaded !== registry.payload.journals.length) throw new Error('the registry d
 process.stderr.write([
   'wrote ' + config.out + ' (' + catalogBytes.toLocaleString() + ' bytes)',
   '  groups ' + payload.groups.length + ', categories ' + payload.categories.length
-    + ', journals ' + payload.journals.length,
+    + ', journals ' + payload.journals.length + ', without a figure that stands ' + unranked.length,
   'wrote ' + config.ifOut + ' (' + impactBytes.toLocaleString() + ' bytes)',
   '  records ' + impact.rows.length + ', dropped above the 1000 limit ' + impact.dropped.aboveLimit
     + (impact.examples.length ? ' (' + impact.examples.join('; ') + ')' : '')

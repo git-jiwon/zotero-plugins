@@ -149,6 +149,18 @@ test('the registry can be read in one order, JIF first, with the place of each j
   assert.equal(journals.registryRanked(), ranked, 'built once');
 });
 
+test('a journal without a figure is in the list, after all others, and has no place in it', () => {
+  journals.loadRegistry({journals: [
+    {title: 'Stopped Transactions', issns: ['1111-2222'], impactFactor: null, publisher: 'Elsevier BV'},
+    {title: 'Quiet Letters', issns: [], impactFactor: 0},
+    {title: 'Cell', issns: ['0092-8674'], impactFactor: 42.5},
+    {title: 'Another Stopped One', issns: []}]});
+  assert.deepEqual(journals.registryRanked().map(r => [r.rank, r.title]), [[1, 'Cell'], [2, 'Quiet Letters'], [null, 'Another Stopped One'], [null, 'Stopped Transactions']]);
+  assert.deepEqual(['Cell', 'Quiet Letters', 'Stopped Transactions'].map(title => journals.registryRank(title)), [1, 2, null]);
+  assert.equal(journals.registryKey('Stopped Transactions'), journals.registryRanked()[3].key, 'its key finds it');
+  assert.equal(journals.registryByIssn('1111-2222').publisher, 'Elsevier BV');
+});
+
 test('the registry carries each journal’s subjects, packed against one table of names', () => {
   /* The journals tab could group by subject only for journals the library held
      and had an OpenAlex profile for: 206 of 22,594. The registry now ships the
@@ -388,7 +400,8 @@ test('shipped journals with colliding normalized titles retain distinct metrics 
   };
   const sizes = new Map();
   for (const row of all) {
-    if (!Number.isFinite(Number(row.impactFactor)) || Number(row.impactFactor) < 0) continue;
+    // A journal without a figure (one that has stopped) is in none of the comparisons.
+    if (row.impactFactor === null || !Number.isFinite(Number(row.impactFactor)) || Number(row.impactFactor) < 0) continue;
     for (const key of pathKeysOf(row)) sizes.set(key, (sizes.get(key) || 0) + 1);
   }
   // registryRanked hands back decorated copies, so a row is "reachable" when

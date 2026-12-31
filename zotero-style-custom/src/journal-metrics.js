@@ -3,9 +3,10 @@
    The table holds the impact factors of a hundred journals, as their publishers
    print them; a library spans far more. OpenAlex publishes a two-year mean
    citedness for essentially every indexed journal, which is close in spirit to
-   a JIF but is NOT one, so it is kept as a separate figure in a column of its
-   own and never takes the place of an impact factor. Pure: URL building and
-   response shaping; the caller makes every request. */
+   a JIF but is NOT one, so it is kept as a separate figure. It has a column of
+   its own, and the IF column has it, with "~", where no impact factor is known
+   and standIn() allows it. Pure: URL building and response shaping; the caller
+   makes every request. */
 (function (root) {
   'use strict';
 
@@ -15,7 +16,7 @@
   // publisher, country, homepage, open-access status, the fee, the subjects
   // it publishes in. JCR's journal page shows these, and its site needs an
   // institutional login; OpenAlex answers them without one.
-  const SELECT = 'id,display_name,issn_l,issn,type,summary_stats,works_count,cited_by_count,alternate_titles,'
+  const SELECT = 'id,display_name,issn_l,issn,type,summary_stats,works_count,cited_by_count,counts_by_year,alternate_titles,'
     + 'host_organization_name,country_code,homepage_url,is_oa,is_in_doaj,apc_usd,topics';
 
   const credentials = ({email, apiKey} = {}) =>
@@ -68,6 +69,27 @@
     return Number.isFinite(number) ? number : null;
   }
 
+  /* The papers OpenAlex's two-year mean is taken over, which are those of the
+     two years before last. null where the answer does not say. */
+  function recentPapers(byYear, year = new Date().getFullYear()) {
+    if (!Array.isArray(byYear)) return null;
+    return byYear.reduce((sum, row) => sum + ([year - 3, year - 2].includes(Number(row?.year)) && Number.isInteger(row?.works_count) ? row.works_count : 0), 0);
+  }
+
+  /* OpenAlex's mean, where it can stand in for an impact factor nobody knows,
+     else null. It cannot where it reads 0.0, nor where it rests on a handful of
+     papers: a journal that stopped decades ago has one or two with a wrong
+     year, and its mean is then the citations of those (367 for the old
+     Chemical Communications). A source that is no journal has none either: a
+     preprint server, a series of proceedings. `recent` and `type` are known for
+     an answer that says them; without a type, a preprint server has its name. */
+  const FEW = 5, PREPRINTS = /rxiv|\bssrn\b|research square|\bpreprints?\b/i;
+  function standIn(row) {
+    const mean = numberOrNull(row?.citedness);
+    if (mean === null || mean < 0.05 || row.recent != null && row.recent < FEW) return null;
+    return (row.type ? row.type === 'journal' : !PREPRINTS.test(text(row.name))) ? mean : null;
+  }
+
   function shapeSource(raw) {
     if (!raw || typeof raw !== 'object') return null;
     const stats = raw.summary_stats || {};
@@ -86,6 +108,7 @@
       // this rough, and a column of them is harder to scan.
       citedness: metric !== null && metric >= 0 ? Math.round(metric * 10) / 10 : null,
       hIndex: Number.isInteger(stats.h_index) ? stats.h_index : null,
+      recent: recentPapers(raw.counts_by_year),
       titles: [text(raw.display_name), ...(Array.isArray(raw.alternate_titles) ? raw.alternate_titles.map(text) : [])]
         .filter(Boolean),
       ...profileOf(raw)
@@ -151,7 +174,7 @@
     return code.length === 8 ? 'issn:' + code : 'name:' + normalise(name);
   };
 
-  const api = {API, VERSION: 2, numberOrNull, lookupURL, pickSource, shapeSource, profileOf, profilesURL, readSources, cacheKey, normalise, cleanISSN, issnList, credentials};
+  const api = {API, VERSION: 2, FEW, recentPapers, standIn, numberOrNull, lookupURL, pickSource, shapeSource, profileOf, profilesURL, readSources, cacheKey, normalise, cleanISSN, issnList, credentials};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.CustomStyleJournalMetrics = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

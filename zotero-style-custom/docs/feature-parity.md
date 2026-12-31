@@ -8,7 +8,7 @@
 |---|---|---|---|
 | AIGenerateRemark | AI 읽기 메모 제안 | 워크벤치 → 번역 · AI | 사용자 설정 endpoint·모델 필요; 실제 서비스 호출은 이번 검증에서 실행하지 않음 |
 | AIGenerateTags | AI 태그 제안 | 워크벤치 → 번역 · AI | 사용자 설정 endpoint·모델 필요; 실제 서비스 호출은 이번 검증에서 실행하지 않음 |
-| IFColumn | IF 열 | IF · Custom | 공식 카탈로그·저장 데이터 범위 |
+| IFColumn | IF 열 | IF · Custom | 공식 IF를 모르는 저널은 OpenAlex 값을 ‘~’와 함께 표시 |
 | PDFStyles | PDF 테마·사용자 색상·원래 모양 복원 | 읽기 진행 / PDF Style 도구 | 복원은 Custom이 추적한 원래 테마·사이드바 적용 |
 | ReadUnreadStatus | 읽음·안 읽음 제목 구분 | 스타일 편집 → 안 읽은 제목 굵게 | — |
 | Recent | 최근 문헌 | 워크벤치 → 최근 문헌 | — |

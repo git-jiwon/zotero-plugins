@@ -577,7 +577,8 @@
   /* The whole registry in one order -- by its figure (registryFigure),
      highest first, ties by name -- with each row's place in it. The user wants to see where a journal stands
      among all of them, and which journals they do not hold at all, not only
-     the 255 in the library. Built once on first use. */
+     the 255 in the library. A journal without a figure is in the list, after
+     all others, and has no place (rank null). Built once on first use. */
   function registryRanked() {
     if (!REGISTRY) return [];
     if (!REGISTRY.ranked) atOnce(orderSteps(REGISTRY));
@@ -590,7 +591,7 @@
     if (registry.ranked) return;
     const {rows, keys} = registry, byFigure = new Map();
     for (let i = 0; i < rows.length; i++) {
-      const figure = Number(rows[i].impactFactor) || 0, group = byFigure.get(figure);
+      const figure = rows[i].impactFactor == null ? -1 : Number(rows[i].impactFactor) || 0, group = byFigure.get(figure);
       if (group) group.push(i); else byFigure.set(figure, [i]);
       if (i % 500 === 499) yield;
     }
@@ -599,8 +600,9 @@
       const group = byFigure.get(figure);
       if (group.length > 1) group.sort((a, b) => String(rows[a].title).localeCompare(String(rows[b].title)));
       for (const i of group) {
-        const rank = ranked.push({...rows[i], rank: ranked.length + 1, key: keys[i]});
-        rankByKey.set(keys[i], rank);
+        const rank = figure < 0 ? null : ranked.length + 1;
+        ranked.push({...rows[i], rank, key: keys[i]});
+        if (rank) rankByKey.set(keys[i], rank);
       }
       yield;
     }

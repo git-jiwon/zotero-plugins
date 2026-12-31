@@ -199,8 +199,10 @@
        OpenAlex's is given beside it as `estimate`, and never in its place. With
        them, what is true about how they were reached: a successor journal (the
        paper's own journal was renamed, or the ISSN led to a journal that shares
-       nothing with the name the paper gives) and whether the paper is older than
-       the rename, in which case there is no figure. */
+       nothing with the name the paper gives), whether the paper is older than
+       the rename, in which case there is no figure, and whether the estimate is
+       a namesake's: found by the name alone, for a paper with an ISSN that is
+       not the row's. */
     function lookupDetail(item) {
       const rows=rowsOf(item),figure=newest(rows.filter(official)),estimate=newest(rows.filter(r=>!official(r)));
       const record=figure||estimate;
@@ -209,16 +211,17 @@
       const key=former(own),renamed=Object.prototype.hasOwnProperty.call(RENAMES,key)?RENAMES[key]:null;
       const before=year=>!!(year&&paperYear&&paperYear<year);
       if(!record)return {record:null,estimate:null,successor:null,predates:before(renamed)};
+      const codes=(String(field('ISSN')).match(/\d{4}-?\d{3}[\dXx]/g)||[]).map(issn).filter(Boolean),ours=codes.some(id=>rows.some(r=>r.issns.map(issn).includes(id)));
       let successor=null;
       // A table of the reader's own may have the journal by the name it had then: that is the paper's journal.
       if(renamed&&former(record.title)!==key)
         successor={from:own,to:record.title,year:renamed};
       else if(own&&name(own)!==name(record.title)&&![...record.aliases].some(a=>name(a)===name(own))
-        &&(String(field('ISSN')).match(/\d{4}-?\d{3}[\dXx]/g)||[]).map(issn).filter(Boolean).some(id=>rows.some(r=>r.issns.map(issn).includes(id)))
+        &&ours
         &&![record.title,...record.aliases,field('journalAbbreviation')].some(t=>t&&overlaps(own,t)))
         successor={from:own,to:record.title,year:null};
       const predates=before(successor?.year);
-      return {record:predates?null:figure,estimate:predates?null:estimate,successor,predates};
+      return {record:predates?null:figure,estimate:predates?null:estimate,successor,predates,namesake:!predates&&!ours&&codes.length>0&&!!estimate?.issns.length};
     }
     const lookup=item=>lookupDetail(item).record;
     return {lookup,lookupDetail,records:all};

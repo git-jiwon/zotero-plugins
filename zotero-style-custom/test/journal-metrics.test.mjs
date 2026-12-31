@@ -39,6 +39,36 @@ test("the figure is rounded, because the extra digits are false precision", () =
   assert.equal(metrics.shapeSource(null), null);
 });
 
+test("a mean rests on the papers of the two years before last", () => {
+  const years = [{year: 2026, works_count: 1}, {year: 2025, works_count: 900}, {year: 2024, works_count: 2}, {year: 2023, works_count: 3}, {year: 2022, works_count: 400}];
+  assert.deepEqual([2026, 2027, 2030].map(year => metrics.recentPapers(years, year)), [5, 902, 0]);
+  assert.equal(metrics.recentPapers([], 2026), 0, "OpenAlex has the journal, and no year of it");
+  assert.equal(metrics.recentPapers([null, {year: 2024}, {year: 2024, works_count: "7"}, {year: "2023", works_count: 2}], 2026), 2);
+  for (const unsaid of [undefined, null, 5, {}]) assert.equal(metrics.recentPapers(unsaid, 2026), null, JSON.stringify(unsaid));
+  // On the answer as it is asked for, with this year's calendar.
+  const now = new Date().getFullYear(), byYear = [{year: now, works_count: 40}, {year: now - 1, works_count: 60}, {year: now - 2, works_count: 5}, {year: now - 3, works_count: 2}, {year: now - 4, works_count: 900}];
+  assert.equal(metrics.shapeSource(source("Nature", {counts_by_year: byYear})).recent, 7);
+  assert.equal(metrics.shapeSource(source("Nature")).recent, null);
+  for (const url of [metrics.lookupURL({name: "Nature"}), metrics.lookupURL({issn: "1476-4687"}), metrics.profilesURL(["1476-4687"])])
+    assert.ok(new URL(url).searchParams.get("select").split(",").includes("counts_by_year"), url);
+});
+
+test("a mean stands in for an impact factor unless it reads 0.0 or rests on a handful of papers", () => {
+  assert.deepEqual([0, 0.04, 0.05, 0.1, 17.2].map(citedness => metrics.standIn({citedness})), [null, null, 0.05, 0.1, 17.2]);
+  // A journal that stopped long ago has a paper or two with a wrong year, and their citations for its mean.
+  assert.deepEqual([0, 1, 4, 5, 300].map(recent => metrics.standIn({citedness: 367, recent})), [null, null, null, 367, 367]);
+  assert.deepEqual([null, undefined].map(recent => metrics.standIn({citedness: 17.2, recent})), [17.2, 17.2], "an answer that does not say");
+  for (const none of [null, undefined, {}, {citedness: null}, {citedness: ""}, {citedness: "x"}, {citedness: -1}]) assert.equal(metrics.standIn(none), null, JSON.stringify(none));
+});
+
+test("what is no journal has no impact factor to stand in for", () => {
+  assert.deepEqual(["journal", "repository", "conference", "book series", "", undefined].map(type => metrics.standIn({citedness: 5.9, type})), [5.9, null, null, null, 5.9, 5.9]);
+  // An answer without a type: a preprint server is known by its name.
+  const named = ["arXiv", "arXiv (Cornell University)", "bioRxiv", "SSRN Electronic Journal", "Research Square", "Preprints.org", "Archives of Research", "Nature"];
+  assert.deepEqual(named.map(name => metrics.standIn({citedness: 5.9, name})), [null, null, null, null, null, null, 5.9, 5.9]);
+  assert.equal(metrics.standIn({citedness: 5.9, name: "Preprint Studies", type: "journal"}), 5.9, "its type says it is one");
+});
+
 test("journals that are written differently share one cache entry", () => {
   const same = ["Journal of Bacteriology", "The Journal of  Bacteriology", "JOURNAL OF BACTERIOLOGY"];
   const keys = new Set(same.map(name => metrics.cacheKey({name})));

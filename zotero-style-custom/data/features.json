@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "version": "0.62.2",
+ "version": "0.62.3",
  "baseline": "Installed Ethereal Style 6.0.76: all 50 simple and dotted preference feature IDs plus requested workflows",
  "sourceFeatureIDs": [
   "AIGenerateRemark",
@@ -97,7 +97,7 @@
     "test/runtime.test.mjs"
    ],
    "entryPoint": "IF · Custom",
-   "condition": "공식 카탈로그·저장 데이터 범위",
+   "condition": "공식 IF를 모르는 저널은 OpenAlex 값을 ‘~’와 함께 표시",
    "status": "implemented"
   },
   {

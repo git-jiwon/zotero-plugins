@@ -46,7 +46,7 @@
     const {dir, tables} = runtime.journalFigureLayers();
     if (!tables.length) throw new Error('the runtime records no journal tables');
     const catalog = Array.isArray(runtime.catalog) ? runtime.catalog : [];
-    // An impact factor: OpenAlex's means stand in the shipped table too, marked by their metric, and never in that column.
+    // An impact factor, which that column shows without a mark: OpenAlex's means stand in the shipped table too, told apart by their metric.
     const highest = catalog.reduce((best, row) =>
       Number.isFinite(row && row.impactFactor) && !row.metric && (!best || row.impactFactor > best.impactFactor) ? row : best, null);
     const said = [];

@@ -103,6 +103,10 @@ test('range rules: rating, year, IF, citations; open ends; unknown values', () =
  assert.equal(run([rule('year',{min:'',max:''})]),'1,2,3,4','a range with no bound is inactive');
  assert.equal(run([rule('impact',{min:45})]),'1');
  assert.equal(run([ex('impact',{min:45})]),'2,3,4');
+ // Where no impact factor is known the row shows OpenAlex's mean, and the rule goes by it.
+ const shown=[P(1,{impactFactor:44}),P(2,{impactEstimate:{value:50.2}}),P(3,{impactFactor:3,impactEstimate:null}),P(4,{impactEstimate:null})];
+ assert.deepEqual([[{min:45}],[{min:1}],[{max:45}]].map(([range])=>ids(M.filter(shown,{rules:[rule('impact',range)]}))),['2','1,2,3','1,3']);
+ assert.equal(ids(M.sortItems(shown,'if-desc')),'2,1,3,4');
  assert.equal(run([rule('citations',{min:100,max:500})]),'1');
  assert.equal(run([rule('citations',{min:100})]),'1,2');
  assert.equal(run([ex('citations',{min:100})]),'3,4');

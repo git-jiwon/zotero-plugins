@@ -1,6 +1,6 @@
-/* The IF column holds impact factors and nothing else. A journal whose impact
-   factor is not known is blank there, and OpenAlex's two-year mean citedness of
-   it, a different figure, stands in a column of its own. */
+/* The IF column has a journal's impact factor, and OpenAlex's two-year mean
+   citedness with a "~" where none is known. The mean, a different figure, is
+   never kept or handed on as an impact factor. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -165,26 +165,222 @@ test('the tables that ship: every publisher\'s figure is found by title and by e
   assert.deepEqual(['2018', '2019'].map(date => asked('Standards in Genomic Sciences', '2524-6372', date)), [[false, false, 'Environmental Microbiome', true], [false, true, 'Environmental Microbiome', false]]);
 });
 
-test('the IF cell is blank for a journal without an impact factor, and the other column has OpenAlex\'s figure from the start', async () => {
+test('where a journal has no known impact factor its IF cell has OpenAlex\'s mean, marked "~", from the start, and is blank only where there is neither', async () => {
   const {parseHTML} = await import('linkedom');
   const {document, window} = parseHTML('<html><body></body></html>');
   const {plugin, add, start} = library();
   const both = add(1, {publicationTitle: 'Journal of Both'}), only = add(2, {publicationTitle: 'Journal of the Mean', ISSN: '2049-3630'}), none = add(3, {publicationTitle: 'Journal of Neither'});
+  const book = add(4, {title: 'A Book of the Mean', ISSN: '2049-3630'}), talk = add(5, {proceedingsTitle: 'Proceedings of the Mean', ISSN: '2049-3630'});
   await start();
   try {
-    assert.deepEqual([both, only, none].map(item => plugin.displayValue('if', item)), ['56.1', '', '']);
+    // An item that names no journal has none of its figures, whatever ISSN it has: a book's is its series', or a reviewing journal's.
+    assert.deepEqual([book, talk].map(item => plugin.displayValue('if', item)), ['', '7.5']);
+    assert.deepEqual([both, only, none].map(item => plugin.displayValue('if', item)), ['56.1', '7.5', '']);
     assert.deepEqual([both, only, none].map(item => plugin.displayValue('oaCitedness', item)), ['18.92', '7.5', '']);
-    assert.equal(plugin.state(only).impactFactor, null);
+    // Known for what it is: beside the impact factor of the paper, and not in its place.
+    assert.deepEqual([both, only, none].map(item => [plugin.state(item).impactFactor, plugin.state(item).impactEstimate]),
+      [[56.1, null], [null, {value: 7.5, name: 'Journal of the Mean', checkedAt: '2026-09-22'}], [null, null]]);
     assert.match(plugin.state(both).impactSource, /JIF 2025/);
-    // Drawn: the figure, or a dash with no figure and no "~" in it; the tooltip says where the other figure is, if there is one.
+    assert.equal(plugin.state(only).impactSource, null);
+    // Drawn: the impact factor plain, the mean with its mark and in a quieter ink, or a dash; the tooltip says which it is and where it is from.
     const drawn = (key, item) => { window.ZoteroPane = {itemsView: {getRow: () => ({ref: item})}}; return plugin.renderCell(key, 0, '', {}, document); };
-    assert.deepEqual([both, only, none].map(item => drawn('if', item).textContent), ['56.1', '—', '—']);
-    assert.match(drawn('if', only).title, /공식 JIF 미확인.*‘OA 2년 평균 피인용’ 열/);
-    assert.doesNotMatch(drawn('if', none).title, /‘OA 2년 평균 피인용’ 열에서/, 'nothing there to point to');
+    assert.deepEqual([both, only, none].map(item => drawn('if', item).textContent), ['56.1', '~7.5', '—']);
+    const ink = item => drawn('if', item).lastElementChild.style.color;
+    assert.notEqual(ink(only), ink(both));
+    assert.equal(ink(only), drawn('oaCitedness', only).lastElementChild.style.color, 'as in the column of the means');
+    assert.equal(drawn('if', only).title, '≈ 7.5 · OpenAlex 2년 평균 피인용 · Journal of the Mean · checked 2026-09-22\n공식 IF를 찾지 못해 OpenAlex 값으로 채웠습니다. 대개 비슷하지만, 뉴스·논평이나 학회 초록을 많이 싣는 저널(Nature, Science, Lancet 등)은 공식 IF보다 많이 낮게 나옵니다.');
+    assert.match(drawn('if', both).title, /IF 56\.1 .*JIF 2025/);
+    assert.doesNotMatch(drawn('if', both).title, /OpenAlex/);
+    assert.match(drawn('if', none).title, /공식 IF도, 쓸 만한 OpenAlex 값도 찾지 못했습니다/);
     assert.match(drawn('oaCitedness', only).textContent, /7\.5/);
-    // Sorted, a blank one stands with the other blank ones.
-    assert.equal(plugin.value('if', only), plugin.value('if', none));
-    assert.notEqual(plugin.value('if', only), plugin.value('if', both));
+    assert.deepEqual([both, only, none].map(item => plugin.publicationTags(item)), [['IF 56.1 (2025)'], ['IF ~7.5'], []]);
+    // Sorted by the figure shown, of whichever kind; the blank ones stand apart.
+    const keys = [both, only, none].map(item => plugin.value('if', item));
+    assert.match(keys[1], /^1\|/);
+    assert.ok(keys[1] < keys[0]);
+    assert.doesNotMatch(keys[2], /^1\|/);
+  }
+  finally { await plugin.stop(); }
+});
+
+test('what OpenAlex answered about the journal stands before the table\'s mean, and a mean of nought is no figure', async () => {
+  const {parseHTML} = await import('linkedom');
+  const {document, window} = parseHTML('<html><body></body></html>');
+  const {plugin, add, start} = library({catalog: [...TABLE, mean('Journal of Today', ['0028-0836'], 6, {sourceURL: 'https://api.openalex.org/sources/S77'})]});
+  const only = add(1, {publicationTitle: 'Journal of the Mean', ISSN: '2049-3630'}), today = add(2, {publicationTitle: 'Journal of Today'}), none = add(3, {publicationTitle: 'Journal of Neither'});
+  await start();
+  try {
+    const answer = (item, row) => {
+      plugin.journalCache()[plugin.journalTools2.cacheKey(plugin.journalRecord(item))] = {v: 2, checkedAt: '2026-12-16T01:02:03.000Z', ...row};
+      plugin.bumpState();   // as the write of an answer does
+      window.ZoteroPane = {itemsView: {getRow: () => ({ref: item})}};
+      const cell = plugin.renderCell('if', 0, '', {}, document);
+      return [cell.textContent, cell.title.split('\n')[0]];
+    };
+    assert.deepEqual(answer(only, {name: 'The Journal of the Mean', citedness: 8.31, openAlexID: 'S1'}), ['~8.3', '≈ 8.31 · OpenAlex 2년 평균 피인용 · The Journal of the Mean · checked 2026-12-16']);
+    assert.equal(answer(none, {name: 'Journal of Neither', citedness: 0.4, openAlexID: 'S5'})[0], '~0.4', 'a journal the table does not have');
+    // Nought: a journal that has stopped, whose row in the table is the same record; or a second record, beside the journal's own in the table.
+    assert.deepEqual(answer(today, {name: 'Journal of Today', citedness: 0, openAlexID: 'S77'}), ['—', '이 저널은 공식 IF도, 쓸 만한 OpenAlex 값도 찾지 못했습니다. 저널명과 ISSN을 확인하세요.']);
+    assert.deepEqual(answer(today, {name: 'Journal of today', citedness: 0, openAlexID: 'S7'}), ['~6.0', '≈ 6 · OpenAlex 2년 평균 피인용 · Journal of Today · checked 2026-09-22']);
+    assert.equal(answer(none, {name: 'Journal of Neither', citedness: 0, openAlexID: 'S5'})[0], '—');
+    // OpenAlex knows the journal and has no mean for it, or does not know it: the table's.
+    assert.equal(answer(today, {name: 'Journal of Today', citedness: null, openAlexID: 'S77'})[0], '~6.0');
+    assert.equal(answer(today, {missing: true})[0], '~6.0');
+  }
+  finally { await plugin.stop(); }
+});
+
+test('an estimate found by the name alone, for a paper with another ISSN, is said to be a namesake\'s', () => {
+  const index = Journals.create([mean('Applied Studies', ['2049-3630', '2434-561X'], 3.8), mean('Loose Leaves', [], 1.2), page('Journal of Both', [], 56.1), mean('Journal of Both', ['1234-5679'], 18.9)]);
+  const says = fields => { const {estimate, namesake} = index.lookupDetail(paper(fields)); return [estimate?.impactFactor ?? null, namesake]; };
+  assert.deepEqual(says({publicationTitle: 'Applied Studies', ISSN: '0028-0836'}), [3.8, true]);
+  for (const ISSN of ['', '2049-3630', '2434561x', '0028-0836, 2049-3630', 'not an ISSN']) assert.deepEqual(says({publicationTitle: 'Applied Studies', ISSN}), [3.8, false], ISSN);
+  assert.deepEqual(says({publicationTitle: 'Loose Leaves', ISSN: '0028-0836'}), [1.2, false], 'a row without an ISSN has none to differ by');
+  assert.deepEqual(says({publicationTitle: 'Journal of Both', ISSN: '1234-5679'}), [18.9, false]);
+  assert.deepEqual(says({publicationTitle: 'Journal of Both', ISSN: '0028-0836'}), [18.9, true]);
+  assert.equal(index.lookupDetail(paper({publicationTitle: 'Journal of Both', ISSN: '0028-0836'})).record.impactFactor, 56.1, 'an impact factor is found as before');
+  // Only an ISSN says that a journal took another one's place; one found by its abbreviation is not said to have.
+  assert.deepEqual([{ISSN: '2049-3630'}, {journalAbbreviation: 'Applied Studies'}].map(by => index.lookupDetail(paper({publicationTitle: 'Leaves of Botany', ...by})).successor?.to ?? null), ['Applied Studies', null]);
+});
+
+test('a journal that only has the name of a paper\'s journal lends it no figure', async () => {
+  const {plugin, add, start} = library({catalog: [mean('Applied Studies', ['2049-3630'], 3.8, {sourceURL: 'https://api.openalex.org/sources/S9'})]});
+  plugin.journalIdentity = {...plugin.journalIdentity, registryByIssn: issn => issn === '2049-3630' ? {publisher: 'House of Today'} : null};
+  const [old, own, bare] = ['0028-0836', '2049-3630', ''].map((ISSN, i) => add(i + 1, {publicationTitle: 'Applied Studies', ISSN, date: '1965'}));
+  await start();
+  try {
+    const both = item => [plugin.displayValue('if', item), plugin.displayValue('oaCitedness', item)];
+    assert.deepEqual([old, own, bare].map(both), [['', ''], ['3.8', '3.8'], ['3.8', '3.8']]);
+    assert.equal(plugin.journalImpact('Applied Studies', '0028-0836', {estimate: true}), null);
+    assert.equal(plugin.journalImpact('Applied Studies', '2049-3630', {estimate: true}).value, 3.8);
+    assert.equal((await plugin.backfillPending(1)).journals, 1, 'it is one to ask OpenAlex about');
+    const answered = over => {
+      plugin.journalCache()['issn:00280836'] = {v: 2, checkedAt: '2026-12-16T01:02:03.000Z', name: 'Applied Studies', openAlexID: 'S5', ...over};
+      plugin.bumpState();
+      return both(old)[0];
+    };
+    // OpenAlex has the older journal: of another house, or of one it does not name. Or it has none by that ISSN.
+    assert.deepEqual([{citedness: 0, publisher: 'House of Then'}, {citedness: 0, publisher: ''}, {citedness: null}].map(answered), ['', '', '']);
+    assert.equal(answered({citedness: 2.5, publisher: 'House of Then'}), '2.5', 'its own figure, where it has one');
+    // One house: the journal changed its ISSN, and OpenAlex keeps a record for each.
+    assert.equal(answered({citedness: 0, publisher: 'House of Today'}), '3.8');
+    // A registry that does not know the house cannot say so.
+    plugin.journalIdentity = {...plugin.journalIdentity, registryByIssn: () => ({publisher: ''})};
+    assert.deepEqual([answered({citedness: 0, publisher: 'House of Today'}), answered({citedness: 0, publisher: ''})], ['', '']);
+  }
+  finally { await plugin.stop(); }
+});
+
+test('a preprint server has no figure in the IF column, by its type and, in an answer from before that was kept, by its name', async () => {
+  const {plugin, add, start} = library(), item = add(1, {publicationTitle: 'bioRxiv', ISSN: '2692-8205'});
+  await start();
+  try {
+    const both = () => { plugin.bumpState(); return [plugin.displayValue('if', item), plugin.displayValue('oaCitedness', item)]; };
+    plugin.discoverJSON = async () => ({results: [{id: 'https://openalex.org/S5', display_name: 'Server of Manuscripts', type: 'repository', issn_l: '2692-8205', issn: ['2692-8205'], works_count: 9000, summary_stats: {'2yr_mean_citedness': 4.4}}]});
+    assert.equal((await plugin.fetchJournalMetric(plugin.journalRecord(item), {refresh: true})).type, 'repository');
+    assert.deepEqual(both(), ['', '4.4']);
+    plugin.journalCache()['issn:26928205'] = {v: 2, checkedAt: '2026-12-16T01:02:03.000Z', name: 'bioRxiv (Cold Spring Harbor Laboratory)', openAlexID: 'S5', citedness: 4.4};
+    assert.deepEqual(both(), ['', '4.4']);
+  }
+  finally { await plugin.stop(); }
+});
+
+test('a mean that reads 0.0 or rests on a handful of papers leaves the IF cell blank, from the table and from OpenAlex alike', async () => {
+  const {plugin, add, start} = library({catalog: [...TABLE, mean('Stopped Transactions', ['0028-0836'], 367, {recent: 1}), mean('Quiet Journal', ['1476-4687'], .04),
+    mean('Small Journal', ['0022-3727'], 12.5, {recent: 5})]});
+  const titles = ['Stopped Transactions', 'Quiet Journal', 'Small Journal'], papers = titles.map((publicationTitle, i) => add(i + 1, {publicationTitle}));
+  const asked = add(9, {publicationTitle: 'Journal of Neither'});
+  await start();
+  try {
+    assert.deepEqual(papers.map(item => plugin.displayValue('if', item)), ['', '', '12.5']);
+    assert.deepEqual(papers.map(item => plugin.displayValue('oaCitedness', item)), ['367', '0.04', '12.5'], 'the column of the means has them as OpenAlex gives them');
+    assert.deepEqual(titles.map(title => plugin.journalImpact(title, '', {estimate: true})), [null, null, {value: 12.5, year: null, source: 'OpenAlex', estimate: true}]);
+    // The same of an answer: what it rests on is kept with it, and one from before that was asked for says nothing of it.
+    const answered = over => {
+      plugin.journalCache()[plugin.journalTools2.cacheKey(plugin.journalRecord(asked))] = {v: 2, checkedAt: '2026-12-16T01:02:03.000Z', name: 'Journal of Neither', openAlexID: 'S5', ...over};
+      plugin.bumpState();
+      return plugin.displayValue('if', asked);
+    };
+    assert.deepEqual([{citedness: 17, recent: 1}, {citedness: 17, recent: 40}, {citedness: 17}, {citedness: 17, recent: null}].map(answered), ['', '17', '17', '17']);
+    const year = new Date().getFullYear();
+    plugin.discoverJSON = async () => ({results: [{id: 'https://openalex.org/S5', display_name: 'Journal of Neither', works_count: 9000, summary_stats: {'2yr_mean_citedness': 17},
+      counts_by_year: [{year: year - 3, works_count: 1}, {year: year - 30, works_count: 200}]}]});
+    assert.equal((await plugin.fetchJournalMetric(plugin.journalRecord(asked), {refresh: true})).recent, 1);
+    plugin.bumpState();
+    assert.deepEqual([plugin.displayValue('if', asked), plugin.displayValue('oaCitedness', asked)], ['', '17']);
+  }
+  finally { await plugin.stop(); }
+});
+
+test('the papers of one journal have one figure, whichever of its ISSNs OpenAlex was asked about', async () => {
+  const title = 'Journal of Two Numbers', {plugin, add, start} = library({catalog: [mean(title, ['1234-5679', '2434-561X'], 18.9), mean('Journal of the Mean', ['2049-3630'], 7.5)]});
+  const papers = ['1234-5679', '2434-561X', ''].map((ISSN, i) => add(i + 1, {publicationTitle: title, ISSN})), other = add(9, {publicationTitle: 'Journal of the Mean'});
+  await start();
+  try {
+    const seen = () => [...papers.map(item => plugin.displayValue('if', item)), plugin.journalImpact(title, '', {estimate: true}).value];
+    assert.deepEqual(seen(), ['18.9', '18.9', '18.9', 18.9]);
+    plugin.journalCache()['issn:2434561X'] = {v: 2, checkedAt: '2026-12-16T01:02:03.000Z', name: title, openAlexID: 'S1', citedness: 17.2, recent: 900};
+    plugin.bumpState();
+    assert.deepEqual(seen(), ['17.2', '17.2', '17.2', 17.2], 'a new paper of a followed author has it too');
+    assert.equal(plugin.displayValue('if', other), '7.5', 'and no other journal');
+    plugin.journalCache()['issn:2434561X'].openAlexID = 'S7';
+    plugin.bumpState();
+    assert.deepEqual(seen(), ['18.9', '17.2', '18.9', 18.9], 'an answer about another record is for the ISSN it was asked by');
+  }
+  finally { await plugin.stop(); }
+});
+
+test('of one record of OpenAlex\'s the later look stands unless the two are far apart, and an answer without a count of recent papers has the table\'s', async () => {
+  const at = {sourceURL: 'https://api.openalex.org/sources/S77'}, title = 'Stopped Transactions';
+  const cases = [
+    [{checkedAt: '2026-12-31'}, {}, ['', '0'], 'taken back since the answer'],
+    [{checkedAt: '2026-12-31'}, {checkedAt: '2027-01-02T01:02:03.000Z'}, ['129', '129'], 'asked again since'],
+    [{checkedAt: '2026-12-31'}, {openAlexID: 'S7'}, ['129', '129'], 'the answer is of another record'],
+    [{impactFactor: 129, recent: 1}, {}, ['', '129'], 'the table knows that it is one paper\'s'],
+    [{impactFactor: 129, recent: 1}, {recent: 40}, ['129', '129'], 'the answer says itself what it rests on'],
+    // A step of over double or under half, between two figures that both say something of the journal: the table's.
+    [{impactFactor: 8}, {citedness: 15.9}, ['15.9', '15.9'], 'under double'],
+    [{impactFactor: 8}, {citedness: 16.1}, ['8', '8'], 'over double'],
+    [{impactFactor: 8}, {citedness: 4.1}, ['4.1', '4.1'], 'over half'],
+    [{impactFactor: 8}, {citedness: 3.9}, ['8', '8'], 'under half'],
+    [{impactFactor: 8}, {citedness: 0}, ['', '0'], 'the journal has stopped since'],
+    [{impactFactor: 8}, {recent: 2}, ['', '129'], 'the answer is two papers\''],
+    [{impactFactor: 0.04}, {citedness: 3}, ['3', '3'], 'the table\'s reads 0.0'],
+    [{impactFactor: 8}, {openAlexID: 'S7'}, ['129', '129'], 'far apart, and of another record']
+  ];
+  for (const [row, answer, wanted, why] of cases) {
+    const {plugin, add, start} = library({catalog: [mean(title, ['0028-0836'], 0, {...at, ...row})]}), item = add(1, {publicationTitle: title, ISSN: '0028-0836'});
+    await start();
+    try {
+      assert.equal(plugin.journalProfile(item), null);
+      plugin.journalCache()[plugin.journalTools2.cacheKey(plugin.journalRecord(item))] = {v: 2, checkedAt: '2026-12-16T01:02:03.000Z', name: title, citedness: 129, openAlexID: 'S77', works: 4100, ...answer};
+      plugin.bumpState();
+      assert.deepEqual([plugin.displayValue('if', item), plugin.displayValue('oaCitedness', item)], wanted, why);
+      const {citedness, works} = plugin.journalProfile(item);
+      assert.deepEqual([String(citedness), works], [wanted[1], 4100], 'the journals tab has the same figure: ' + why);
+    }
+    finally { await plugin.stop(); }
+  }
+});
+
+test('a paper from before its journal had today\'s name has no figure of OpenAlex\'s either, and a later one says whose it is', async () => {
+  const {parseHTML} = await import('linkedom');
+  const {document, window} = parseHTML('<html><body></body></html>');
+  const {plugin, add, start} = library({catalog: [mean('Environmental Microbiome', ['2524-6372'], 6.2)]});
+  const before = add(1, {publicationTitle: 'Standards in Genomic Sciences', date: '2015'}), after = add(2, {publicationTitle: 'Standards in Genomic Sciences', date: '2023'});
+  await start();
+  try {
+    const drawn = item => { window.ZoteroPane = {itemsView: {getRow: () => ({ref: item})}}; return plugin.renderCell('if', 0, '', {}, document); };
+    // Asked under the old name, OpenAlex answers with the journal of today.
+    for (const asked of [null, {v: 2, name: 'Environmental Microbiome', citedness: 6.4, openAlexID: 'S3', checkedAt: '2026-12-16'}]) {
+      if (asked) plugin.journalCache()[plugin.journalTools2.cacheKey(plugin.journalRecord(before))] = asked;
+      plugin.bumpState();
+      assert.equal(drawn(before).textContent, '—');
+      assert.match(drawn(before).title, /이름이 바뀌었습니다\(지금 Environmental Microbiome\)/);
+      assert.deepEqual(plugin.publicationTags(before), []);
+      assert.equal(drawn(after).textContent, asked ? '~6.4' : '~6.2');
+      assert.match(drawn(after).title, / · Environmental Microbiome · checked /);
+    }
   }
   finally { await plugin.stop(); }
 });
@@ -200,7 +396,8 @@ test('an IF typed into Extra or answered by easyScholar stands where the table h
     fields.extra = '';
     assert.deepEqual(said(), [8.8, null, 'easyScholar · 2026-12-01 · JIF year unspecified']);
     plugin.cache.journalRanks = {};
-    assert.deepEqual(said(), [null, null, null], 'neither has one any more, and OpenAlex\'s 7.5 does not take their place');
+    assert.deepEqual(said(), [null, null, null], 'neither has one any more, and OpenAlex\'s 7.5 is not kept as one');
+    assert.deepEqual(plugin.publicationTags(item), ['IF ~7.5'], 'it is shown, with its mark');
     // A journal the table has: the publisher's figure, with its year.
     assert.deepEqual(said(both).slice(0, 2), [56.1, 2025]);
     fields.publicationTitle = 'Journal of Both';
@@ -279,7 +476,7 @@ test('easyScholar\'s answer about the journal of today is marked on a paper unde
   finally { await plugin.stop(); }
 });
 
-test('an OpenAlex figure kept as an impact factor is dropped at the start: not shown, and not sent to the phone', async () => {
+test('an OpenAlex figure kept as an impact factor is dropped at the start, is never kept as one again, and is not sent to the phone', async () => {
   const kept = (impactFactor, impactSource, title) => ({metrics: {impactFactor, impactYear: 2025, impactSource, impactKey: Journals.name(title) + '||c2', citations: 12, citationSource: 'OpenAlex'}, seconds: 90});
   const {plugin, stored, add, start} = library({items: {
     '1:K1': kept(7.5, 'Journal of the Mean · JIF 연도 미표기 · https://openalex.org/S1 · checked 2026-09-22', 'Journal of the Mean'),
@@ -295,6 +492,11 @@ test('an OpenAlex figure kept as an impact factor is dropped at the start: not s
     assert.equal(facts('1:K2').jif, 56.1);
     assert.equal(facts('1:K4').seconds, 5);
     assert.equal(plugin.metrics(first).impactFactor, null);
+    // Shown in its cell with the mark, it leaves no trace on the paper's record.
+    assert.equal(plugin.state(first).impactEstimate.value, 7.5);
+    assert.equal(plugin.displayValue('if', first), '7.5');
+    assert.deepEqual([stored.items['1:K1'].metrics.impactFactor, 'impactEstimate' in stored.items['1:K1'].metrics, 'impactEstimate' in stored.items['1:K1']], [null, false, false]);
+    assert.equal('jif' in facts('1:K1'), false);
     // The older plugin's own answer was an impact factor: it stays though that plugin's store is gone, as long as the paper is in that journal.
     assert.equal(plugin.metrics(older).impactFactor, 3.3);
     assert.equal(facts('1:K3').jif, 3.3);
@@ -327,7 +529,8 @@ test('the two kinds of figure of a journal stand side by side in the index, and 
 });
 
 test('a journal\'s impact factor by name: none for a renamed journal, a shared title or OpenAlex\'s figure', async () => {
-  const {plugin, start} = library({catalog: [...TABLE, page('Microbiology-SGM', ['1350-0872'], 4.3), page('Twins', ['1234-5679'], 2), page('Twins', ['2049-3630'], 11)]});
+  const {plugin, start} = library({catalog: [...TABLE, page('Microbiology-SGM', ['1350-0872'], 4.3), page('Twins', ['1234-5679'], 2), page('Twins', ['2049-3630'], 11),
+    mean('Environmental Microbiome', ['2524-6372'], 6.2), mean('Stopped Journal', ['0028-0836'], 0)]});
   await start();
   try {
     assert.deepEqual(plugin.journalImpact('Microbiology-SGM'), {value: 4.3, year: 2025, source: 'https://www.nature.com/metrics'});
@@ -336,6 +539,11 @@ test('a journal\'s impact factor by name: none for a renamed journal, a shared t
     assert.equal(plugin.journalImpact('Twins'), null);
     assert.equal(plugin.journalImpact('Journal of Neither'), null);
     assert.equal(plugin.journalImpact(''), null);
+    // Asked for, OpenAlex's mean where there is no impact factor, and said to be one.
+    const either = title => plugin.journalImpact(title, '', {estimate: true});
+    assert.deepEqual(either('Journal of the Mean'), {value: 7.5, year: null, source: 'OpenAlex', estimate: true});
+    assert.deepEqual(either('Journal of Both'), {value: 56.1, year: 2025, source: 'https://www.nature.com/metrics'});
+    assert.deepEqual(['Journal of General Microbiology', 'Standards in Genomic Sciences', 'Stopped Journal', 'Journal of Neither', 'Twins', ''].map(either), [null, null, null, null, null, null]);
   }
   finally { await plugin.stop(); }
 });

@@ -108,7 +108,7 @@
       "label": "IF 열 사용",
       "type": "boolean",
       "default": true,
-      "description": "IF · 공식 카탈로그·저장 데이터 범위",
+      "description": "IF · 공식 IF를 모르는 저널은 OpenAlex 값을 ‘~’와 함께 표시",
       "consumer": "featureEnabled"
     },
     {
