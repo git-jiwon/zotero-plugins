@@ -30,8 +30,8 @@ function fixture(schema){
  const click=async text=>{const button=[...doc.querySelectorAll('button')].find(b=>b.textContent===text||b.getAttribute('aria-label')===text);assert.ok(button,text);button.dispatchEvent(new win.Event('click',{bubbles:true}));await settle();};
  return {doc,win,runtime,values,calls,status,mount,row,input,edit,click};
 }
-test('real schema renders all ten categories and every typed runtime-bound setting',async()=>{
- const f=fixture(Schema.schema),pane=f.mount();await pane.ready;assert.equal(f.doc.querySelectorAll('.scs-nav button').length,11);assert.equal(f.doc.querySelectorAll('[data-setting]').length,Schema.schema.settings.length);assert.ok(Schema.schema.settings.length>=100);
+test('real schema renders all twelve categories and every typed runtime-bound setting',async()=>{
+ const f=fixture(Schema.schema),pane=f.mount();await pane.ready;assert.equal(f.doc.querySelectorAll('.scs-nav button').length,12);assert.equal(f.doc.querySelectorAll('[data-setting]').length,Schema.schema.settings.length);assert.ok(Schema.schema.settings.length>=100);
  for(const spec of Schema.schema.settings){const row=f.row(spec.key);assert.ok(row.querySelector('.scs-help'));assert.ok(row.querySelector('[aria-describedby]'));if(spec.secret)assert.equal(f.input(spec.key).type,'password');}
  pane.destroy();
 });
@@ -97,15 +97,13 @@ test('the start-here block lists only the blank keys and sends each to its field
  assert.ok(!shown().includes('citationEmail'),'a filled key leaves the block');
  pane.destroy();
 });
-test('start here: a Korean Zotero with the language never chosen is offered 한국어 first; a detected bridge and Translate for Zotero are named, not asked for',async()=>{
+test('start here: a Korean Zotero with the language never chosen is offered 한국어 first; what was found by itself (the bridge, Translate for Zotero, a key in ZotPoP) is not asked for',async()=>{
  const f=fixture(Schema.schema);
- f.runtime.setupHints=()=>({suggestLanguage:'ko-KR',openalexInherited:true,translator:'pdftranslate',translatorLabel:'Translate for Zotero',ai:{available:true,source:'bridge',label:'Claude 계정 (이 컴퓨터)'}});
+ f.runtime.setupHints=()=>({suggestLanguage:'ko-KR',openalexInherited:true,translator:'pdftranslate',ai:{available:true,source:'bridge',label:'Claude 계정 (이 컴퓨터)'}});
  const pane=f.mount();await pane.ready;
  const shown=()=>[...f.doc.querySelectorAll('.scs-first-list button')].filter(b=>!b.hidden).map(b=>b.dataset.first);
  assert.deepEqual(shown(),['language','citationEmail'],'language first; the AI, translation and OpenAlex rows are not asked for when found (the OpenAlex key typed into ZotPoP counts)');
- const found=f.doc.querySelector('.scs-first-found');
- assert.ok(found&&!found.hidden,'what was found is said');
- assert.match(found.textContent,/Claude 계정 \(이 컴퓨터\)/);assert.match(found.textContent,/Translate for Zotero/);assert.match(found.textContent,/ZotPoP/);
+ assert.deepEqual([...f.doc.querySelector('.scs-first').children].map(part=>part.className),['scs-first-head','scs-first-list'],'a head and the rows, nothing more');
  const row=f.doc.querySelector('[data-first="language"]');
  assert.match(row.textContent,/Zotero/);
  row.dispatchEvent(new f.win.Event('click',{bubbles:true}));await settle();
@@ -121,7 +119,59 @@ test('start here without a bridge says how to get one, and a DeepL key row says 
  const pane=f.mount();await pane.ready;
  assert.match(f.doc.querySelector('[data-first="aiServer"]').textContent,/플러그인 폴더에서 실행: bridge\/install\.sh/);
  assert.match(f.doc.querySelector('[data-first="deeplApiKey"]').textContent,/Translate for Zotero/);
- assert.ok(f.doc.querySelector('.scs-first-found').hidden,'nothing found, nothing said');
+ pane.destroy();
+});
+test('추천 끄기 takes the start-here block away for good, says where it is turned on again, and there it comes back',async()=>{
+ const f=fixture(Schema.schema),pane=f.mount();await pane.ready;
+ const block=f.doc.querySelector('.scs-first'),off=[...block.querySelectorAll('button')].find(one=>one.textContent==='추천 끄기');
+ assert.ok(!block.hidden&&off.closest('.scs-first-head'),'beside the heading');
+ await f.click('추천 끄기');
+ assert.deepEqual(f.calls.at(-1),['set','setupTips',false]);assert.equal(block.hidden,true);
+ assert.equal(f.doc.querySelector('.scs-message').textContent,'추천을 껐습니다. 메뉴·디자인의 ‘비어 있는 설정 추천’에서 다시 켤 수 있습니다.');
+ await pane.refreshStatus();assert.equal(block.hidden,true,'whatever else is still blank');
+ pane.destroy();
+ const g=fixture(Schema.schema);g.values.setupTips=false;const again=g.mount();
+ assert.equal(g.doc.querySelector('.scs-first').hidden,true,'not even for a moment when the settings are opened');
+ await again.ready;assert.equal(g.doc.querySelector('.scs-first').hidden,true);
+ g.edit('setupTips',true,'change');await settle();assert.equal(g.doc.querySelector('.scs-first').hidden,false);
+ // Not saved: the block stays, and says why.
+ g.runtime.setSetting=async()=>{throw Error('disk full');};await g.click('추천 끄기');
+ assert.equal(g.doc.querySelector('.scs-first').hidden,false);assert.match(g.doc.querySelector('.scs-message').textContent,/disk full/);
+ again.destroy();
+});
+test('with nothing left to fill there is no start-here block',async()=>{
+ const f=fixture(Schema.schema);f.runtime.setupHints=()=>({openalexInherited:true,translator:'pdftranslate',ai:{available:true,source:'bridge'}});f.values.citationEmail='someone@example.org';
+ const pane=f.mount();await pane.ready;assert.equal(f.doc.querySelector('.scs-first').hidden,true);pane.destroy();
+});
+test('동기화 is one page: the place first, then only what belongs to it, and the PDF rows once PDFs are kept there',async()=>{
+ const f=fixture(Schema.schema),pane=f.mount();await pane.ready;pane.selectCategory('sync');
+ const shown=()=>[...f.doc.querySelectorAll('.scs-category[data-category="sync"] [data-setting]')].filter(row=>!row.hidden).map(row=>row.dataset.setting);
+ assert.deepEqual(shown(),['syncPlace','webdavStatus','open-file-sync','syncRecords']);
+ f.edit('syncRecords',true,'change');await settle();
+ assert.deepEqual(shown(),['syncPlace','webdavStatus','open-file-sync','syncRecords','syncStatus','sync-now']);
+ f.edit('syncPlace','folder','change');await settle();
+ assert.deepEqual(shown(),['syncPlace','driveFolder','syncRecords','syncStatus','sync-now','drivePDFs']);
+ f.edit('drivePDFs',true,'change');await settle();
+ assert.deepEqual(shown().slice(-4),['drivePDFs','pdfStatus','pdf-move','pdf-paths']);
+ f.edit('syncPlace','webdav','change');await settle();assert.ok(!shown().some(key=>/pdf|drive/i.test(key)));
+ pane.destroy();
+});
+test('a folder is picked in the system\'s window and saved at once; typed, it waits for 적용; left blank, the field says which one is used',async()=>{
+ const f=fixture(Schema.schema);f.values.syncPlace='folder';let picked='/drive/Zotero',notice='';const asked=[];
+ f.runtime.pickFolder=async(key,win)=>{asked.push([key,win===f.win]);if(picked instanceof Error)throw picked;return picked;};f.runtime.settingHint=async key=>key==='driveFolder'&&!f.values.driveFolder?'/found/Zotero':'';f.runtime.settingNotice=async key=>key==='driveFolder'?notice:'';
+ const pane=f.mount();await pane.ready;await settle();pane.selectCategory('sync');
+ const row=f.row('driveFolder'),pick=[...row.querySelectorAll('button')].find(one=>one.textContent==='고르기'),apply=[...row.querySelectorAll('button')].find(one=>one.textContent==='적용');
+ assert.equal(f.input('driveFolder').getAttribute('placeholder'),'/found/Zotero');assert.equal(apply.hidden,true,'nothing to apply');
+ assert.equal(pick.getAttribute('data-opens'),'external','the self-check leaves it alone');
+ notice='고른 폴더가 지금 없습니다.';
+ await f.click('드라이브 폴더 고르기');
+ assert.deepEqual(asked,[['driveFolder',true]]);assert.deepEqual(f.calls.at(-1),['set','driveFolder','/drive/Zotero']);assert.equal(f.input('driveFolder').value,'/drive/Zotero');assert.equal(apply.hidden,true);
+ assert.equal(f.input('driveFolder').getAttribute('placeholder'),'');assert.equal(row.querySelector('.scs-notice').textContent,notice,'what is the matter with it is asked again');
+ picked='';const before=f.calls.length;await f.click('드라이브 폴더 고르기');assert.equal(f.calls.length,before,'closed without choosing');
+ picked=new Error('no window');await f.click('드라이브 폴더 고르기');assert.match(row.textContent,/폴더를 고르지 못했습니다: no window/);
+ f.edit('driveFolder','/typed');assert.equal(apply.hidden,false);assert.equal(f.values.driveFolder,'/drive/Zotero');
+ f.runtime.setSetting=async()=>{throw Error('그 폴더가 이 컴퓨터에 없습니다. 폴더를 만든 뒤 다시 고르세요.');};
+ await f.click('드라이브 폴더 적용');assert.match(row.textContent,/적용하지 못했습니다: 그 폴더가 이 컴퓨터에 없습니다/);assert.equal(f.input('driveFolder').value,'/typed','and it is there to be put right');
  pane.destroy();
 });
 test('an action that failed once shows its later success as a success, and number fields always say their range',async()=>{
@@ -355,7 +405,7 @@ test('a newer AI bridge is said right under the bridge\'s status and under 로�
  const asked=[];let notices={bridgeSetupStatus:STATUS,aiLocalModel:LIST},late=null;
  f.runtime.settingNotice=async key=>{asked.push(key);if(late&&key==='aiLocalModel'){const wait=late;late=null;return wait;}return notices[key]||'';};
  const pane=f.mount();await pane.ready;pane.selectCategory('ai');
- assert.deepEqual([...new Set(asked)].sort(),['aiLocalModel','bridgeSetupStatus'],'only the rows that can carry one are asked');
+ assert.deepEqual([...new Set(asked)].sort(),['aiLocalModel','bridgeSetupStatus','driveFolder','drivePDFs'],'only the rows that can carry one are asked');
  const notice=key=>f.row(key).querySelector('.scs-notice');
  assert.deepEqual([notice('bridgeSetupStatus').textContent,notice('bridgeSetupStatus').hidden],[STATUS,false]);
  assert.deepEqual([notice('aiLocalModel').textContent,notice('aiLocalModel').hidden],[LIST,false]);

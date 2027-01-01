@@ -124,9 +124,15 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     // Installing the AI bridge from the settings, on Windows (bridge/install.ps1, packed in the XPI).
     const BridgeSetup=typeof CustomStyleBridgeSetup!=="undefined"?CustomStyleBridgeSetup:require("./bridge-setup.js");
     this.bridgeSetup=BridgeSetup.create({Zotero:this.Z,runtime:this});
-    // Reading and AI records of the reader's other computers, by way of Zotero's WebDAV server. Off until it is turned on.
+    // The folder another app carries between the reader's computers, Google Drive's first (the settings' 동기화).
+    const DriveFolder=typeof CustomStyleDriveFolder!=="undefined"?CustomStyleDriveFolder:require("./drive-folder.js");
+    this.drive=DriveFolder.create({Zotero:this.Z,runtime:this});
+    // Reading and AI records of the reader's other computers, by way of Zotero's WebDAV server or of that folder. Off until it is turned on.
     const RecordSync=typeof CustomStyleRecordSync!=="undefined"?CustomStyleRecordSync:require("./record-sync.js");
     this.recordSync=RecordSync.create({Zotero:this.Z,runtime:this});
+    // PDFs in that folder, with Zotero linking to them. Off until it is turned on.
+    const PDFFolder=typeof CustomStylePDFFolder!=="undefined"?CustomStylePDFFolder:require("./pdf-folder.js");
+    this.pdfs=PDFFolder.create({Zotero:this.Z,runtime:this});
     // Listening, a summary, a chat and a translation inside the reader. Idle until a reader opens the panel.
     const ReaderAssist=typeof CustomStyleReaderAssist!=="undefined"?CustomStyleReaderAssist:require("./reader-assist.js");
     this.readerAssist=ReaderAssist.create({Zotero:this.Z,runtime:this});
@@ -231,7 +237,14 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     const definition=this.settingDefinition(key);if(!definition)throw new Error('Unknown setting: '+key);
     // A note is read, never written: its text is what the runtime found, not a
     // stored preference, so it never reaches the preference store or validate().
-    if(definition.type==='note')return key==='updateStatus'?this.updateSummary():key==='bridgeSetupStatus'?this.bridgeSetupSummary():key==='syncStatus'?this.recordSyncSummary():this.journalFigureSummary();
+    if(definition.type==='note')switch(key){
+      case 'updateStatus':return this.updateSummary();
+      case 'bridgeSetupStatus':return this.bridgeSetupSummary();
+      case 'webdavStatus':return this.webdavSummary();
+      case 'syncStatus':return this.recordSyncSummary();
+      case 'pdfStatus':return this.pdfs.summary();
+      default:return this.journalFigureSummary();
+    }
     if(key==='aiServer')return this.aiServer();
     let value=this.pref(key,undefined);
     if(value===undefined){
@@ -244,6 +257,9 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   }
   async setSetting(key,value,{apply=true}={}) {
     this.settingsTools.validate(key,value);
+    if(key==='driveFolder'){value=value.trim();await this.drive.check(value);}
+    // Not turned on where it could not work: the row says why.
+    if(key==='drivePDFs'&&value)await this.pdfs.prepare();
     // Anything remembered from a preference is dropped the moment one is set.
     this.timeFormatMemo = null;
     this.bumpState();
@@ -298,6 +314,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
      leaves the AI bridge on the computer as it was, so the bridge's status says when this plugin carries a newer one,
      and 로컬 AI 모델 says why it has no ChatGPT models while the bridge is older than 1.4.0. Each says how to update. */
   async settingNotice(key) {
+    if(key==='driveFolder')return this.driveFolderNotice();
+    if(key==='drivePDFs')return this.pdfs.notice();
     if(key!=='bridgeSetupStatus'&&key!=='aiLocalModel')return '';
     let info=null;try{info=await this.assist?.bridgeInfo?.()||null;}catch(error){info=null;}
     if(!info||(key==='aiLocalModel'?info.lists:!info.outdated))return '';
@@ -311,6 +329,22 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     else{let command='';try{command=this.assist?.installCommand?.()||'';}catch(error){command='';}how=t('플러그인 폴더에서 다시 실행하세요: {0}').replace('{0}',command||'bridge/install.sh');}
     return [head,here,how].filter(Boolean).join(' ');
   }
+  // The folder for the records and the PDFs: what is the matter with it, and for an empty field the one that was found.
+  async driveFolderNotice() {
+    if(this.getSetting('syncPlace')!=='folder'||await this.drive.home({again:true}))return '';
+    return this.t(this.getSetting('driveFolder')?'고른 폴더가 지금 없습니다. 그 폴더가 있는 앱이나 디스크를 켜거나 다시 고르세요.':'이 컴퓨터에서 구글 드라이브 앱의 폴더를 찾지 못했습니다. 앱을 설치해 켜거나(google.com/drive/download), ‘고르기’로 폴더를 직접 고르세요.');
+  }
+  async settingHint(key) {
+    if(key!=='driveFolder'||this.getSetting('syncPlace')!=='folder'||this.getSetting('driveFolder'))return '';
+    return (await this.drive.home())?.path||'';
+  }
+  // The system's own window for a folder. Resolves to the chosen path, or '' when it was closed.
+  async pickFolder(key,win) {
+    const {FilePicker}=(win?.ChromeUtils||ChromeUtils).importESModule('chrome://zotero/content/modules/filePicker.mjs');
+    const picker=new FilePicker();picker.init(win,this.t('드라이브 폴더 고르기'),picker.modeGetFolder);
+    const at=await this.drive.home();if(at)picker.displayDirectory=at.chosen?at.path:at.drive;
+    return await picker.show()===picker.returnOK?picker.file:'';
+  }
   async resetSettings(category) {
     if(!this.settingsSchema.categories.some(row=>row.id===category))throw new Error('Unknown category');
     // What the reader typed -- a server address, a model name, an email, CSS -- is kept, as keys are: a reset brings back defaults, not blanks.
@@ -320,7 +354,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   }
   async applySettings(keys=[]) {
     if(!this.active||this.stopping)return;
-    if(keys.includes('syncRecords'))this.recordSync.apply();
+    if(['syncRecords','syncPlace','driveFolder'].some(key=>keys.includes(key)))this.recordSync.apply();
     this.syncFeatureColumns();
     // A column's minimum is fixed when it is registered, so a new floor registers each again.
     if(keys.includes('columnMinWidth'))this.relabelColumns();
@@ -349,10 +383,16 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     await this.refreshWindows();
   }
   async runSettingAction(action,options={}) {
+    // The settings window may be closed while the work goes on. What is left of it then answers with an error, which does not end the work.
+    const line=options.progress;
+    if(typeof line==='function')options={...options,progress:text=>{try{line(text);}catch(_){}}};
     // Revealing a folder and the AI bridge's buttons have nothing to do with the library
     // window, so they are answered before one is demanded.
     if(action==='journalFolder')return this.revealJournalFolder();
     if(action==='syncRecords')return this.syncRecordsNow(options);
+    if(action==='movePDFs')return this.pdfs.move(options);
+    if(action==='fixPDFPaths')return this.pdfs.fix(options);
+    if(action==='fileSyncSettings')return this.openFileSyncSettings();
     if(CustomStyleRuntime.BRIDGE_ACTIONS.includes(action))return this.runBridgeAction(action,options);
     const win=this.Z.getMainWindow?.();if(!win)throw new Error('Zotero 문헌 창을 열어 주세요.');
     const selected=this.selected(win);
@@ -382,16 +422,37 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   bridgeSetupSummary() {
     try { return this.bridgeSetup?.summary?.() || ''; } catch (error) { return ''; }
   }
+  // What Zotero's file syncing has to have before its WebDAV server can be used here, by the word record-sync.js ends a run with.
+  get WEBDAV_NEEDS() {
+    return {
+      mode:'Zotero가 내 라이브러리의 첨부파일을 WebDAV로 동기화할 때만 쓸 수 있습니다. Zotero 설정의 ‘파일 동기화’에서 WebDAV를 고르세요.',
+      account:'Zotero가 아직 WebDAV 서버를 확인하지 않았습니다. Zotero 설정의 ‘파일 동기화’에서 주소와 로그인을 넣고 ‘서버 검증’을 누르세요.'
+    };
+  }
+  // Whether that server is ready, in words for the settings. Neither its address nor the login is shown.
+  webdavSummary() {
+    const {Local}=this.Z.Sync?.Storage||{},library=this.Z.Libraries?.userLibraryID;
+    let need='mode';
+    try{if(Local.getEnabledForLibrary(library)&&Local.getModeForLibrary(library)==='webdav')need=this.Z.Sync.Runner.getStorageController('webdav').verified?'':'account';}catch(_){}
+    return this.t(need?this.WEBDAV_NEEDS[need]:'준비되었습니다. Zotero가 첨부파일을 올리는 서버를 그대로 씁니다.');
+  }
+  // Zotero's own page for it, by the name it has in this version.
+  openFileSyncSettings() {
+    const pages=(this.Z.PreferencePanes?.builtInPanes||[]).map(pane=>pane.id),page=['zotero-prefpane-account','zotero-prefpane-sync'].find(id=>pages.includes(id));
+    if(!page||typeof this.Z.Utilities?.Internal?.openPreferences!=='function')throw new Error('Zotero의 설정을 열지 못했습니다. Zotero 설정에서 ‘파일 동기화’를 찾아 여세요.');
+    this.Z.Utilities.Internal.openPreferences(page,{scrollTo:'#storage-settings'});
+  }
   /* How the records of the reader's computers stand (record-sync.js), in words for the settings: what is under way, or what
      stopped the last run and what to do about it, then when all was last in step and what there is of the other computers. */
   recordSyncSummary() {
-    const {on,step,working,why,code,at,left,others}=this.recordSync.status(),say=(text,...values)=>values.reduce((line,value,i)=>line.replace('{'+i+'}',value),this.t(text));
+    const {on,folder,step,working,why,code,at,left,others}=this.recordSync.status(),say=(text,...values)=>values.reduce((line,value,i)=>line.replace('{'+i+'}',value),this.t(text));
     if(!on)return this.t('꺼져 있습니다.');
     if(working)return step?.reading?say('받는 중 {0}/{1}',step.reading,step.of):step?.sending?say('올리는 중 {0}/{1}',step.sending,step.of):this.t('동기화하는 중…');
     const when=time=>{const date=this.localStamp(typeof time==='number'&&time?new Date(time).toISOString():time);return date?this.formatStamp(date):'';};
     const stopped={
-      mode:'Zotero가 내 라이브러리의 첨부파일을 WebDAV로 동기화할 때만 쓸 수 있습니다. Zotero 설정의 ‘파일 동기화’에서 WebDAV를 고르세요.',
-      account:'Zotero가 아직 WebDAV 서버를 확인하지 않았습니다. Zotero 설정의 ‘파일 동기화’에서 주소와 로그인을 넣고 ‘서버 검증’을 누르세요.',
+      ...this.WEBDAV_NEEDS,
+      folder:'드라이브 폴더가 지금 없습니다. 드라이브 앱이 켜져 있는지 확인하거나 ‘드라이브 폴더’에서 직접 고르세요. 폴더가 보이면 다시 동기화합니다.',
+      place:'드라이브 폴더의 파일을 읽거나 쓰지 못했습니다. 드라이브 앱의 상태와 남은 공간을 확인하세요. 나중에 다시 시도합니다.',
       login:'WebDAV 서버가 로그인을 받지 않았습니다. Zotero 설정의 ‘파일 동기화’에서 사용자 이름과 비밀번호를 확인하세요.',
       offline:'인터넷에 연결되어 있지 않습니다. 연결되면 다시 동기화합니다.',
       full:'WebDAV 서버에 남은 공간이 없습니다. 공간을 비우면 다시 동기화합니다.',
@@ -402,7 +463,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     if(at)lines.push(say('마지막 동기화: {0}',when(at)));else if(!why)lines.push(this.t('Zotero를 켠 뒤 아직 동기화하지 않았습니다. 곧 시작합니다.'));
     if(left)lines.push(say('{0}개 파일은 다음에 다시 시도합니다.',left));
     if(others.n)lines.push(say('함께 쓰는 다른 컴퓨터: {0}대 (마지막 기록 {1})',others.n,when(others.at)||'—'));
-    else if(at)lines.push(this.t('아직 다른 컴퓨터의 기록이 없습니다. 다른 컴퓨터에서도 이 설정을 켜세요.'));
+    else if(at)lines.push(this.t(folder?'아직 다른 컴퓨터의 기록이 없습니다. 다른 컴퓨터에서도 같은 드라이브 폴더를 고르고 이 설정을 켜세요.':'아직 다른 컴퓨터의 기록이 없습니다. 다른 컴퓨터에서도 이 설정을 켜세요.'));
     return lines.join(' · ');
   }
   // 지금 동기화. `progress` is the pane's line under the button; a run that did not go through is its error, in the same words.
@@ -533,7 +594,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     let pdftranslate = false; try { pdftranslate = !!this.Z.PDFTranslate?.api; } catch (_) { }
     const deepl = !!String(this.pref('deeplApiKey', '') || '').trim();
     let ai = {available: false, source: 'none'}; try { ai = this.assist?.status?.() || ai; } catch (_) { }
-    return {suggestLanguage, openalexInherited, translator: deepl ? 'deepl' : pdftranslate ? 'pdftranslate' : null, translatorLabel: pdftranslate && !deepl ? 'Translate for Zotero' : null, ai};
+    return {suggestLanguage, openalexInherited, translator: deepl ? 'deepl' : pdftranslate ? 'pdftranslate' : null, ai};
   }
   getSettingsStatus() {
     const win=this.Z.getMainWindow?.(),selected=win?this.selected(win):[];const reader=win?.Zotero_Tabs&&this.Z.Reader?.getByTabID?.(win.Zotero_Tabs.selectedID),attachment=reader&&this.Z.Items.get(reader.itemID),item=(attachment?.parentID&&this.Z.Items.get(attachment.parentID))||selected[0];
@@ -1036,6 +1097,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       }
       if(type==='item'&&(event==='modify'||event==='add'))for(const id of ids||[]){try{this.mirrorMemoNote(id);}catch(error){this.Z.logError?.(error);}}
       if(type==='item'&&event==='modify')for(const id of ids||[]){try{const changed=this.Z.Items?.get?.(id);if(changed)this.forgetIfIdentityChanged(changed);}catch(error){this.Z.logError?.(error);}}
+      // A PDF that was added here, or one in the drive that the sync has brought.
+      if(type==='item'&&event==='add')try{this.pdfs.arrived(ids);}catch(error){this.Z.logError?.(error);}
       // Another library tab in front (Zotero 11): what the plugin puts on a list goes with it.
       if(type==='tab')for(const [win,state] of [...this.windows])try{this.followLibrary(win,state);}catch(error){this.Z.logError?.(error);}
       /* A sync rewrites every item it touches. Answering each one queues a
@@ -1060,6 +1123,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     // Off the start path: a library sweep must not delay a window opening.
     this.scheduleFlush(60000);
     this.recordSync.start();
+    this.pdfs.start();
     Promise.resolve().then(() => this.pruneDeletedItems()).catch(error => this.Z.logError(error));
     Promise.resolve().then(() => this.brightenStatusTagColors()).catch(error => this.Z.logError(error));
   }
@@ -1104,6 +1168,43 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     }
     return {...own, seconds: (Number(own.seconds) || 0) + there.s, lastRead: time(there.l) > time(own.lastRead) ? there.l : own.lastRead,
       readingAttachments: files, ...(last && {readingAttachmentID: last})};
+  }
+  /* A PDF has another attachment in Zotero from now on (pdf-folder.js), with a number and a key of its own. What the store
+     has for the one before goes over: the reading of its pages, which stays under the key it began with on every computer
+     (record-sync.js), the saved tab groups it is in, and what undoing a merge brings back. `from` is {id, key, libraryID};
+     its number is 0 where it is not in the library any more. */
+  fileReplaced(from, to) {
+    const old = String(from.id), now = String(to.id), time = value => Date.parse(value || '') || 0;
+    let changed = false;
+    const moveIn = files => {
+      const was = from.id && files?.[old];
+      if (!was) return;
+      // It may have been read under its new number before this.
+      const since = files[now], [last, first] = time(since?.lastRead) > time(was.lastRead) ? [since, was] : [was, since], pageTimes = {...was.pageTimes};
+      for (const [page, seconds] of Object.entries(since?.pageTimes || {})) pageTimes[page] = (Number(pageTimes[page]) || 0) + (Number(seconds) || 0);
+      files[now] = {...first, ...last, pageTimes, key: was.key || from.key};
+      delete files[old]; changed = true;
+    };
+    const pointTo = holder => { if (from.id && String(holder?.readingAttachmentID) === old) { holder.readingAttachmentID = to.id; changed = true; } };
+    const paper = to.parentItemID ? this.Z.Items.get(to.parentItemID) : null, entry = paper && this.cache.items[this.identity(paper)];
+    if (entry) {
+      // Pages counted before each PDF had a record of its own.
+      if (entry.pageTimes && String(entry.readingAttachmentID) === old && !entry.readingAttachments?.[old]) {
+        (entry.readingAttachments ||= {})[old] = {pageTimes: entry.pageTimes, totalPages: Number(entry.totalPages) || 0, ...(entry.lastRead && {lastRead: entry.lastRead})};
+        delete entry.pageTimes; delete entry.totalPages;
+      }
+      moveIn(entry.readingAttachments); pointTo(entry);
+    }
+    for (const {children, reading} of Object.values(this.mergeLedger())) {
+      for (const child of children || []) if (from.id && String(child.id) === old) { child.id = to.id; changed = true; }
+      if (!reading) continue;
+      if (reading.ids?.includes(old)) { reading.ids = reading.ids.map(id => id === old ? now : id); changed = true; }
+      moveIn(reading.heldBefore?.buckets); moveIn(reading.preBefore?.readingAttachments);
+      for (const part of [reading.preBefore, reading.heldBefore, reading.after]) pointTo(part);
+    }
+    for (const {tabs} of this.cache.tabGroups || []) for (const tab of tabs || []) if (tab?.libraryID === from.libraryID && tab.key === from.key) { tab.key = to.key; changed = true; }
+    if (changed) { this.dirty = true; this.bumpState(); this.scheduleFlush(5000); }
+    return changed;
   }
   /* The other computers' figures of these papers ({libraryID:key}) came or changed: the list is drawn again where it
      stands, and the panel paper by paper, with turns for Zotero in between. */
@@ -9771,6 +9872,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       await Promise.all([...this.windows.keys()].map(win=>attempt(()=>this.removeWindow(win,{leaving:keepColumns}))));
       await attempt(()=>citationJob?.promise);await attempt(()=>this.bulkCitationPromise);
       await attempt(()=>this.metadataQueue);await attempt(()=>this.activityQueue);
+      await attempt(()=>this.pdfs.stop());
       // The windows' clocks have written their last seconds; what it notes of them goes with the last save.
       await attempt(()=>this.recordSync.stop());
       this.active=false;

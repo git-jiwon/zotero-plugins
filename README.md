@@ -22,7 +22,7 @@ What this repository adds:
 - **Windows.** The build, the AI bridge and its installer, the shortcuts' names and the folders work on Windows as they do on macOS, and the AI bridge, Claude Code and Codex are installed from the settings with one press on both.
 - **The PDF reader.** The assistant panel's eight tabs, answers beside the words you select, a figure's card under the pointer, a translation column with the figure captions set out by panel, layout translation, a dictionary, a citation's own card, infographics that are kept as highlights and notes, a conversation that can leave the paper aside, the same tools for the words of an answer, and reader tabs torn off into windows and put back.
 - **The item list.** Columns that keep the width you give them and fit their content, a column for the corresponding author, citation counts in thousands, and ratings kept apart from other plugins' ★ tags.
-- **Several computers.** Reading time and the AI's summaries, chats and translations can be kept the same on all your computers, through the WebDAV server Zotero syncs your attachments with. Off until you turn it on ([how it works](zotero-style-custom/README.md#the-same-records-on-your-other-computers)).
+- **Several computers.** Reading time and the AI's summaries, chats and translations can be kept the same on all your computers, through the WebDAV server Zotero syncs your attachments with or through a folder in Google Drive ([how it works](zotero-style-custom/README.md#the-same-records-on-your-other-computers)). Your PDFs can be kept in that folder too, with Zotero linking to them ([how it works](zotero-style-custom/README.md#pdfs-in-google-drive)). Both are off until you turn them on.
 - **ZotPoP.** A university library's sign-in window and proxy, PDFs fetched for the selected papers without a search, and ZotPoP opened on the paper you selected.
 
 Zotelier is an independent plugin. It is not made or endorsed by the Zotero project or by the authors named above.
@@ -159,7 +159,7 @@ Numbers, dates, times and plurals follow the chosen language ("1 paper", "2 pape
 
 ### Settings
 
-Settings → Zotelier, in eleven categories (Columns, Views and panels, Reader and annotations, Sidebar and tabs, Tags, Collections, Menus and design, Reading record, Citations and IF, Translate·AI, Updates). A **Start here** block at the top lists the three keys still blank. Column display, when citations are looked up, reading records, journal colours, AI prompts and the language are all here, each with an explanation.
+Settings → Zotelier, in twelve categories (Columns, Views and panels, Reader and annotations, Sidebar and tabs, Tags, Collections, Menus and design, Reading record, Sync, Citations and IF, Translate·AI, Updates). A **Start here** block at the top lists what is still blank. **Turn off suggestions** takes it away, and **Suggest blank settings** under Menus and design brings it back. Column display, when citations are looked up, reading records, journal colours, AI prompts and the language are all here, each with an explanation.
 
 ### Self-check
 

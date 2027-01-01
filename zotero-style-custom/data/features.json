@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "version": "0.62.4",
+ "version": "0.70.0",
  "baseline": "Installed Ethereal Style 6.0.76: all 50 simple and dotted preference feature IDs plus requested workflows",
  "sourceFeatureIDs": [
   "AIGenerateRemark",
@@ -1725,7 +1725,7 @@
   {
    "id": "recordSync",
    "origin": "additional requested workflow",
-   "name": "다른 컴퓨터와 기록 동기화: 읽은 시간·진행률과 AI 기록(요약·대화·번역·설명)을 Zotero의 WebDAV 서버로 맞추기",
+   "name": "다른 컴퓨터와 기록 동기화: 읽은 시간·진행률과 AI 기록(요약·대화·번역·설명)을 Zotero의 WebDAV 서버나 구글 드라이브 폴더로 맞추기",
    "implementation": {
     "file": "src/record-sync.js",
     "marker": "async function sync("
@@ -1733,10 +1733,28 @@
    "tests": [
     "test/record-merge.test.mjs",
     "test/record-sync.test.mjs",
+    "test/record-folder.test.mjs",
     "test/record-computers.test.mjs"
    ],
-   "entryPoint": "Zotero 설정 → Zotelier → 읽기 기록 → 다른 컴퓨터와 기록 동기화 · 기록 동기화 상태 · 지금 동기화",
-   "condition": "기본은 끔이고 쓰는 컴퓨터마다 켠다. 내 라이브러리의 첨부파일을 WebDAV로 동기화하고 Zotero가 그 서버를 확인했을 때만 된다. 컴퓨터마다 자기 파일과 컴퓨터 목록만 쓰고 모두를 더해 보인다. 논문 본문(설명·번역을 받은 대목은 그 기록에 들어 있다), API 키, 설정, 문헌 메모, 읽기 대기열은 올리지 않는다. 끄면 이 컴퓨터가 잰 시간만 보이고, 받은 AI 기록과 서버의 파일은 남는다",
+   "entryPoint": "Zotero 설정 → Zotelier → 동기화 → 동기화할 곳 · 다른 컴퓨터와 기록 동기화 · 기록 동기화 상태 · 지금 동기화",
+   "condition": "기본은 끔이고 쓰는 컴퓨터마다 켠다. WebDAV는 내 라이브러리의 첨부파일을 WebDAV로 동기화하고 Zotero가 그 서버를 확인했을 때만 된다. 구글 드라이브는 그 앱이 이 컴퓨터에 둔 폴더를 쓰며 구글 계정에 로그인하지 않는다. 컴퓨터마다 자기 파일(서버에서는 컴퓨터 목록도)만 쓰고 모두를 더해 보인다. 논문 본문(설명·번역을 받은 대목은 그 기록에 들어 있다), API 키, 설정, 문헌 메모, 읽기 대기열은 올리지 않는다. 끄면 이 컴퓨터가 잰 시간만 보이고, 받은 AI 기록과 올린 파일은 남는다",
+   "status": "implemented"
+  },
+  {
+   "id": "drivePDFs",
+   "origin": "additional requested workflow",
+   "name": "PDF를 드라이브 폴더에 두기: 구글 드라이브 폴더로 PDF를 옮기고 Zotero의 경로를 맞추기",
+   "implementation": {
+    "file": "src/pdf-folder.js",
+    "marker": "async function swap("
+   },
+   "tests": [
+    "test/drive-folder.test.mjs",
+    "test/pdf-folder.test.mjs",
+    "test/record-computers.test.mjs"
+   ],
+   "entryPoint": "Zotero 설정 → Zotelier → 동기화 → PDF를 드라이브 폴더에 두기 · Zotero에 있는 PDF 옮기기 · PDF 경로 맞추기",
+   "condition": "기본은 끔이고 쓰는 컴퓨터마다 켠다. 내 라이브러리의 PDF만 연결된 첨부 파일로 바꾼다. 복사본이 원래와 같은지 확인한 뒤 주석·태그·노트·관계를 함께 옮기고, 원래 첨부는 Zotero 휴지통에 둔다. 읽은 시간과 AI 기록이 따라간다. 열려 있는 PDF는 닫은 뒤에 옮긴다. 옮긴 PDF는 Zotero의 파일 동기화에서 빠진다",
    "status": "implemented"
   }
  ],

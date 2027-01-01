@@ -61,12 +61,27 @@ async function computer(server, {first = 100, on = true, files, prefs = {}, byte
     Z.items.set(id, note); return note;
   };
   for (const item of Z.items.values()) (item.parentID ? file : paper)(item);
-  function file(item) {
+  function file(item, at = first) {
     const path = '/lib/' + item.key + '.pdf';
     Object.assign(child(item), {isAttachment: () => true, isPDFAttachment: () => true, attachmentReaderType: 'pdf', getFilePathAsync: async () => path, getAnnotations: () => []});
-    io.files.set(path, {text: '%'.repeat(bytes), at: first});
-    io.files.set(READER + item.libraryID + '-' + item.key + '.struct.json', {text: JSON.stringify({v: 2, extractor: '1.2', sig: bytes + ':' + first, structured: PAPER, sizes: SIZES, fallback: false}), at: 1});
+    io.files.set(path, {text: '%'.repeat(bytes), at});
+    io.files.set(READER + item.libraryID + '-' + item.key + '.struct.json', {text: JSON.stringify({v: 2, extractor: '1.2', sig: bytes + ':' + at, structured: PAPER, sizes: SIZES, fallback: false}), at: 1});
+    return item;
   }
+  /* What Zotero has once a PDF was moved into the drive (pdf-folder.js; test/pdf-folder.test.mjs has the move itself): another
+     attachment with a key of its own, which names the one before, and that one in the bin. `stored`: moved back, by Zotero's
+     own command, which erases the linked one. Zotero says that it was added, unless the plugin is not there to hear it. */
+  c.move = (from, key, {stored = false, heard = true} = {}) => {
+    const old = Z.item(from), id = Math.max(...Z.items.keys()) + 1, paper = Z.items.get(old.parentID);
+    const item = file({id, key, libraryID: 1, parentID: old.parentID, deleted: false, replaces: stored ? [...old.replaces] : [Z.URI.getItemURI(old)]}, first + 333);
+    Object.assign(item, {isLinkedFileAttachment: () => !stored, isStoredFileAttachment: () => stored, getRelationsByPredicate: () => item.replaces});
+    Z.items.set(id, item); paper.pdfs = paper.pdfs.map(one => one === old ? item : one);
+    if (heard) c.runtime.pdfs.arrived([id]);
+    if (stored) Z.items.delete(old.id); else old.deleted = true;
+    return item;
+  };
+  // The plugin looks at what has come a few seconds later.
+  c.followed = () => later(5000);
   for (const [name, value] of Object.entries({language: 'en-US', syncRecords: on, aiServer: 'custom', aiEndpoint: 'https://ai.example.test/v1/chat/completions', aiModel: 'model-' + first, aiKey: 'made-up', ...prefs})) Z.Prefs.set('extensions.style-custom.' + name, value);
   Object.assign(io, {copy: async (a, b) => { io.files.set(b, {...io.files.get(a)}); }, read: async path => new TextEncoder().encode(io.files.get(path).text)});
   Object.assign(Z.Prefs, {registerObserver: () => 1, unregisterObserver() {}});
@@ -154,7 +169,8 @@ async function computer(server, {first = 100, on = true, files, prefs = {}, byte
    and notes, under the numbers they have there. */
 async function zoteroSync(from, to) {
   for (const item of from.Z.items.values()) {
-    const parent = item.parentID ? to.Z.item(from.Z.items.get(item.parentID).key).id : undefined, there = to.Z.item(item.key) || to.noteItem(item.key, parent, '');
+    const parent = item.parentID ? to.Z.item(from.Z.items.get(item.parentID).key).id : undefined, before = !item.isNote?.() && item.parentID && item.replaces?.[0]?.split('/').pop();
+    const there = to.Z.item(item.key) || (before ? to.move(before, item.key, {heard: !to.runtime.stopping}) : to.noteItem(item.key, parent, ''));
     there.deleted = item.deleted;
     if (item.parentID) there.parentID = parent; else { there.replaces = [...item.replaces]; there.setTags(item.getTags()); await there.save(); }
     if (item.isNote?.()) there.setNote(item.getNote());
@@ -685,4 +701,117 @@ test('never turned on, a summary put right in a second window stays beside five 
   answer('## Summary\nMade anew.'); await until(() => r1.session().summaryState !== 'loading'); await turns(20);
   assert.match(r1.summary(), /In my own words/); assert.equal(Object.keys(r1.data().summary).length, 6);
   await over(a);
+});
+
+/* A PDF that is put into the drive is another attachment to Zotero. Whatever the plugin has of it goes along (runtime.js,
+   fileReplaced; reader-assist.js, handOver), on the computer that moved it and on those that hear of it later. */
+test('a PDF moved into the drive on one of two computers: what was read and said is there under the new attachment on both, adds up once, and goes on', async () => {
+  const server = dav(), [a, b] = await two(server), seconds = () => [a, b].map(c => c.state('PAPER001').seconds);
+  await a.read('PAPER001', 3, 60); await b.read('PAPER001', 4, 30); let r = await a.open('PDF00001'); await r.ask(...SAID[0]); await r.close(); await all(a, b);
+  const was = a.Z.item('PDF00001').id, item = a.move('PDF00001', 'MOVED001'); await a.followed();
+  const entry = a.runtime.cache.items['1:PAPER001'];
+  assert.deepEqual([Object.keys(entry.readingAttachments), entry.readingAttachments[item.id].key, entry.readingAttachmentID], [[String(item.id)], 'PDF00001', item.id], 'nothing is left under ' + was);
+  assert.deepEqual(a.runtime.pageProgress(a.item('PAPER001')).pages, {2: 60, 3: 30}, 'also what was read elsewhere'); assert.equal(a.runtime.pageProgress(a.item('PAPER001')).attachmentID, item.id);
+  assert.deepEqual(await a.talkOf('MOVED001'), SAID[0]); assert.deepEqual(a.saved('PDF00001').chat.map(one => one.content), SAID[0], 'the file under the old name stays');
+  // The other computer's Zotero has not heard of it.
+  await all(a, b); assert.deepEqual(seconds(), [90, 90]); assert.deepEqual(await b.talkOf('PDF00001'), SAID[0]);
+  assert.deepEqual(Object.keys(server.head(a.sync.status() && a.runtime.cache.sync.id).rows['u-PAPER001'].f), ['PDF00001'], 'the same PDF under the same name to every computer');
+  // Read and asked on under the new one here and under the old one there.
+  await a.read('PAPER001', 3, 5); await b.read('PAPER001', 3, 7); r = await a.open('MOVED001'); await r.ask(...SAID[1]); await r.close(); await all(a, b);
+  assert.deepEqual(seconds(), [102, 102]); for (const c of [a, b]) assert.deepEqual(c.runtime.pageProgress(c.item('PAPER001')).pages, {2: 72, 3: 30});
+  await zoteroSync(a, b); await b.followed(); await all(a, b);
+  assert.deepEqual(seconds(), [102, 102]); for (const c of [a, b]) { assert.deepEqual(c.runtime.pageProgress(c.item('PAPER001')).pages, {2: 72, 3: 30}); assert.equal(c.runtime.pageProgress(c.item('PAPER001')).attachmentID, c.Z.item('MOVED001').id); assert.deepEqual(await c.talkOf('MOVED001'), [...SAID[0], ...SAID[1]]); }
+  r = await b.open('MOVED001'); await r.ask(...SAID[2]); await r.close(); await b.read('PAPER001', 5, 11); await all(b, a); await all(a, b);
+  for (const c of [a, b]) { await c.stop(); await c.start(); } await all(a, b);
+  assert.deepEqual(seconds(), [113, 113]); assert.deepEqual(await a.talkOf('MOVED001'), [...SAID[0], ...SAID[1], ...SAID[2]]);
+  // Back into Zotero, and once more into the drive: still the one PDF.
+  const back = b.move('MOVED001', 'BACK0001', {stored: true}); await b.followed(); assert.equal(b.runtime.cache.items['1:PAPER001'].readingAttachments[back.id].key, 'PDF00001'); await all(b, a);
+  assert.deepEqual(seconds(), [113, 113]); assert.deepEqual(await b.talkOf('BACK0001'), [...SAID[0], ...SAID[1], ...SAID[2]]);
+  await over(a, b);
+});
+
+test('a question deleted after the PDF was moved does not come back where the move is heard of later', async () => {
+  const server = dav(), [a, b] = await two(server);
+  let r = await a.open('PDF00001'); await r.ask(...SAID[0]); await r.ask(...SAID[1]); await r.close(); await all(a, b); assert.deepEqual(await b.talkOf('PDF00001'), [...SAID[0], ...SAID[1]]);
+  a.move('PDF00001', 'MOVED001'); await a.followed();
+  r = await a.open('MOVED001'); await r.drop(SAID[0][0]); await later(); await r.close(); await all(a, b);
+  await zoteroSync(a, b); await b.followed(); await all(b, a); await all(a, b);
+  for (const c of [a, b]) assert.deepEqual(await c.talkOf('MOVED001'), SAID[1]);
+  await over(a, b);
+});
+
+test('a summary stays the summary of the PDF that was moved, though its file has another time there; of another file it is not', async () => {
+  const server = dav(), a = await computer(server, {on: false, prefs: {aiSummaryOnOpen: true}});
+  a.answers.push('## Summary\nThe only words.'); let r = await a.open('PDF00001'); await until(() => /The only words/.test(r.summary())); await r.close();
+  a.move('PDF00001', 'MOVED001'); await a.followed(); assert.equal(a.saved('MOVED001').carried, 1);
+  r = await a.open('MOVED001'); await r.look(); assert.match(r.summary(), /The only words/); assert.equal(a.asked.length, 1, 'and is not made again'); r.session().changed = true; await r.ask(...SAID[0]); await r.close();
+  assert.equal(a.saved('MOVED001').carried, undefined); assert.match(a.saved('MOVED001').fp, /^1000:433\|/);
+  // Nobody has made anything of this one: there is nothing to hand over.
+  a.move('PDF00003', 'MOVED003'); await a.followed(); assert.equal(a.saved('MOVED003'), null);
+  await over(a);
+});
+
+test('what only another computer has made of a PDF goes along, too; what cannot be read is not passed over, and what is there already is left alone', async () => {
+  const server = dav(), [a, b] = await two(server), name = key => READER + '1-' + key + '.state.json';
+  let r = await a.open('PDF00001'); await r.ask(...SAID[0]); await r.close(); r = await a.open('PDF00003'); await r.ask(...SAID[1]); await r.close(); await all(a, b);
+  // Never opened on b, and moved there.
+  assert.equal(b.saved('PDF00001'), null); b.move('PDF00001', 'MOVED001'); await b.followed(); assert.deepEqual(b.saved('MOVED001').chat.map(one => one.content), SAID[0]); assert.deepEqual(await b.talkOf('MOVED001'), SAID[0]);
+  // A file that is broken: an error is written down, nothing empty takes its place, and it is tried again at the next start.
+  const whole = a.io.files.get(name('PDF00003')).text; a.io.files.get(name('PDF00003')).text = whole.slice(0, 40); await a.stop(); await a.start();
+  const moved = a.move('PDF00003', 'MOVED003'); await a.followed();
+  assert.equal(a.saved('MOVED003'), null); assert.ok(a.Z.errors.some(error => /1-PDF00003\.state could not be read/.test(String(error?.message)))); a.Z.errors.length = 0;
+  a.io.files.set(name('PDF00003'), {text: whole, at: 9}); await a.stop();
+  a.Z.DB.queryAsync = async sql => /dc:replaces|relationPredicates/.test(sql) ? [{id: moved.id, uri: moved.replaces[0]}] : []; await a.start(); await later(45000); assert.deepEqual(a.saved('MOVED003').chat.map(one => one.content), SAID[1]);
+  // Opened under the new name before this one is looked at: what was said there stays.
+  const c = await computer(server, {first: 9000}); await c.run(); const own = c.move('PDF00001', 'MOVED001', {heard: false}); r = await c.open('MOVED001'); await r.ask(...SAID[2]); await r.close();
+  c.runtime.pdfs.arrived([own.id]); await c.followed(); assert.ok(c.saved('MOVED001').chat.some(one => one.content === SAID[2][0]));
+  await over(a, b, c);
+});
+
+test('with the store go the pages counted before each PDF had a record of its own, what an undo of a merge brings back, and the tab groups', async () => {
+  const server = dav(), a = await computer(server, {on: false}), now = id => String(a.Z.item(id).id);
+  // One of the older form, and read on since under the new number.
+  const old = a.Z.item('PDF00001').id; a.runtime.cache.items['1:PAPER001'] = {seconds: 50, lastRead: '2030-01-01T00:00:00.000Z', pageTimes: {0: 20, 1: 30}, totalPages: 12, readingAttachmentID: old};
+  a.runtime.cache.tabGroups = [{id: 'g1', name: 'A group', tabs: [{libraryID: 1, key: 'PDF00001', title: 'x'}, {libraryID: 1, key: 'PDF00002'}, {libraryID: 7, key: 'PDF00001'}]}];
+  const item = a.move('PDF00001', 'MOVED001'); await a.read('PAPER001', 2, 5); await a.followed();
+  const entry = a.runtime.cache.items['1:PAPER001']; assert.equal(entry.pageTimes, undefined); assert.deepEqual(Object.keys(entry.readingAttachments), [now('MOVED001')]);
+  assert.deepEqual([entry.readingAttachments[now('MOVED001')].pageTimes, entry.readingAttachments[now('MOVED001')].totalPages, entry.seconds], [{0: 20, 1: 35}, 10, 55]);
+  assert.deepEqual(a.runtime.cache.tabGroups[0].tabs.map(({libraryID, key}) => libraryID + ':' + key), ['1:MOVED001', '1:PDF00002', '7:PDF00001']);
+  assert.equal(a.runtime.fileReplaced({id: old, key: 'PDF00001', libraryID: 1}, item), false, 'done once, there is nothing left to do');
+  // It was open when it was moved: what is read in that tab until it is closed goes over once it is.
+  a.Z.Reader._readers.push({itemID: old}); a.runtime.pdfs.arrived([item.id]); a.runtime.addReading(a.item('PAPER001'), 7, {attachmentID: old, pageIndex: 1, totalPages: 10}); await a.followed();
+  assert.deepEqual(Object.keys(entry.readingAttachments).sort(), [String(old), now('MOVED001')].sort()); a.Z.Reader._readers.pop(); await later(60000);
+  assert.deepEqual([Object.keys(entry.readingAttachments), entry.readingAttachments[now('MOVED001')].pageTimes, entry.readingAttachmentID, entry.seconds], [[now('MOVED001')], {0: 20, 1: 42}, item.id, 62]);
+  // A preprint merged into its published paper, which had a record of the same PDF, the PDFs of both moved, and the merge taken back.
+  await a.read('PAPER003', 1, 20); await a.read('PAPER003', 2, 35); await a.read('PAPER002', 1, 9);
+  a.runtime.cache.items['1:PAPER002'].readingAttachments[now('PDF00022')] = {pageTimes: {4: 6}, totalPages: 10}; a.runtime.cache.items['1:PAPER003'].readingAttachments[now('PDF00022')] = {pageTimes: {4: 5, 5: 1}, totalPages: 10};
+  await a.runtime.mergePreprintIntoPublished(a.item('PAPER003').id, {publishedID: a.item('PAPER002').id}); const both = a.state('PAPER002').seconds;
+  a.move('PDF00003', 'MOVED003'); a.move('PDF00002', 'MOVED002'); a.move('PDF00022', 'MOVED022'); await a.followed(); assert.equal(a.state('PAPER002').seconds, both); assert.deepEqual(a.runtime.readingOf(a.item('PAPER002')).readingAttachments[now('MOVED003')].pageTimes, {0: 20, 1: 35});
+  await a.runtime.restorePreprint(a.item('PAPER003').id);
+  assert.deepEqual([a.state('PAPER003').seconds, a.state('PAPER002').seconds], [55, 9]);
+  const pages = key => Object.fromEntries(Object.entries(a.runtime.cache.items['1:' + key].readingAttachments).map(([id, {pageTimes}]) => [a.Z.items.get(Number(id)).key, pageTimes]));
+  assert.deepEqual([pages('PAPER003'), pages('PAPER002')], [{MOVED003: {0: 20, 1: 35}, MOVED022: {4: 5, 5: 1}}, {MOVED002: {0: 9}, MOVED022: {4: 6}}]);
+  assert.deepEqual(['PAPER003', 'PAPER002'].map(key => a.runtime.cache.items['1:' + key].readingAttachmentID), [a.Z.item('MOVED003').id, a.Z.item('MOVED002').id], 'and the PDF to go on with');
+  assert.equal(a.Z.item('MOVED003').parentID, a.item('PAPER003').id, 'which is back with its paper');
+  await over(a);
+});
+
+test('a PDF that was moved counts once in a data folder that was copied, whichever of the two hears of it', async () => {
+  const server = dav(), a = await computer(server); await a.read('PAPER001', 1, 40); let r = await a.open('PDF00001'); await r.ask(...SAID[0]); await r.close(); await a.run(); await a.stop();
+  const b = await computer(server, {files: a.io.files}); await a.start(); await all(a, b);
+  a.move('PDF00001', 'MOVED001'); await a.followed(); await a.read('PAPER001', 1, 2); await b.read('PAPER001', 1, 3); await all(a, b); await all(a, b);
+  assert.notEqual(a.runtime.cache.sync.id, b.runtime.cache.sync.id); for (const c of [a, b]) assert.equal(c.state('PAPER001').seconds, 45);
+  await zoteroSync(a, b); await b.followed(); await all(a, b); await all(b, a);
+  for (const c of [a, b]) { assert.equal(c.state('PAPER001').seconds, 45); assert.deepEqual(c.runtime.pageProgress(c.item('PAPER001')).pages, {0: 45}); assert.deepEqual(await c.talkOf('MOVED001'), SAID[0]); }
+  await over(a, b);
+});
+
+test('a PDF that was open when it was moved is sent as one, with what is read in that tab since', async () => {
+  const server = dav(), [a, b] = await two(server); await a.read('PAPER001', 3, 60); await all(a, b);
+  const old = a.Z.item('PDF00001').id, open = {itemID: old}; a.Z.Reader._readers.push(open); a.move('PDF00001', 'MOVED001'); await a.followed();
+  a.runtime.addReading(a.item('PAPER001'), 4, {attachmentID: old, pageIndex: 2, totalPages: 10}); await a.read('PAPER001', 3, 1); await a.read('PAPER001', 9, 2); await all(a, b);
+  assert.deepEqual(server.head(a.runtime.cache.sync.id).rows['u-PAPER001'].f.PDF00001.p, {2: 65, 8: 2}); assert.deepEqual(b.runtime.pageProgress(b.item('PAPER001')).pages, {2: 65, 8: 2}); assert.equal(b.state('PAPER001').seconds, 67);
+  a.Z.Reader._readers.splice(a.Z.Reader._readers.indexOf(open), 1); await later(60000); await all(a, b);
+  for (const c of [a, b]) { assert.deepEqual(c.runtime.pageProgress(c.item('PAPER001')).pages, {2: 65, 8: 2}); assert.equal(c.state('PAPER001').seconds, 67); }
+  await over(a, b);
 });

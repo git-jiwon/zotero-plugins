@@ -1942,7 +1942,7 @@
      // One line, once, on the first open: where the features are and how a paper gets in.
      node('span','처음 여셨네요. 왼쪽 탭이 기능이고 ⌘/Ctrl K로 기능을 찾습니다. 보유 문헌 맨 위 요약과 읽기 진행에서 읽을 것을 고르고, 저자 추적의 새 논문 목록은 ↑↓와 e로 넘기며 확인합니다.',welcome);
      // Keys and connections (OpenAlex, AI, DeepL) are listed where they are set; a Korean Zotero is offered the Korean panel here, once.
-     node('span','OpenAlex 키·AI·번역 연결은 Zotero 설정 → Zotelier 맨 위 ‘먼저 할 것’에서 확인합니다.',welcome,{class:'sc-muted'});
+     node('span','OpenAlex 키·AI·번역 연결은 Zotero 설정 → Zotelier에서 확인합니다.',welcome,{class:'sc-muted'});
      let hint={};try{hint=runtime.setupHints?.()||{};}catch(_){}
      if(hint.suggestLanguage==='ko-KR'&&!runtime.i18n?.isKorean?.()){
       const ko=button('한국어로 보기',async()=>{if(typeof runtime.setSetting!=='function')return;await runtime.setSetting('language','ko-KR');ko.remove();retranslate();await render();message('언어를 한국어로 바꿨습니다.');},welcome,{'data-writes':'setting'});

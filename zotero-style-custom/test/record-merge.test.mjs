@@ -268,6 +268,15 @@ test('the store\'s own figures become rows that name nothing of this computer', 
   });
 });
 
+test('what was read of one PDF under two numbers is one row, and a name every object has is no key', () => {
+  const items = {'1:AAAA': {seconds: 9, readingAttachments: {5: {pageTimes: {0: 2, 1: 3}, totalPages: 8, lastPageIndex: 1, lastRead: '2030-01-01T00:00:00.000Z'}, 6: {pageTimes: {1: 4}, totalPages: 9, lastPageIndex: 7, lastRead: '2030-01-02T00:00:00.000Z', key: 'FIRST001'}}}};
+  const rows = fileKey => RM.ownRows(items, {refOf: identity => 'u-' + identity.slice(2), fileKey});
+  assert.deepEqual(rows((id, bucket) => bucket.key || 'FIRST001')['u-AAAA'].f, {FIRST001: {p: {0: 2, 1: 7}, n: 9, i: 7, l: '2030-01-02T00:00:00.000Z'}}, 'with the page last on, and when');
+  const file = {p: {0: 5}, n: 3}, names = ['constructor', 'toString', 'valueOf', 'hasOwnProperty', 'CONSTRUCTOR', 'ABCD2345'];
+  assert.deepEqual(Object.keys(RM.makeRows({'u-AAAA': {s: 5, f: Object.fromEntries(names.map(name => [name, file]))}})['u-AAAA'].f), ['CONSTRUCTOR', 'ABCD2345']);
+  assert.ok(!RM.COMPUTER.test('constructor') && RM.COMPUTER.test('constructors'));
+});
+
 test('what another plugin\'s own file has of a paper counts with it, and goes with its reading to the paper that replaced it', () => {
   const older = identity => ({'1:OLDER001': 100, '1:MOVED001': 60})[identity] || 0, rows = items => RM.ownRows(items, {refOf: identity => 'u-' + identity.slice(2), fileKey: () => null, older});
   assert.deepEqual(rows({'1:OLDER001': {}, '1:PAPER001': {}}), {'u-OLDER001': {s: 100, k: 1, o: 100}, 'u-PAPER001': {s: 0}});

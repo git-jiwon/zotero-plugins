@@ -41,7 +41,12 @@
     {
       "id": "storage",
       "label": "읽기 기록",
-      "description": "기록 간격·무활동 제외·상태 연동을 조절합니다. 읽기 기록은 이 컴퓨터의 파일에 저장하고, 아래 설정을 켜면 다른 컴퓨터와 맞춥니다."
+      "description": "기록 간격·무활동 제외·상태 연동을 조절합니다. 읽기 기록은 이 컴퓨터의 파일에 저장합니다. 다른 컴퓨터와 맞추는 일은 ‘동기화’에서 켭니다."
+    },
+    {
+      "id": "sync",
+      "label": "동기화",
+      "description": "읽은 시간과 AI 기록을 다른 컴퓨터와 같게 맞추고, PDF를 둘 곳을 정합니다. 쓰는 컴퓨터마다 같은 곳을 고르고 켜세요."
     },
     {
       "id": "metrics",
@@ -83,6 +88,14 @@
           "label": "Zotero 언어 따르기 / Follow Zotero"
         }
       ]
+    },
+    {
+      "key": "setupTips",
+      "category": "menus",
+      "label": "비어 있는 설정 추천",
+      "type": "boolean",
+      "default": true,
+      "description": "아직 비어 있는 키와 주소를 설정창 위쪽 상자에 알려 줍니다. 상자의 ‘추천 끄기’를 눌러도 꺼집니다."
     },
     {
       "key": "feature.AIGenerateRemark",
@@ -654,16 +667,67 @@
       "default": true
     },
     {
+      "key": "syncPlace",
+      "category": "sync",
+      "label": "동기화할 곳",
+      "type": "select",
+      "default": "webdav",
+      "linked": ["driveFolder"],
+      "options": [
+        {
+          "value": "webdav",
+          "label": "WebDAV 서버"
+        },
+        {
+          "value": "folder",
+          "label": "구글 드라이브 폴더"
+        }
+      ],
+      "description": "컴퓨터끼리 기록을 주고받을 곳입니다. WebDAV는 Zotero의 파일 동기화에 넣어 둔 서버를 그대로 씁니다. 구글 드라이브는 이 컴퓨터에 설치한 구글 드라이브 앱의 폴더를 쓰며, 파일을 올리고 내려받는 일은 그 앱이 합니다. Zotelier는 구글 계정에 로그인하지 않습니다."
+    },
+    {
+      "key": "webdavStatus",
+      "category": "sync",
+      "label": "WebDAV 서버 상태",
+      "type": "note",
+      "default": "",
+      "live": true,
+      "description": "주소와 로그인은 Zotero의 파일 동기화 설정에 있는 것을 쓰고, 여기에 따로 저장하지 않습니다.",
+      "when": { "syncPlace": ["webdav"] }
+    },
+    {
+      "key": "open-file-sync",
+      "category": "sync",
+      "label": "Zotero 파일 동기화 설정 열기",
+      "type": "action",
+      "default": null,
+      "action": "fileSyncSettings",
+      "opens": "settings",
+      "when": { "syncPlace": ["webdav"] }
+    },
+    {
+      "key": "driveFolder",
+      "keepOnReset": true,
+      "category": "sync",
+      "label": "드라이브 폴더",
+      "type": "text",
+      "folder": true,
+      "notice": true,
+      "default": "",
+      "description": "비워 두면 구글 드라이브를 찾아 그 안의 Zotero 폴더를 씁니다. OneDrive나 Dropbox처럼 다른 앱이 맞추는 폴더를 골라도 됩니다. 다른 컴퓨터에서도 같은 폴더를 고르세요. 기록은 이 폴더 안의 zotelier-records에 둡니다.",
+      "when": { "syncPlace": ["folder"] }
+    },
+    {
       "key": "syncRecords",
-      "category": "storage",
+      "category": "sync",
       "label": "다른 컴퓨터와 기록 동기화",
       "type": "boolean",
       "default": false,
-      "description": "읽은 시간과 AI 기록(요약·대화·번역)을 Zotero가 첨부파일을 동기화하는 WebDAV 서버에 올려, 이 설정을 켠 다른 컴퓨터와 같게 맞춥니다. 쓰는 컴퓨터마다 켜세요. 읽은 쪽과 ‘읽는 중’ 표시, 설명·퀴즈·고정한 참고문헌, 리더의 노트 탭에 쓴 글도 함께 맞춥니다. Zotero에 저장된 WebDAV 주소와 로그인을 쓰며, 파일은 그 서버의 zotero 폴더에 zotelier-로 시작하는 이름으로 올라갑니다. 논문 본문, API 키, 설정은 올리지 않습니다. 다만 설명이나 번역을 받은 대목은 그 기록에 들어 있어 함께 올라갑니다. 끄면 주고받기를 멈추고 읽은 시간은 이 컴퓨터의 것만 보입니다. 이미 받은 AI 기록과 서버에 올린 파일은 그대로 남습니다. 기본은 꺼짐."
+      "description": "읽은 시간과 AI 기록(요약·대화·번역)을 위에서 고른 곳에 올려, 이 설정을 켠 다른 컴퓨터와 같게 맞춥니다. 쓰는 컴퓨터마다 켜세요. 읽은 쪽과 ‘읽는 중’ 표시, 설명·퀴즈·고정한 참고문헌, 리더의 노트 탭에 쓴 글도 함께 맞춥니다. 파일 이름은 모두 zotelier-로 시작하며, WebDAV에서는 그 서버의 zotero 폴더에 올라갑니다. 논문 본문, API 키, 설정은 올리지 않습니다. 다만 설명이나 번역을 받은 대목은 그 기록에 들어 있어 함께 올라갑니다. 끄면 주고받기를 멈추고 읽은 시간은 이 컴퓨터의 것만 보입니다. 이미 받은 AI 기록과 올린 파일은 그대로 남습니다. 기본은 꺼짐."
     },
     {
       "key": "syncStatus",
-      "category": "storage",
+      "category": "sync",
       "label": "기록 동기화 상태",
       "type": "note",
       "default": "",
@@ -672,13 +736,52 @@
     },
     {
       "key": "sync-now",
-      "category": "storage",
+      "category": "sync",
       "label": "지금 동기화",
       "type": "action",
       "default": null,
       "action": "syncRecords",
       "when": { "syncRecords": [true] },
       "description": "기다리지 않고 바로 주고받습니다. 켜 두면 5분마다, 그리고 논문을 열거나 읽기를 멈춘 뒤에 저절로 동기화합니다."
+    },
+    {
+      "key": "drivePDFs",
+      "category": "sync",
+      "label": "PDF를 드라이브 폴더에 두기",
+      "type": "boolean",
+      "notice": true,
+      "default": false,
+      "description": "새로 넣은 PDF를 드라이브 폴더로 옮기고 Zotero에는 그 파일의 경로를 적습니다(연결된 첨부 파일). 다른 컴퓨터에서도 켜면 그 컴퓨터의 드라이브 폴더에서 같은 PDF를 찾습니다. Zotero의 ‘연결된 첨부 파일 기본 디렉토리’가 비어 있으면 이 폴더로 정합니다. 내 라이브러리의 PDF만 옮깁니다. 옮긴 PDF는 Zotero의 파일 동기화에 올라가지 않아 휴대폰·웹의 Zotero에서는 열리지 않습니다. 끄면 새 PDF를 더 옮기지 않고, 이미 옮긴 것은 그대로 둡니다. 기본은 꺼짐.",
+      "when": { "syncPlace": ["folder"] }
+    },
+    {
+      "key": "pdfStatus",
+      "category": "sync",
+      "label": "드라이브 폴더의 PDF",
+      "type": "note",
+      "default": "",
+      "live": true,
+      "when": { "syncPlace": ["folder"], "drivePDFs": [true] }
+    },
+    {
+      "key": "pdf-move",
+      "category": "sync",
+      "label": "Zotero에 있는 PDF 옮기기",
+      "type": "action",
+      "default": null,
+      "action": "movePDFs",
+      "description": "먼저 몇 개를 옮길지 알려 주고, 한 번 더 누르면 시작합니다. 옮기는 동안 누르면 멈춥니다. PDF를 드라이브 폴더에 복사해 같은지 확인한 뒤 연결을 바꾸며, 형광펜·메모와 읽은 기록도 함께 옮깁니다. 원래 첨부는 지우지 않고 Zotero 휴지통에 둡니다. 다시 Zotero 안에 두려면 Zotero의 도구 → 첨부 관리 → ‘링크한 파일을 보관한 파일로 변환’을 쓰세요.",
+      "when": { "syncPlace": ["folder"], "drivePDFs": [true] }
+    },
+    {
+      "key": "pdf-paths",
+      "category": "sync",
+      "label": "PDF 경로 맞추기",
+      "type": "action",
+      "default": null,
+      "action": "fixPDFPaths",
+      "description": "찾지 못하는 PDF를 드라이브 폴더에서 찾아 경로를 고치고, 이 컴퓨터에서만 열리는 경로는 다른 컴퓨터에서도 열리게 바꿉니다. 컴퓨터를 바꿨거나 드라이브 폴더를 옮겼을 때 누르세요. 파일은 옮기지 않습니다.",
+      "when": { "syncPlace": ["folder"], "drivePDFs": [true] }
     },
     {
       "key": "memoToNote",

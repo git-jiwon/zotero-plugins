@@ -9,9 +9,10 @@
 (function (root) {
   'use strict';
   const VERSION = 1;
-  const REF = /^(?:u|g\d{1,12})-[A-Za-z0-9]{1,16}$/, KEY = /^[A-Za-z0-9]{1,16}$/;
+  // No name that every object has something under already.
+  const KEY = /^(?!(?:constructor|hasOwnProperty|isPrototypeOf|toLocaleString|toString|valueOf)$)[A-Za-z0-9]{1,16}$/, REF = /^(?:u|g\d{1,12})-[A-Za-z0-9]{1,16}$/;
   // What stands for a computer: letters and figures drawn by chance, never its name or its user's.
-  const COMPUTER = /^[a-z0-9]{8,20}$/;
+  const COMPUTER = /^(?!constructor$)[a-z0-9]{8,20}$/;
   const isObject = value => !!value && typeof value === 'object' && !Array.isArray(value);
   const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
   // Whether two values hold the same, whatever order their keys were set in. A key with nothing under it is none.
@@ -170,9 +171,9 @@
   }
 
   /* This computer's own figures, out of the plugin's store (`items`: {libraryID:key: entry}).
-       refOf(identity)  the paper's name, or null
-       fileKey(id)      the key of the PDF with that itemID here, or null when it is gone
-       older(identity)  seconds another plugin's own file still has for the paper, 0 for none
+       refOf(identity)      the paper's name, or null
+       fileKey(id, bucket)  the key that what was read of the PDF with that itemID is written under, or null when it is gone
+       older(identity)      seconds another plugin's own file still has for the paper, 0 for none
      A paper whose reading went to the one that replaced it has 0 written down: that file's seconds went with the rest. */
   function ownRows(items, {refOf, fileKey, older = () => 0}) {
     const rows = {};
@@ -181,8 +182,8 @@
       if (!ref) continue;
       const file = amount(older(identity)), before = entry.seconds === 0 ? 0 : file, f = {};
       const take = (id, bucket) => {
-        const key = isObject(bucket) ? fileKey(id) : null;
-        if (key) f[key] = makeFile({p: bucket.pageTimes, n: bucket.totalPages, i: bucket.lastPageIndex, l: bucket.lastRead});
+        const key = isObject(bucket) ? fileKey(id, bucket) : null, file = key && makeFile({p: bucket.pageTimes, n: bucket.totalPages, i: bucket.lastPageIndex, l: bucket.lastRead});
+        if (key) f[key] = f[key] ? addFile(f[key], file) : file;
       };
       for (const [id, bucket] of Object.entries(isObject(entry.readingAttachments) ? entry.readingAttachments : {})) take(id, bucket);
       // Pages counted before each PDF had a record of its own.

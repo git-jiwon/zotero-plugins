@@ -3723,13 +3723,13 @@ test('the first open explains the panel once and never again',async()=>{
  seen.bench.destroy();
 });
 
-test('R19 the first open offers the Korean panel to a Korean Zotero that never chose a language, in one press, and points to Start here',async()=>{
+test('R19 the first open offers the Korean panel to a Korean Zotero that never chose a language, in one press, and says where the keys are set',async()=>{
  const f=fixture();const set=[];
  f.runtime.setupHints=()=>({suggestLanguage:'ko-KR',ai:{available:false}});
  f.runtime.setSetting=async(key,value)=>{set.push([key,value]);};
  await f.bench.toggle(true);
  const welcome=f.bench.panel.querySelector('.sc-welcome');
- assert.match(welcome.textContent,/먼저 할 것/,'where the keys are set is named');
+ assert.match(welcome.textContent,/Zotero 설정 → Zotelier에서/,'where the keys are set is named');
  const ko=[...welcome.querySelectorAll('button')].find(b=>b.textContent==='한국어로 보기');
  assert.ok(ko,'a Korean Zotero is offered the Korean panel');
  assert.equal(ko.getAttribute('data-writes'),'setting','the sweep leaves it alone');

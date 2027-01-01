@@ -4,6 +4,7 @@ import {parseHTML} from 'linkedom';
 import Runtime from '../src/runtime.js';
 import Model from '../src/data.js';
 import Settings from '../src/settings.js';
+import {files,joiner} from './pdf-library.mjs';
 const settle=async()=>{for(let n=0;n<8;n++)await new Promise(resolve=>setImmediate(resolve));};
 function fixture(){
  const prefs=new Map([['extensions.style-custom.language','ko-KR']]),columns=new Map(),items=new Map(),clockOptions=[],errors=[];
@@ -124,19 +125,19 @@ test('setupHints: 한국어 offered only to a Korean Zotero that never chose a l
 test('the AI bridge buttons reach the installer before a library window is asked for, with the tools and voices chosen in the pane',async()=>{
  const f=fixture();await f.start();
  const calls=[];
- f.runtime.bridgeSetup={install:async options=>{calls.push(['install',options.tools,options.voices,options.progress]);return 'asked';},check:async options=>{calls.push(['check',options.progress]);return 'checked';},
+ f.runtime.bridgeSetup={install:async options=>{options.progress?.('step');calls.push(['install',options.tools,options.voices]);return 'asked';},check:async options=>{options.progress?.('look');calls.push(['check']);return 'checked';},
   remove:async()=>{calls.push(['remove']);return 'removed';},login:async tool=>{calls.push(['login',tool]);return 'signed';},summary:()=>'AI 브리지 없음',stop(){}};
  f.Z.getMainWindow=()=>null;
  await assert.rejects(f.runtime.runSettingAction('workbench'),/문헌 창을 열어/,'other buttons still need the library window');
- const progress=()=>{};
+ const said=[],progress=text=>{said.push(text);};
  assert.equal(await f.runtime.runSettingAction('bridgeSetup',{progress}),'asked');
- assert.deepEqual(calls.at(-1),['install',['claude','codex'],false,progress],'by default both tools, no voices');
+ assert.deepEqual(calls.at(-1),['install',['claude','codex'],false],'by default both tools, no voices');assert.deepEqual(said.splice(0),['step']);
  await f.runtime.setSetting('bridgeSetupTools','codex');await f.runtime.setSetting('bridgeSetupVoices',true);
  await f.runtime.runSettingAction('bridgeSetup');
- assert.deepEqual(calls.at(-1).slice(0,3),['install',['codex'],true]);
+ assert.deepEqual(calls.at(-1),['install',['codex'],true]);
  await f.runtime.setSetting('bridgeSetupTools','none');await f.runtime.runSettingAction('bridgeSetup');
- assert.deepEqual(calls.at(-1).slice(0,3),['install',[],true]);
- assert.equal(await f.runtime.runSettingAction('bridgeCheck',{progress}),'checked');assert.deepEqual(calls.at(-1),['check',progress]);
+ assert.deepEqual(calls.at(-1),['install',[],true]);
+ assert.equal(await f.runtime.runSettingAction('bridgeCheck',{progress}),'checked');assert.deepEqual(calls.at(-1),['check']);assert.deepEqual(said,['look']);
  assert.equal(await f.runtime.runSettingAction('bridgeLoginClaude'),'signed');assert.deepEqual(calls.at(-1),['login','claude']);
  assert.equal(await f.runtime.runSettingAction('bridgeLoginCodex'),'signed');assert.deepEqual(calls.at(-1),['login','codex']);
  assert.equal(await f.runtime.runSettingAction('bridgeRemove'),'removed');
@@ -303,4 +304,62 @@ test('a window that has gone, or a reader tab that closed under it, no longer fa
  await assert.rejects(f.runtime.setSetting('readerSidebar',true),/something else/);
  f.runtime.readerTools=tools;
  f.runtime.windows.delete(gone);f.runtime.windows.delete(window);await f.runtime.stop();
+});
+// A Windows computer with Google Drive's app, its files made up.
+async function withDrive(){
+ const f=fixture(),io=files(()=>1e12,{windows:true});Object.assign(f.Z,{isWin:true,DataDirectory:{dir:'C:\\Users\\reader\\Zotero'}});
+ for(const path of ['C:\\Users\\reader','C:\\Users\\reader\\Zotero','C:\\Users\\reader\\OneDrive\\PDF'])io.folder(path);
+ Object.assign(f.runtime,{io,paths:{join:joiner(true),homeDir:'C:\\Users\\reader'}});await f.start();
+ return {...f,io,notice:()=>f.runtime.settingNotice('driveFolder'),hint:()=>f.runtime.settingHint('driveFolder')};
+}
+test('the WebDAV line says whether Zotero\'s own server is ready and what is missing, and never its address or login; the button opens Zotero\'s page under the name each version gives it',async()=>{
+ const f=fixture();await f.start();const line=()=>f.runtime.getSetting('webdavStatus');
+ assert.match(line(),/WebDAV를 고르세요/,'a Zotero that says nothing of it');
+ let on=true,mode='zfs',verified=false;
+ f.Z.Sync={Storage:{Local:{getEnabledForLibrary:id=>id===1&&on,getModeForLibrary:id=>id===1?mode:'zfs'}},Runner:{getStorageController:name=>{assert.equal(name,'webdav');return {get verified(){return verified;},rootURI:'https://made-up.example.test/zotero/'};}}};
+ assert.match(line(),/WebDAV를 고르세요/);mode='webdav';assert.match(line(),/서버 검증/);verified=true;assert.match(line(),/^준비되었습니다/);assert.doesNotMatch(line(),/example/);on=false;assert.match(line(),/WebDAV를 고르세요/);
+ const opened=[];f.Z.Utilities={Internal:{openPreferences:(...rest)=>{opened.push(rest);}}};
+ for(const [pages,page]of [[['zotero-prefpane-general','zotero-prefpane-sync'],'zotero-prefpane-sync'],[['zotero-prefpane-general','zotero-prefpane-account'],'zotero-prefpane-account']]){
+  f.Z.PreferencePanes.builtInPanes=pages.map(id=>({id}));await f.runtime.runSettingAction('fileSyncSettings');assert.deepEqual(opened.pop(),[page,{scrollTo:'#storage-settings'}]);
+ }
+ f.Z.PreferencePanes.builtInPanes=[];await assert.rejects(f.runtime.runSettingAction('fileSyncSettings'),/‘파일 동기화’를 찾아/);assert.equal(opened.length,0);
+ await f.runtime.stop();
+});
+test('the drive\'s folder: nothing is looked for until it is the place; then an empty field names the folder that was found, or the line under it says what to do',async()=>{
+ const f=await withDrive();
+ assert.equal(await f.notice(),'');assert.equal(await f.hint(),'');assert.equal(f.io.asked.some(([,path])=>/^G:/.test(path)),false,'WebDAV is the place: no drive is looked at');
+ await f.runtime.setSetting('syncPlace','folder');
+ assert.match(await f.notice(),/구글 드라이브 앱의 폴더를 찾지 못했습니다/);assert.equal(await f.hint(),'');
+ f.io.folder('G:\\내 드라이브');assert.equal(await f.notice(),'','asked again, it is found without a wait');assert.equal(await f.hint(),'G:\\내 드라이브\\Zotero');
+ // One that was typed is trimmed, has to be there, and says so when it has gone.
+ await assert.rejects(f.runtime.setSetting('driveFolder','OneDrive'),/전체 경로/);await assert.rejects(f.runtime.setSetting('driveFolder','C:\\Users\\reader\\Zotero\\storage'),/데이터 폴더/);await assert.rejects(f.runtime.setSetting('driveFolder','D:\\없는 폴더'),/이 컴퓨터에 없습니다/);
+ assert.equal(f.runtime.getSetting('driveFolder'),'');await f.runtime.setSetting('driveFolder','  C:\\Users\\reader\\OneDrive\\PDF ');assert.equal(f.runtime.getSetting('driveFolder'),'C:\\Users\\reader\\OneDrive\\PDF');
+ assert.equal(await f.notice(),'');assert.equal(await f.hint(),'','the field is not empty');await f.io.remove('C:\\Users\\reader\\OneDrive\\PDF',{recursive:true});assert.match(await f.notice(),/고른 폴더가 지금 없습니다/);
+ // 기본값 복원 keeps the folder that was chosen.
+ await f.runtime.resetSettings('sync');assert.equal(f.runtime.getSetting('syncPlace'),'webdav');assert.equal(f.runtime.getSetting('driveFolder'),'C:\\Users\\reader\\OneDrive\\PDF');
+ await f.runtime.setSetting('driveFolder','');assert.equal(f.runtime.getSetting('driveFolder'),'');await f.runtime.stop();
+});
+test('고르기 asks with the system\'s own window for a folder, which begins where the folder is, and a window that was closed changes nothing',async()=>{
+ const f=await withDrive();await f.runtime.setSetting('syncPlace','folder');f.io.folder('G:\\내 드라이브');
+ const asked=[];let answer='D:\\Papers',closed=false;
+ class FilePicker{modeGetFolder='folder';returnOK='ok';init(...rest){asked.push(rest);}set displayDirectory(path){asked.at(-1).push(path);}async show(){this.file=closed?null:answer;return closed?'cancel':'ok';}}
+ const win={ChromeUtils:{importESModule:path=>{assert.equal(path,'chrome://zotero/content/modules/filePicker.mjs');return {FilePicker};}}};
+ assert.equal(await f.runtime.pickFolder('driveFolder',win),'D:\\Papers');assert.deepEqual(asked.pop(),[win,'드라이브 폴더 고르기','folder','G:\\내 드라이브'],'the folder in the drive may not have been made yet');
+ await f.runtime.setSetting('driveFolder','C:\\Users\\reader\\OneDrive\\PDF');await f.runtime.pickFolder('driveFolder',win);assert.equal(asked.pop().at(-1),'C:\\Users\\reader\\OneDrive\\PDF');
+ closed=true;assert.equal(await f.runtime.pickFolder('driveFolder',win),'');await f.runtime.stop();
+});
+test('the exchange is told of another place, another folder and the switch, and of nothing else; a PDF setting that cannot work is not turned on',async()=>{
+ const f=await withDrive();let told=0;const apply=f.runtime.recordSync.apply;f.runtime.recordSync={...f.runtime.recordSync,apply:(...rest)=>{told++;return apply?.(...rest);}};
+ for(const [key,value]of [['syncPlace','folder'],['driveFolder','C:\\Users\\reader\\OneDrive\\PDF'],['syncRecords',true],['syncRecords',false]]){const before=told;await f.runtime.setSetting(key,value);assert.equal(told,before+1,key);}
+ const before=told;await f.runtime.setSetting('setupTips',false);await f.runtime.setSetting('panelFontSize',16);assert.equal(told,before);
+ await f.runtime.setSetting('syncPlace','webdav');await assert.rejects(f.runtime.setSetting('drivePDFs',true));assert.equal(f.runtime.getSetting('drivePDFs'),false);await f.runtime.stop();
+});
+test('a settings window that is closed meanwhile does not end what its button began',async()=>{
+ const f=await withDrive(),said=[],work=async({progress})=>{progress('1/2');await Promise.resolve();progress('2/2');return 'all of it';};
+ f.runtime.pdfs={...f.runtime.pdfs,move:work,fix:work};
+ for(const action of ['movePDFs','fixPDFPaths']){
+  assert.equal(await f.runtime.runSettingAction(action,{progress:text=>{said.push(text);}}),'all of it');assert.deepEqual(said.splice(0),['1/2','2/2']);
+  assert.equal(await f.runtime.runSettingAction(action,{progress:()=>{throw new TypeError("can't access dead object");}}),'all of it',action);
+ }
+ await f.runtime.stop();
 });

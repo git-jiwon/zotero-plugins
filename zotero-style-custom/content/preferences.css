@@ -82,8 +82,11 @@
 #style-custom-settings-root .scs-notice{margin:8px 0 2px;padding:6px 10px;font-size:12px;color:CanvasText;border:1px solid color-mix(in srgb,GrayText 30%,transparent);border-radius:8px;background:color-mix(in srgb,SelectedItem 8%,transparent)}
 
 #style-custom-settings-root .scs-first{margin-block:4px 14px;padding:12px 14px;border:1px solid color-mix(in srgb,GrayText 30%,transparent);border-radius:12px;background:color-mix(in srgb,SelectedItem 8%,transparent)}
-#style-custom-settings-root .scs-first strong{display:block;font-size:13px;margin-block-end:2px}
-#style-custom-settings-root .scs-first .scs-help{margin:0 0 10px}
+#style-custom-settings-root .scs-first-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-block-end:8px}
+#style-custom-settings-root .scs-first-head strong{font-size:13px}
+/* A button that is a word in the line: 추천 끄기. */
+#style-custom-settings-root button.scs-quiet{height:auto;min-height:24px;padding:0 2px;border-color:transparent;background:transparent;font-size:12px;color:color-mix(in srgb,CanvasText 72%,transparent)}
+#style-custom-settings-root button.scs-quiet:not(:disabled):hover{background:transparent;color:CanvasText;text-decoration:underline;text-underline-offset:3px}
 /* Each thing to do is a card that grows with its text. Zotero gives a button one line's height, which let
    the second line run out under the border: the height is the content's here. */
 #style-custom-settings-root .scs-first-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px}
@@ -91,7 +94,6 @@
 #style-custom-settings-root .scs-first-list button:hover{border-color:color-mix(in srgb,GrayText 60%,transparent);background:Canvas}
 #style-custom-settings-root .scs-first-list button>span:first-child{font-weight:600}
 #style-custom-settings-root .scs-first-why{font-size:11px;color:GrayText;overflow-wrap:anywhere}
-#style-custom-settings-root .scs-first .scs-first-found{margin:8px 0 0}
 /* Whose work this is, under everything: small and quiet, its two addresses as links in the line. */
 #style-custom-settings-root .scs-credit{display:flex;flex-wrap:wrap;align-items:center;gap:0 14px;margin-block:4px 10px;padding-block-start:10px;border-top:1px solid color-mix(in srgb,GrayText 25%,transparent);font-size:12px;color:GrayText}
 #style-custom-settings-root .scs-credit p{margin:0}

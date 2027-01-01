@@ -67,9 +67,10 @@
   }
   // A few fields decide what the plugin can reach; a new user should see them
   // before the category list, and only while they are still blank. What the
-  // runtime found by itself (the AI bridge, Translate for Zotero) is named
-  // instead of asked for, and a Korean Zotero is offered the Korean panel.
-  const FIRST=['language','openalexApiKey','aiServer','deeplApiKey','citationEmail'];let refreshFirst=()=>{};
+  // runtime found by itself (the AI bridge, Translate for Zotero) is not asked
+  // for, and a Korean Zotero is offered the Korean panel. '추천 끄기' in the
+  // box takes it away until the same switch (TIPS, in 메뉴·디자인) is on again.
+  const FIRST=['language','openalexApiKey','aiServer','deeplApiKey','citationEmail'],TIPS='setupTips';let refreshFirst=()=>{};
   const hints=()=>{try{return runtime.setupHints?.()||{};}catch(_){return {};}};
   const valueOf=state=>state.spec.type==='boolean'?state.input.checked:state.spec.type==='checklist'?checklistValue(state):state.input.value;
   // Whether what is on screen is another value than `value` (a checklist's unchecked values in any order are one value).
@@ -145,16 +146,20 @@
    if(!state||!state.notice||typeof runtime.settingNotice!=='function'||destroyed)return;
    const asked=state.noticeAsked=(state.noticeAsked||0)+1;
    let text='';try{text=String(await runtime.settingNotice(state.spec.key)||'');}catch(_){text='';}
+   // What an empty field stands for (the folder the plugin found by itself) is written in it, greyed.
+   let hint='';if(state.spec.folder)try{hint=String(await runtime.settingHint?.(state.spec.key)||'');}catch(_){hint='';}
    if(destroyed||asked!==state.noticeAsked)return;
+   if(state.spec.folder)state.input.setAttribute('placeholder',hint);
    state.notice.textContent=text;state.notice.hidden=!text;
    state.input.setAttribute('aria-describedby',text?state.describedBy+' '+state.notice.id:state.describedBy);
   }
   function sync(state){
-   if(FIRST.includes(state.spec.key)||state.spec.key==='aiModel'||state.spec.key==='aiEndpoint')refreshFirst();
+   if(FIRST.includes(state.spec.key)||[TIPS,'aiModel','aiEndpoint'].includes(state.spec.key))refreshFirst();
    if(controls.has(state.spec.key))filter();
    const busy=state.pending||categories.get(state.spec.category)?.pending;
    state.input.disabled=!!busy||state.loading;
-   if(state.apply){state.apply.disabled=!!busy||state.loading||!state.dirty;state.apply.hidden=['boolean','select','checklist'].includes(state.spec.type)&&!state.error;}
+   if(state.apply){state.apply.disabled=!!busy||state.loading||!state.dirty;state.apply.hidden=(['boolean','select','checklist'].includes(state.spec.type)||!!state.spec.folder&&!state.dirty)&&!state.error;}
+   if(state.pick)state.pick.disabled=state.input.disabled;
    state.row.setAttribute('aria-busy',String(!!busy||state.loading));
    state.row.dataset.error=String(!!state.error);state.row.dataset.dirty=String(!!state.dirty);
    state.input.setAttribute('aria-invalid',String(!!state.error));
@@ -225,6 +230,7 @@
     if(state.spec.key==='language')state.feedback.textContent+=' '+t('문헌 목록의 열 이름은 Zotero를 다시 시작하면 바뀝니다.')+' '+t('이 설정창은 다시 열면 새 언어로 보입니다.');
     // A value that sets another (AI 서버 writes the server address) has that row read again, draft kept.
     for(const key of state.spec.linked||[]){const other=states.get(key);if(other&&!other.pending){void hydrate(other);void refreshOptions(other);void refreshNotice(other);}}
+    if(state.spec.folder)void refreshNotice(state);
     // The row is free again the moment the value is saved; the lines above it follow.
     void refreshStatus();
    }catch(error){if(!destroyed){state.error=true;state.dirty=true;state.feedback.textContent=t('적용하지 못했습니다: {0}').replace('{0}',t(String(error.message||error)));}}
@@ -296,6 +302,14 @@
     if(secret(spec)){state.input.type='password';state.input.setAttribute('autocomplete','off');state.input.setAttribute('spellcheck','false');
      const reveal=node('button','표시',line,{type:'button','aria-pressed':'false'});reveal.setAttribute('aria-label',t('{0} 표시').replace('{0}',t(spec.label)));
      reveal.addEventListener('click',()=>{const show=state.input.type==='password';state.input.type=show?'text':'password';reveal.textContent=t(show?'가리기':'표시');reveal.setAttribute('aria-pressed',String(show));});}
+    // A folder is chosen in the system's own window and saved at once; a path can be typed or pasted as well.
+    if(spec.folder){state.pick=node('button','고르기',line,{type:'button','data-opens':'external'});state.pick.setAttribute('aria-label',t('{0} 고르기').replace('{0}',t(spec.label)));
+     state.pick.addEventListener('click',async()=>{
+      if(state.pending||destroyed)return;
+      let path='';try{path=String(await runtime.pickFolder(spec.key,win)||'');}catch(error){if(!destroyed){state.error=true;state.feedback.textContent=t('폴더를 고르지 못했습니다: {0}').replace('{0}',t(String(error.message||error)));sync(state);}}
+      if(!path||destroyed)return;
+      state.input.value=path;changed(state);await save(state);
+     });}
     if(spec.unit)node('span',spec.unit,line,{class:'scs-unit'});
     for(const key of ['min','max','step'])if(spec[key]!==undefined)state.input.setAttribute(key,spec[key]);
     display(state,spec.default);state.apply=node('button','적용',line,{type:'button','aria-label':spec.label+' 적용'});state.apply.addEventListener('click',()=>save(state));
@@ -353,16 +367,20 @@
   }
   search.addEventListener('input',filter);clearSearch.addEventListener('click',()=>{search.value='';filter();search.focus();});
   {
-   const heading=node('strong','먼저 할 것',first);const blankNote=node('p','비우면 아래 기능이 꺼져 있습니다.',first,{class:'scs-help'});
+   const head=node('div',null,first,{class:'scs-first-head'}),heading=node('strong','먼저 할 것',head),tips=states.get(TIPS);
+   if(tips)node('button','추천 끄기',head,{type:'button',class:'scs-quiet'}).addEventListener('click',async()=>{
+    if(tips.pending||destroyed)return;
+    tips.input.checked=false;changed(tips);await save(tips);if(destroyed)return;
+    notify(tips.error?tips.feedback.textContent:t('추천을 껐습니다. {0}의 ‘{1}’에서 다시 켤 수 있습니다.').replace('{0}',t(categories.get(tips.spec.category).label)).replace('{1}',t(tips.spec.label)),tips.error);
+   });
    const list=node('div',null,first,{class:'scs-first-list'}),rows=new Map(),whys=new Map();
    const bridgeWhy=t(setupHere()?'AI 요약·대화 · 기본값인 이 컴퓨터의 AI 브리지를 쓰려면 번역·AI의 ‘AI 브리지 설치·업데이트’를 누르세요. 직접 설치하려면: {0}':'AI 요약·대화 · 기본값인 이 컴퓨터의 AI 브리지를 쓰려면 플러그인 폴더에서 실행: {0}').replace('{0}',installCommand());
    const WHY={language:'Zotero가 한국어입니다 · 한국어를 고르면 패널이 한국어로 바뀝니다',openalexApiKey:'없으면 인용 수 열이 비어 있습니다',aiServer:bridgeWhy,deeplApiKey:'논문 번역 · Translate for Zotero가 설치되어 있으면 비워 둬도 됩니다',citationEmail:'(선택) 빠른 대기열 · 주소가 서버에 남습니다'};
    for(const key of FIRST){const state=states.get(key);if(!state)continue;const row=node('button',null,list,{type:'button','data-first':key});node('span',state.spec.label,row);whys.set(key,node('span',WHY[key],row,{class:'scs-first-why'}));row.addEventListener('click',()=>{selectCategory(state.spec.category);state.input.focus();});rows.set(key,row);}
-   const found=node('p','',first,{class:'scs-help scs-first-found'});found.hidden=true;
    /* The AI row stays open while no AI answers. What it asks for follows the server chosen: the bridge's installer,
       the address for '직접 입력' (blank, the bridge would answer), the model name for a server that has its address. */
    const aiWhy=server=>{const address=String(onScreen('aiEndpoint')??'').trim();return server==='bridge'?bridgeWhy:server==='custom'&&!address?t('AI 요약·대화 · ‘AI 서버 주소’를 적으세요'):t('AI 요약·대화 · 이 서버에 보낼 ‘모델 이름’을 적으세요');};
-   refreshFirst=()=>{if(destroyed)return;const hint=hints();const ai=hint.ai||runtime?.assist?.status?.()||{};let open=0,keyOpen=0;
+   refreshFirst=()=>{if(destroyed)return;const hint=hints();const ai=hint.ai||runtime?.assist?.status?.()||{};let open=0;
     for(const [key,row]of rows){const state=states.get(key);
      let blank;
      // Offered only while the language was never chosen and Zotero itself is Korean; any choice ends it.
@@ -371,10 +389,8 @@
      else if(key==='deeplApiKey')blank=hint.translator!=='pdftranslate'&&!String(valueOf(state)??'').trim();
      else if(key==='openalexApiKey')blank=!hint.openalexInherited&&!String(valueOf(state)??'').trim();
      else blank=!String(valueOf(state)??'').trim();
-     row.hidden=!blank;if(blank){open++;if(['openalexApiKey','aiServer','deeplApiKey'].includes(key))keyOpen++;}}
-    const named=[ai.available&&ai.source==='bridge'?t('AI 브리지 ({0})').replace('{0}',t(ai.label||'')):null,hint.translator==='pdftranslate'?t(hint.translatorLabel||'Translate for Zotero'):null,hint.openalexInherited&&!String(valueOf(states.get('openalexApiKey'))??'').trim()?t('ZotPoP의 OpenAlex 키'):null].filter(Boolean);
-    put(found,named.length?t('자동으로 찾음: {0}').replace('{0}',named.join(' · ')):'');found.hidden=!named.length;
-    first.hidden=!open&&!named.length;blankNote.hidden=!keyOpen;put(heading,t(open>1?'먼저 할 것':open?'아직 비어 있는 것':'준비됨'));};
+     row.hidden=!blank;if(blank)open++;}
+    first.hidden=!open||!!tips&&(tips.loading||tips.original===false);put(heading,t(open>1?'먼저 할 것':'아직 비어 있는 것'));};
    refreshFirst();
   }
   nav.addEventListener('keydown',event=>{if(!['ArrowUp','ArrowDown','Home','End'].includes(event.key))return;const buttons=[...nav.querySelectorAll('button')],index=buttons.indexOf(doc.activeElement);if(index<0)return;event.preventDefault();const next=event.key==='Home'?0:event.key==='End'?buttons.length-1:Math.max(0,Math.min(buttons.length-1,index+(event.key==='ArrowDown'?1:-1)));buttons[next].focus();selectCategory(buttons[next].dataset.category);});

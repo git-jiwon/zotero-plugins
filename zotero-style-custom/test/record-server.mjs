@@ -3,6 +3,7 @@
    here is a real server, library or reader: every key and word is made up. */
 import RecordSync from '../src/record-sync.js';
 import RM from '../src/record-merge.js';
+import DriveFolder from '../src/drive-folder.js';
 
 const USER = 'made.up.reader', PASSWORD = 'made-up pass/word', HOST = 'dav.example.test';
 export const SECRETS = [USER, PASSWORD, encodeURIComponent(PASSWORD), HOST];
@@ -19,7 +20,7 @@ export function dav() {
   const files = new Map(), asked = [];
   let n = 0, clock = Date.UTC(2030, 0, 1);
   const server = {
-    files, asked, fail: null, etags: true, slow: false, later: null,
+    files, asked, fail: null, etags: true, slow: false, later: null, made: false, away: new Set(),
     get now() { return clock; }, pass(ms) { clock += ms; },
     names: () => [...files.keys()].sort(),
     json: name => JSON.parse(files.get(name).text),
@@ -82,12 +83,51 @@ export function timers(server, busy = () => false) {
   };
 }
 
+/* The same files in a folder that an app carries between the computers, as IOUtils has them. `DRIVE` is the folder chosen in
+   the settings, unless the server has another (`folder`); `server.away` are the computers it is not there on, `fail` as
+   above: a number is a file that cannot be read or written. */
+export const DRIVE = '/drive/Zotero';
+function mount(server, whose) {
+  const HOME = server.folder || DRIVE, RECORDS = HOME + '/' + RecordSync.RECORDS, name = path => path.slice(RECORDS.length + 1), gone = () => server.away.has(whose());
+  const none = () => Object.assign(new Error('no such file'), {name: 'NotFoundError'}), log = (method, path) => server.asked.push({method, name: name(path), status: 0, headers: {}});
+  return {
+    has: path => path === HOME || path === RECORDS || path.startsWith(RECORDS + '/'),
+    exists: async path => !gone() && (path === RECORDS ? server.made : !path.startsWith(RECORDS) || server.files.has(name(path))),
+    async stat(path) {
+      if (gone() || path === RECORDS && !server.made) throw none();
+      if (!path.startsWith(RECORDS + '/')) return {type: 'directory', lastModified: 1};
+      const file = server.files.get(name(path));
+      if (!file) throw none();
+      return {type: 'regular', size: file.text.length, lastModified: file.at + Number(file.tag.slice(1, -1))};
+    },
+    async readUTF8(path) {
+      await tick(); log('GET', path);
+      const file = server.files.get(name(path));
+      if (gone() || !file) throw none();
+      if (typeof server.fail?.('GET', name(path)) === 'number') throw new Error('the file is not on this computer yet');
+      return file.text;
+    },
+    async writeUTF8(path, text) {
+      await tick(); log('PUT', path);
+      const fault = server.fail?.('PUT', name(path));
+      if (gone()) throw none();
+      if (typeof fault === 'number') throw new Error('no space left');
+      server.put(name(path), fault === 'cut' ? text.slice(0, text.length / 2) : text);
+      if (fault === 'lost') throw new Error('could not be closed');
+      return text.length;
+    },
+    async makeDirectory(path) { if (gone()) throw none(); if (path === RECORDS) server.made = true; },
+    async getChildren(path) { if (gone()) throw none(); return path === RECORDS ? [...server.files.keys()].map(file => path + '/' + file) : []; },
+    remove: async () => { throw new Error('nothing is deleted there'); }, move: async () => { throw new Error('nothing is moved there'); }, setModificationTime: async () => {}
+  };
+}
+
 /* Files of one computer, as IOUtils has them. */
-export function disk(from = new Map(), clock = () => 1) {
+export function disk(from = new Map(), clock = () => 1, drives = []) {
   const files = new Map([...from].map(([path, file]) => [path, {...file}]));
   let n = 0;
   const at = () => clock() + (++n);
-  return {
+  const own = {
     files,
     exists: async path => files.has(path) || [...files.keys()].some(other => other.startsWith(path + '/')),
     stat: async path => { const file = files.get(path); if (!file) throw new Error('no such file'); return {size: file.text.length, lastModified: file.at}; },
@@ -97,6 +137,7 @@ export function disk(from = new Map(), clock = () => 1) {
     getChildren: async path => [...files.keys()].filter(other => other.startsWith(path + '/') && !other.slice(path.length + 1).includes('/')),
     setModificationTime: async path => { const file = files.get(path); if (file) file.at = at(); }
   };
+  return Object.fromEntries(Object.entries(own).map(([name, what]) => [name, typeof what === 'function' ? (path, ...rest) => { const drive = drives.find(one => one.has(path)); return drive ? drive[name](path, ...rest) : what(path, ...rest); } : what]));
 }
 
 /* What Zotero is to the plugin on one computer. `library`: [{library: 'u' or a group's number, key, pdfs: [keys], replaces:
@@ -174,11 +215,12 @@ export function zotero(server, {library = [], first = 100, groups = {}} = {}) {
 }
 
 /* A computer with Zotero and the plugin's store. Its reading and its reader are the least that record-sync.js meets;
-   test/record-computers.test.mjs has the plugin's own. */
-export function computer(server, {on = true, files, clock = () => server.now, timers: host = null, ...rest} = {}) {
-  const Z = rest.Z || zotero(server, rest), io = disk(files, clock), STORE = '/data/style-custom.json';
+   test/record-computers.test.mjs has the plugin's own. With `folder` the computers meet in the folder instead. `drives` are
+   other places of the kind, for a computer that moves from one to another. */
+export function computer(server, {on = true, files, clock = () => server.now, timers: host = null, folder = false, drives = [], ...rest} = {}) {
+  const Z = rest.Z || zotero(server, rest), io = disk(files, clock, [...drives, server].map(one => mount(one, () => c))), STORE = '/data/style-custom.json';
   const c = {
-    Z, io, settings: {syncRecords: on}, arrivals: 0, told: [],
+    Z, io, settings: {syncRecords: on, syncPlace: folder ? 'folder' : 'webdav', driveFolder: folder ? DRIVE : ''}, arrivals: 0, told: [],
     // Zotero is started: the store is read from its file.
     async start() {
       const saved = io.files.get(STORE);
@@ -187,6 +229,7 @@ export function computer(server, {on = true, files, clock = () => server.now, ti
         getSetting: key => c.settings[key], scheduleFlush() {}, recordsArrived() { c.arrivals++; }, readerAssist: {recordsArrived: names => c.told.push(names)},
         async flush() { if (!this.dirty) return; const text = JSON.stringify(this.cache); this.dirty = false; await io.writeUTF8(STORE, text); }
       };
+      c.runtime.drive = DriveFolder.create({Zotero: Z, runtime: c.runtime, now: clock});
       c.sync = RecordSync.create({Zotero: Z, runtime: c.runtime, now: clock});
       c.sync.start();
       await c.sync.reckon();
@@ -246,11 +289,11 @@ export function computer(server, {on = true, files, clock = () => server.now, ti
 export async function settle(...computers) { for (let i = 0; i < 3; i++) for (const c of computers) { if (!await c.run()) throw new Error('a run did not go through: ' + JSON.stringify(c.sync.status())); } }
 /* Whatever is done on some computers, and wherever a run is cut short, everybody ends with the same and with all of it.
    With `most`, data folders are copied until there are that many. */
-export async function play(seed, {steps = 60, computers = 3, most = 0} = {}) {
+export async function play(seed, {steps = 60, computers = 3, most = 0, folder = false} = {}) {
   let state = seed * 2654435761 >>> 0;
   const random = () => { state = state + 0x6d2b79f5 >>> 0; let t = Math.imul(state ^ state >>> 15, 1 | state); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
   const pick = list => list[Math.floor(random() * list.length)], server = dav(), all = [], read = new Map(), asked = new Map();
-  for (let i = 0; i < computers; i++) { const skew = Math.floor(random() * 3 * MINUTE); all.push(await computer(server, {library: PAPERS, first: 100 + 1000 * i, clock: () => server.now + skew}).start()); }
+  for (let i = 0; i < computers; i++) { const skew = Math.floor(random() * 3 * MINUTE); all.push(await computer(server, {library: PAPERS, folder, first: 100 + 1000 * i, clock: () => server.now + skew}).start()); }
   const pdfs = PAPERS.map(paper => paper.pdfs[0]);
   let n = 0;
   for (let i = 0; i < steps; i++) {
@@ -271,7 +314,7 @@ export async function play(seed, {steps = 60, computers = 3, most = 0} = {}) {
       await c.stop();
       const Z = zotero(server), skew = Math.floor(random() * 3 * MINUTE);
       for (const [id, item] of c.Z.items) Z.items.set(id, item);
-      all.push(await computer(server, {Z, files: c.io.files, clock: () => server.now + skew}).start());
+      all.push(await computer(server, {Z, folder, files: c.io.files, clock: () => server.now + skew}).start());
       await c.start();
     }
     else if (what < 0.7) { server.etags = !server.etags; }
@@ -295,4 +338,4 @@ export async function play(seed, {steps = 60, computers = 3, most = 0} = {}) {
   for (const c of all) await c.stop();
   return wrong;
 }
-export {RM, RecordSync};
+export {RM, RecordSync, DriveFolder};

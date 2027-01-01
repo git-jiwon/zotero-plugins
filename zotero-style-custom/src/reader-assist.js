@@ -764,6 +764,8 @@
      kept explanations) stays. True when a kept explanation lost its place. */
   function fitWork(saved,fp){
    const known=!!(fp&&saved.fp),file=x=>String(x).split('|')[0];let moved=false;
+   // Moved into another folder (handOver), the PDF is the one it was: the time its file has there is the file's time now.
+   if(saved.carried&&fp){if(known&&file(saved.fp).split(':')[0]===file(fp).split(':')[0])saved.fp=file(fp)+saved.fp.slice(file(saved.fp).length);delete saved.carried;}
    endUnfinished(saved.chat);
    /* Another file, not only another extractor (pages turned or taken out, a PDF replaced): a kept explanation keeps its
       answer, and its place on the file before goes. So does the listening place's page: its sentence is found by its words. */
@@ -799,6 +801,23 @@
    if(!session.data.tr||typeof session.data.tr!=='object')session.data.tr={};
    if(others&&!lost&&others.takeIn(session.data).changed)saveSoon(session,{drawn:''});
    return session.data;
+  }
+  /* The PDF `from` was moved into another folder and is another attachment to Zotero now, `to` (pdf-folder.js; the names of
+     their files here). What was made of it goes with it, and so does what the reader's other computers have made of it.
+     `size` is the PDF's, or 0. The file under the old name stays; one that the new name has already is not touched. */
+  async function handOver(from,to,size=0){
+   const was=from+'.state',name=to+'.state';
+   await saves.get(was)?.done;await saves.get(name)?.done;
+   if(await io().exists(paths().join(folder(),name+'.json')))return false;
+   const saved=await store.read(was,{touch:false});
+   if(!saved&&store.unread(was)||saved&&saved.v!==1)throw new Error(was+' could not be read');
+   const data=saved||{v:1,summary:{},chat:[],tr:{},...(size>0&&{fp:fingerprintOf(size+':0')})},others=await elsewhere(from);
+   const more=!!others&&others.takeIn(data).changed;
+   if(!saved&&!more)return false;
+   data.carried=1;
+   if(!await store.write(name,data))throw new Error(name+' could not be written');
+   if(records())records().wrote(to);
+   return true;
   }
   /* -- the reader's other computers --
      With syncRecords on, what was made of a paper on them is in its saved work too (record-sync.js). It is put in when the
@@ -9607,7 +9626,7 @@
    for(const session of [...sessions.values()])destroySession(session);
    sessions.clear();
   }
-  return Object.freeze({sync,mountToolbar,releaseWindow,selectionPopup,recordsArrived,recordsBegun,probe,probeAll,diagnose,reserve,setGuard,pruneCache,stop,sessions:()=>[...sessions.values()],owner});
+  return Object.freeze({sync,mountToolbar,releaseWindow,selectionPopup,recordsArrived,recordsBegun,handOver,probe,probeAll,diagnose,reserve,setGuard,pruneCache,stop,sessions:()=>[...sessions.values()],owner});
  }
  return Object.freeze({TC_WIDTH,TC_MIN,TC_SIZES,create,renderMarkdown,unmarkedButtons,pressable,shortcutOf,voicesFresh,voiceCache,VOICES_KEEP,KEY_HINTS,icon,ICONS,WIDTH,MIN_WIDTH,RAIL_WIDTH,MIN_PDF,BOTTOM_H,BOTTOM_MIN,STRIP_H,MIN_PDF_H,BUTTON_RADIUS,viewportFor,overlayBoxes,mergeBands,pointToPage,regionOnPage,regionPixels,sortIndexFor,findContentBounds,trimCanvasWhitespace});
 });
