@@ -6,7 +6,7 @@ Two plugins for Zotero on Windows and macOS, kept in one repository and used ind
 
 | Plugin | What it does | Latest |
 |---|---|---|
-| **Zotelier** (Zotero 9 to 11) | A research workbench inside Zotero: impact factor, institution, citation and reading-time columns in the item list; your library, related papers, author tracking, journal metrics, annotations and a citation graph in one panel; and an assistant beside the PDF for figures, translation, words and questions. | [zotelier-0.62.3.xpi](https://github.com/git-jiwon/zotero-plugins/releases/download/zotelier-v0.62.3/zotelier-0.62.3.xpi) |
+| **Zotelier** (Zotero 9 to 11) | A research workbench inside Zotero: impact factor, institution, citation and reading-time columns in the item list; your library, related papers, author tracking, journal metrics, annotations and a citation graph in one panel; and an assistant beside the PDF for figures, translation, words and questions. | [zotelier-0.62.4.xpi](https://github.com/git-jiwon/zotero-plugins/releases/download/zotelier-v0.62.4/zotelier-0.62.4.xpi) |
 | **ZotPoP** (Zotero 7 to 11), a modified build | Search and import. Find papers by author, journal, title, keywords and years across several indexes, read citation counts and h-index-style metrics while you choose, and add the papers to your library. | [zotpop-0.58.7.xpi](https://github.com/git-jiwon/zotero-plugins/releases/download/zotpop-v0.58.7/zotpop-0.58.7.xpi) |
 
 ## Where they come from
