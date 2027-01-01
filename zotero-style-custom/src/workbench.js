@@ -81,6 +81,8 @@
   state.jcrBrowserState=ui.jcrBrowserState&&typeof ui.jcrBrowserState==='object'?ui.jcrBrowserState:null;
   const enabled=id=>runtime.featureEnabled?.(id)!==false;
   const setting=(key,fallback)=>runtime.getSetting?runtime.getSetting(key):runtime.pref(key,fallback);
+  // What was read of a paper, on the reader's other computers too: seconds, when last, and each of its files. What is written goes to entry().
+  const readingOf=ref=>(runtime.readingOf?runtime.readingOf(ref):runtime.entry?.(ref))||{};
   // The AI's output language: "auto" (the default) is the panel's own language.
   const aiLanguage=()=>{const v=setting('aiLanguage','auto');if(v&&v!=='auto')return v;try{return runtime.i18n&&runtime.i18n.isKorean&&runtime.i18n.isKorean()?'Korean':'English';}catch(_){return 'English';}};
   const tabFeature={explore:'explore',recent:'Recent',graph:'graphView',tags:'tags',notes:'noteManager',annotations:'annotationManager',backlinks:'backlinks',attachments:'attachmentPreview',tabs:'tabManager',views:'viewManager',canvas:'canvas'};
@@ -1976,7 +1978,7 @@
    return next||store;
   }
   // A wait counts until reading starts after it was set; one used up by reading is no longer waiting.
-  const waitUsed=(id,entry)=>{const ref=runtime.Z.Items.get(Number(id)),read=Date.parse((ref&&runtime.entry?.(ref)?.lastRead)||'');return Number.isFinite(read)&&read>Date.parse(entry?.at||'');};
+  const waitUsed=(id,entry)=>{const ref=runtime.Z.Items.get(Number(id)),read=Date.parse((ref&&readingOf(ref).lastRead)||'');return Number.isFinite(read)&&read>Date.parse(entry?.at||'');};
   const isQueued=id=>{const entry=readingQueue()[queueKey(id)];return !!entry&&!waitUsed(id,entry);};
   /* 추가: where an imported paper goes is said before and after. The label
      names the collection selected behind the panel (the import lands there);
@@ -2100,7 +2102,7 @@
    // A paper picked in Zotero's list comes in as a selection; that is not a narrowing, so the strip stays (the scope still says whole library).
    if(state.tab==='explore'&&!state.query&&!state.status&&!Object.values(parentOptions()).some(Boolean)&&state.scope==='library'){
     const DAY_=864e5,stamp=v=>runtime.localStamp?runtime.localStamp(v)?.getTime():Date.parse(v||'');
-    const recent=state.items.filter(i=>i.status!=='done').map(i=>{const ref=runtime.Z.Items.get(Number(i.id));const e=ref?runtime.entry(ref):{};return {i,ref,at:stamp(e.lastRead)};})
+    const recent=state.items.filter(i=>i.status!=='done').map(i=>{const ref=runtime.Z.Items.get(Number(i.id));return {i,ref,at:stamp(ref&&readingOf(ref).lastRead)};})
      .filter(x=>x.ref&&Number.isFinite(x.at)&&Date.now()-x.at<=14*DAY_).sort((a,b)=>b.at-a.at)[0];
     // Local calendar date, not UTC: dismissing at 11pm should not reappear at 8am the same evening in a +9 zone.
     const now_=new Date(),todayKey=now_.getFullYear()+'-'+String(now_.getMonth()+1).padStart(2,'0')+'-'+String(now_.getDate()).padStart(2,'0');
@@ -5422,7 +5424,7 @@
      const seconds=Object.values(p.pages||{}).reduce((n,v)=>n+(Number(v)||0),0);
      const hasPage=Number.isInteger(p.lastPageIndex);
      if(seconds>0||p.total){
-      const lastRead=runtime.entry?.(parentRef)?.readingAttachments?.[String(a.id)]?.lastRead;
+      const lastRead=readingOf(parentRef).readingAttachments?.[String(a.id)]?.lastRead;
       const at=lastRead?(runtime.localStamp?runtime.localStamp(lastRead)?.getTime():Date.parse(lastRead)):NaN;
       const days=Number.isFinite(at)?Math.floor((Date.now()-at)/864e5):null;
       const whenLabel=days==null?'':days?T(`${days}일 전`):T('오늘');
@@ -5478,7 +5480,7 @@
    if(hostDoc().activeElement?.closest?.('.sc-resume-memo-editor'))return;
    let drewStrip=false;
    const list=body.querySelector('[data-reading-progress]');if(!list)return;list.replaceChildren();
-   const ranked=rows().map(item=>{const ref=runtime.Z.Items.get(Number(item.id));if(!ref)return null;const entry=runtime.entry(ref),p=runtime.pageProgress(ref);return {item,ref,entry,p,seconds:Number(entry.seconds)||0};}).filter(Boolean);
+   const ranked=rows().map(item=>{const ref=runtime.Z.Items.get(Number(item.id));if(!ref)return null;const reading=readingOf(ref),p=runtime.pageProgress(ref);return {item,ref,entry:runtime.entry(ref),reading,p,seconds:Number(reading.seconds)||0};}).filter(Boolean);
    const unread=ranked.filter(r=>!r.seconds&&!r.p.total).length;
    const read=ranked.filter(r=>r.seconds||r.p.total);
    setNavBadge(read.length||null);
@@ -5499,7 +5501,7 @@
     ?(a,b)=>b.seconds-a.seconds
     :state.readingSort==='pages'
     ?(a,b)=>{const la=pagesLeftOf(a),lb=pagesLeftOf(b);if(la==null&&lb==null)return b.seconds-a.seconds;if(la==null)return 1;if(lb==null)return-1;return la-lb;}
-    :(a,b)=>String(b.entry.lastRead||'').localeCompare(String(a.entry.lastRead||''))||b.seconds-a.seconds;
+    :(a,b)=>String(b.reading.lastRead||'').localeCompare(String(a.reading.lastRead||''))||b.seconds-a.seconds;
    const PER=30;let pages=1;
    /* 이어 읽기: what was being read in the last two weeks and is not finished,
       each with the page to go back to -- the page after the last one the
@@ -5514,8 +5516,8 @@
       choice away, each with its own page, time and notes. Choosing a file
       only changes what is shown; it records nothing. */
    const asResume=r=>{
-    const when=runtime.localStamp?runtime.localStamp(r.entry.lastRead)?.getTime():Date.parse(r.entry.lastRead||'');
-    const files=Object.keys(r.entry.readingAttachments||{});
+    const when=runtime.localStamp?runtime.localStamp(r.reading.lastRead)?.getTime():Date.parse(r.reading.lastRead||'');
+    const files=Object.keys(r.reading.readingAttachments||{});
     const chosen=readingFiles.get(String(r.item.id));
     const p=chosen&&files.includes(chosen)?runtime.pageProgress(r.ref,Number(chosen)):r.p;
     const total=Number(p.total)||0;
@@ -5524,7 +5526,7 @@
     const status=r.item.status??runtime.state?.(r.ref)?.status;
     const fileSeconds=Object.values(p.pages||{}).reduce((n,v)=>n+(Number(v)||0),0);
     // The date shown is the chosen file's; the paper's own decides whether it is in 이어 읽기 at all.
-    const fileRead=files.length>1?r.entry.readingAttachments?.[String(p.attachmentID)]?.lastRead:null;
+    const fileRead=files.length>1?r.reading.readingAttachments?.[String(p.attachmentID)]?.lastRead:null;
     const fileWhen=fileRead?(runtime.localStamp?runtime.localStamp(fileRead)?.getTime():Date.parse(fileRead)):NaN;
     return {...r,p,files,fileSeconds,when,shownWhen:Number.isFinite(fileWhen)?fileWhen:when,total,next,status};
    };
@@ -5726,7 +5728,7 @@
    for(const [key,entry] of queue.sort((a,b)=>String(a[1].at).localeCompare(String(b[1].at)))){
     // The queue answers the same search and filters as the rest of the page.
     const item=byKey.get(key.slice(`${state.libraryID||''}:`.length));if(!item||!inView.has(String(item.id)))continue;
-    const ref=runtime.Z.Items.get(Number(item.id));const started=ref?Date.parse(runtime.entry(ref).lastRead||''):NaN;
+    const ref=runtime.Z.Items.get(Number(item.id));const started=ref?Date.parse(readingOf(ref).lastRead||''):NaN;
     // Read since it was put by: it has moved on to 이어 읽기 or the list, and is not shown twice.
     if(Number.isFinite(started)&&started>Date.parse(entry.at||''))continue;
     if(item.status==='done')continue;
@@ -10194,7 +10196,7 @@
   // The panel reads the library when it is opened and when papers change, and clears this line at the end of it: a notice stands there for a while all the same.
   const notify=(text,{error=false,full=''}={})=>{if(disposed)return;passing=null;said=()=>{put(text,error);if(full&&full!==text)status.title=full;};saidUntil=Date.now()+20000;said();
    return panel.hidden?toggle(true).then(()=>{if(!disposed&&!panel.hidden&&!status.textContent)said();}):undefined;};
-  return {draftStore:{put:(key,text,base,owner,itemID)=>updateDraft(key,text,base,owner,itemID),count:()=>Object.keys(memoStore()).length,texts:()=>Object.values(memoStore()).map(r=>r.text)},memoEditorState:()=>[...body.querySelectorAll('textarea[data-memo-item]')].filter(e=>e.isConnected).map(e=>memoBindings.get(e)?.state?.()).filter(Boolean),filters:{rules:()=>activeRules(),set:list=>{setRules(model.cleanRules(list));return render();},open:()=>{setFiltersOpen(true);},edit:kind=>openRuleEditor({id:newRuleID(),kind,mode:ruleMode,...ruleDefaults(kind)},false,null),editor:()=>ruleDraft},toggle,followLibrary,load,render,refreshReading,refreshMetrics,applyPreferences,destroy,panel,state,setStatus,notify,flushSearch:applySearch,dock:()=>dock({save:false}),undock:()=>undock({save:false}),docked:()=>!!tabID,dockError:()=>dockError,detach:()=>detach(),comeHome:()=>{if(away)comeHome();},detached:()=>isAway(),detachError:()=>awayError,panelCSS:text=>{for(const made of awayNodes)if(made.localName==='style')made.textContent=String(text||'');},show:async (tab,focus)=>{navigationEpoch++;saidUntil=0;if(TABS.some(t=>t[0]===tab))state.tab=tab;if(tab==='journals'&&/^journal:/.test(String(focus||''))){state.journalBrowser='openalex';state.journalView=Object.assign(state.journalView||{sort:'if',field:'',pick:{domain:'',field:'',subfield:''},grouped:false,open:new Set(),scope:'library',page:0},{query:String(focus).slice(8),page:0});focus='';}state.focus=focus||'';await toggle(true);if(hiddenTabs().has(tab))message('숨겨진 탭입니다. 스타일 편집에서 켜세요.',true);}};
+  return {draftStore:{put:(key,text,base,owner,itemID)=>updateDraft(key,text,base,owner,itemID),count:()=>Object.keys(memoStore()).length,texts:()=>Object.values(memoStore()).map(r=>r.text)},memoEditorState:()=>[...body.querySelectorAll('textarea[data-memo-item]')].filter(e=>e.isConnected).map(e=>memoBindings.get(e)?.state?.()).filter(Boolean),filters:{rules:()=>activeRules(),set:list=>{setRules(model.cleanRules(list));return render();},open:()=>{setFiltersOpen(true);},edit:kind=>openRuleEditor({id:newRuleID(),kind,mode:ruleMode,...ruleDefaults(kind)},false,null),editor:()=>ruleDraft},toggle,followLibrary,load,render,refreshReading,refreshMetrics,refreshTotals:()=>{if(!disposed&&!panel.hidden)refreshTotals(true);},applyPreferences,destroy,panel,state,setStatus,notify,flushSearch:applySearch,dock:()=>dock({save:false}),undock:()=>undock({save:false}),docked:()=>!!tabID,dockError:()=>dockError,detach:()=>detach(),comeHome:()=>{if(away)comeHome();},detached:()=>isAway(),detachError:()=>awayError,panelCSS:text=>{for(const made of awayNodes)if(made.localName==='style')made.textContent=String(text||'');},show:async (tab,focus)=>{navigationEpoch++;saidUntil=0;if(TABS.some(t=>t[0]===tab))state.tab=tab;if(tab==='journals'&&/^journal:/.test(String(focus||''))){state.journalBrowser='openalex';state.journalView=Object.assign(state.journalView||{sort:'if',field:'',pick:{domain:'',field:'',subfield:''},grouped:false,open:new Set(),scope:'library',page:0},{query:String(focus).slice(8),page:0});focus='';}state.focus=focus||'';await toggle(true);if(hiddenTabs().has(tab))message('숨겨진 탭입니다. 스타일 편집에서 켜세요.',true);}};
  }
  const api={attach,TABS};root.CustomStyleWorkbench=api;if(typeof module!=='undefined'&&module.exports)module.exports=api;
 })(globalThis);

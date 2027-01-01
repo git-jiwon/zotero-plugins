@@ -196,3 +196,20 @@ test('what is selected is still selected when an answer is drawn again and grows
  f.fire(second.querySelector('p'),'pointerdown');assert.equal(f.texts.holding(f.session,second),true);assert.equal(f.texts.holding(f.session,f.doc.querySelector('#first .sc-ra-md')),false);
  f.fire(second.querySelector('p'),'mouseup');assert.equal(f.texts.holding(f.session,second),false);
 });
+
+test('what is selected stays so when another text comes in above it, as long as it is said whose a text is',()=>{
+ const f=panel(),host=f.doc.querySelector('.sc-ra-body'),whose=text=>text.closest('article')?.id||null,words=()=>String(f.sel.getRangeAt(0));
+ // Two of them with the same words: it has to be the right one of the two.
+ const above=()=>{const next=host.cloneNode(true),one=next.querySelector('#second').cloneNode(true);one.setAttribute('id','third');next.querySelector('#first').before(one);host.replaceChildren(...next.childNodes);};
+ f.select(from(f.doc.querySelector('#second'),'second'));f.texts.keep(f.session,host,above,whose);
+ assert.equal(words(),'second');assert.equal(f.sel.getRangeAt(0).startContainer.parentNode.closest('article').id,'second');
+ // From one text into the next.
+ f.select(from(host,'They fall','A second'));
+ const start=f.sel.getRangeAt(0);start.setEnd(textWith(f.doc.querySelector('#second'),'A second'),8);const was=words();
+ f.texts.keep(f.session,host,()=>{f.doc.querySelector('#third').remove();const next=host.cloneNode(true);host.replaceChildren(...next.childNodes);},whose);
+ assert.equal(words(),was);assert.deepEqual([f.sel.getRangeAt(0).startContainer,f.sel.getRangeAt(0).endContainer].map(n=>n.parentNode.closest('article').id),['first','second']);
+ // The text itself is gone: the selection is as the browser left it.
+ f.select(from(f.doc.querySelector('#second'),'second'));const kept=f.sel.getRangeAt(0);
+ f.texts.keep(f.session,host,()=>{const next=host.cloneNode(true);next.querySelector('#second').remove();host.replaceChildren(...next.childNodes);},whose);
+ assert.equal(f.sel.getRangeAt(0),kept);
+});

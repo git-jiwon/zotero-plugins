@@ -4265,6 +4265,38 @@ test('F3: merging a preprint moves its reading history to the published item, an
   assert.equal(plugin.entry(pub).lastRead, '2026-08-01T00:00:00.000Z');
 });
 
+test('F3: after an undo the list shows the time of the published paper as well, not the merged one', async () => {
+  const at = seconds => ({'101': {pageTimes: {0: seconds}, totalPages: 12}});
+  const shown = (plugin, item) => { plugin.bumpState(); const {seconds, status} = plugin.state(item); return [seconds, status]; };
+  const world = ({own, older} = {}) => {
+    const w = mergeWorld(); delete w.plugin.state; w.plugin.Z.Libraries.userLibraryID = 1;
+    Object.assign(w.plugin.entry(w.pre), {seconds: 600, readingAttachments: at(600), readingAttachmentID: 101});
+    if (own !== undefined) w.plugin.entry(w.pub).seconds = own;
+    if (older) w.plugin.legacy = {[w.pub.key]: {readingTime: {data: {0: older}}}};
+    return w;
+  };
+  // Read on for 9 s after the merge. 10 s are too few for 읽는 중, 19 s as well.
+  for (const [own, older, before, merged, after] of [[10, 0, 10, 610, 19], [100, 0, 100, 700, 109], [undefined, 0, 0, 600, 9], [undefined, 50, 50, 650, 59]]) {
+    const {plugin, pre, pub} = world({own, older}), say = `own ${own}, older plugin ${older}`, status = seconds => seconds >= 30 ? 'reading' : 'unread';
+    assert.deepEqual(shown(plugin, pub), [before, status(before)], say);
+    await plugin.mergePreprintIntoPublished(1);
+    assert.deepEqual(shown(plugin, pub), [merged, 'reading'], say);
+    plugin.entry(pub).seconds += 9;
+    assert.deepEqual(shown(plugin, pub), [merged + 9, 'reading'], say);
+    assert.equal(await plugin.restorePreprint(1), true);
+    assert.deepEqual(shown(plugin, pub), [after, status(after)], say);
+    assert.deepEqual(shown(plugin, pre), [600, 'reading'], say);
+    // Opening it takes the time shown for its own, so that has to be right.
+    assert.equal(plugin.metrics(pub).seconds, after, say);
+  }
+  // A merge that fails once the time has moved is taken back the same way.
+  const {plugin, pre, pub} = world({own: 100}), save = pub.saveTx;
+  assert.deepEqual(shown(plugin, pub), [100, 'reading']);
+  pub.saveTx = async () => { pub.saveTx = save; assert.deepEqual(shown(plugin, pub), [700, 'reading']); throw new Error('disk'); };
+  await assert.rejects(plugin.mergePreprintIntoPublished(1), /disk/);
+  assert.deepEqual([shown(plugin, pub), shown(plugin, pre)], [[100, 'reading'], [600, 'reading']]);
+});
+
 test('F3: a published paper that already holds a record for the same file does not count it twice', async () => {
   const {plugin, pre, pub} = mergeWorld();
   plugin.entry(pre).seconds = 400; plugin.entry(pre).readingAttachments = {'101': {pageTimes: {0: 400}, totalPages: 5}};
@@ -5590,6 +5622,14 @@ test('a reading tick hands the changed item id to the open panel, so it repaints
   plugin.windows = new Map([[win, {workbench: {refreshMetrics: id => got.push(id)}}]]);
   plugin.refreshReadingDisplays(42);
   assert.deepEqual(got, [42]);
+});
+
+test('what was read on other computers is drawn in the open panel paper by paper, and the totals once when all of it is in', async () => {
+  const {plugin} = fixture(), got = [], win = {closed: false, document: {querySelectorAll: () => []}};
+  plugin.active = true; plugin.windows = new Map([[win, {workbench: {refreshMetrics: id => got.push(id), refreshTotals: () => got.push('totals')}}]]);
+  plugin.Z.Items = {...plugin.Z.Items, getByLibraryAndKey: (libraryID, key) => ({AAAA1111: {id: 7}, BBBB2222: {id: 8}})[key] || false};
+  await plugin.recordsArrived(['1:AAAA1111', '1:BBBB2222', '1:GONE3333']);
+  assert.deepEqual(got, [7, 8, 'totals']);
 });
 
 test('runtime badges are drawn at their original 9px (user-requested, 2026-10-04) with ink that reaches 4.5:1, and the T4 label reads on white and on dark', async () => {

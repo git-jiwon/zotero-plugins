@@ -312,22 +312,24 @@
   // Being dragged over right now: a text drawn again under the pointer would lose what it has of the selection.
   const holding=(session,node)=>{const st=states.get(session),p=st&&st.press;return !!p&&Date.now()-p.at<20000&&!!node&&(node===p.block||node.contains(p.block));};
   /* `draw` makes the texts of `host` again; what was selected in them is selected after it, when the words are still
-     there (an answer that grew at its end, a conversation with one more answer). */
-  function keep(session,host,draw){
+     there (an answer that grew at its end, a conversation with one more answer). `of(text)` says whose a text is where
+     others can come in before it: a message, a kept explanation. */
+  function keep(session,host,draw,of=null){
    const doc=session.doc,sel=selectionOf(doc),list=()=>Array.from(host.querySelectorAll('.sc-ra-md,.sc-st-terms'));let was=null;
    try{
     if(sel&&!sel.isCollapsed&&sel.rangeCount===1){
      const r=sel.getRangeAt(0),all=host.matches('.sc-ra-md')?[host]:list(),a=all.findIndex(n=>n.contains(r.startContainer)),b=all.findIndex(n=>n.contains(r.endContainer));
-     if(a>=0&&b>=0)was={a,b,from:offsetIn(all[a],r.startContainer,r.startOffset),to:offsetIn(all[b],r.endContainer,r.endOffset),text:String(r)};
+     if(a>=0&&b>=0)was={a,b,of:of?[of(all[a]),of(all[b])]:[],from:offsetIn(all[a],r.startContainer,r.startOffset),to:offsetIn(all[b],r.endContainer,r.endOffset),text:String(r)};
     }
    }catch(error){log(error);was=null;}
    const out=draw();
    if(!was)return out;
    try{
-    const all=host.matches('.sc-ra-md')?[host]:list(),s=all[was.a]&&pointAt(all[was.a],was.from),e=all[was.b]&&pointAt(all[was.b],was.to);
+    const all=host.matches('.sc-ra-md')?[host]:list(),there=(whose,at)=>whose&&all.find(n=>of(n)===whose)||all[at],first=there(was.of[0],was.a),last=there(was.of[1],was.b);
+    const s=first&&pointAt(first,was.from),e=last&&pointAt(last,was.to);
     if(s&&e){
      const r=doc.createRange();r.setStart(s[0],s[1]);r.setEnd(e[0],e[1]);
-     if(String(r)===was.text){sel.removeAllRanges();sel.addRange(r);const st=states.get(session);if(st&&st.menu&&st.ranges){st.ranges=[r];st.block=all[was.a];}}
+     if(String(r)===was.text){sel.removeAllRanges();sel.addRange(r);const st=states.get(session);if(st&&st.menu&&st.ranges){st.ranges=[r];st.block=first;}}
     }
    }catch(error){log(error);}
    return out;

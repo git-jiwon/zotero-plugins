@@ -41,7 +41,7 @@
     {
       "id": "storage",
       "label": "읽기 기록",
-      "description": "기록 간격·무활동 제외·상태 연동을 조절합니다. 읽기 기록은 로컬 파일에 저장합니다."
+      "description": "기록 간격·무활동 제외·상태 연동을 조절합니다. 읽기 기록은 이 컴퓨터의 파일에 저장하고, 아래 설정을 켜면 다른 컴퓨터와 맞춥니다."
     },
     {
       "id": "metrics",
@@ -654,6 +654,33 @@
       "default": true
     },
     {
+      "key": "syncRecords",
+      "category": "storage",
+      "label": "다른 컴퓨터와 기록 동기화",
+      "type": "boolean",
+      "default": false,
+      "description": "읽은 시간과 AI 기록(요약·대화·번역)을 Zotero가 첨부파일을 동기화하는 WebDAV 서버에 올려, 이 설정을 켠 다른 컴퓨터와 같게 맞춥니다. 쓰는 컴퓨터마다 켜세요. 읽은 쪽과 ‘읽는 중’ 표시, 설명·퀴즈·고정한 참고문헌, 리더의 노트 탭에 쓴 글도 함께 맞춥니다. Zotero에 저장된 WebDAV 주소와 로그인을 쓰며, 파일은 그 서버의 zotero 폴더에 zotelier-로 시작하는 이름으로 올라갑니다. 논문 본문, API 키, 설정은 올리지 않습니다. 다만 설명이나 번역을 받은 대목은 그 기록에 들어 있어 함께 올라갑니다. 끄면 주고받기를 멈추고 읽은 시간은 이 컴퓨터의 것만 보입니다. 이미 받은 AI 기록과 서버에 올린 파일은 그대로 남습니다. 기본은 꺼짐."
+    },
+    {
+      "key": "syncStatus",
+      "category": "storage",
+      "label": "기록 동기화 상태",
+      "type": "note",
+      "default": "",
+      "live": true,
+      "when": { "syncRecords": [true] }
+    },
+    {
+      "key": "sync-now",
+      "category": "storage",
+      "label": "지금 동기화",
+      "type": "action",
+      "default": null,
+      "action": "syncRecords",
+      "when": { "syncRecords": [true] },
+      "description": "기다리지 않고 바로 주고받습니다. 켜 두면 5분마다, 그리고 논문을 열거나 읽기를 멈춘 뒤에 저절로 동기화합니다."
+    },
+    {
       "key": "memoToNote",
       "category": "storage",
       "label": "메모를 노트로도 저장",
@@ -795,13 +822,6 @@
       "max": 2000,
       "step": 10,
       "description": "이 수를 넘는 주석은 「더 보기」를 누를 때 이어서 그립니다. 주석이 수백 개인 서재에서 탭이 빨리 열립니다."
-    },
-    {
-      "key": "annotationPreferComment",
-      "category": "views",
-      "label": "주석 텍스트보다 메모를 우선 표시",
-      "type": "boolean",
-      "default": false
     },
     {
       "key": "readerTheme",

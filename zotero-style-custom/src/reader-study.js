@@ -26,6 +26,7 @@
   const showEdited=typeof ctx.showEdited==='function'?ctx.showEdited:()=>{};
   const editedTip=typeof ctx.editedTip==='function'?ctx.editedTip:()=>'';
   const confirmRedo=typeof ctx.confirmRedo==='function'?ctx.confirmRedo:(session,kind,entry,run)=>run();
+  const keepSelected=typeof ctx.keepSelected==='function'?ctx.keepSelected:(session,host,draw)=>draw();
   const PS=need('CustomStylePaperStudy','./paper-study.js'),PC=need('CustomStylePaperChat','./paper-chat.js'),FIG=need('CustomStyleReaderFigures','./reader-figures.js');
   const own=text=>Object.assign(new Error(text),{own:true});
   const aiReady=()=>{try{return !!runtime.assist?.available?.();}catch(_){return false;}};
@@ -157,6 +158,12 @@
   const chosenCats=()=>{const saved=prefs().cats;const list=Array.isArray(saved)?saved.filter(id=>PS.CATEGORY_IDS.includes(id)):PS.CATEGORY_IDS.slice();return PS.CATEGORY_IDS.filter(id=>list.includes(id));};
   const densityOf=()=>PS.DENSITY[prefs().density]?prefs().density:'mid';
   const autoKeys=session=>{const hl=session.data.hl&&typeof session.data.hl==='object'?session.data.hl:(session.data.hl={});if(!hl.keys||typeof hl.keys!=='object')hl.keys={};return hl.keys;};
+  /* Those of them that are counted and taken away. With the records of several computers (record-sync.js) one can be known
+     before Zotero has brought it here: it is left for when it has. */
+  const autoHere=session=>{
+   const all=Object.keys(autoKeys(session)),attachment=session.data.sync?attachmentOf(session.reader):null;
+   return attachment?all.filter(key=>{try{return !!Z.Items.getByLibraryAndKey(attachment.libraryID,key);}catch(_){return true;}}):all;
+  };
   function buildMarks(session,pane){
    const doc=session.doc,ui=state(session).marks={query:'',limit:LIST_PAGE,source:'all',colors:new Set(),armed:null,busy:false,token:null,line:'',error:false};
    const auto=card(session,pane,{title:'자동 하이라이트',cls:'sc-st-auto'});
@@ -186,7 +193,7 @@
   }
   function paintAuto(session){
    const ui=state(session).marks;if(!ui)return;
-   const now=chosenCats(),made=Object.keys(autoKeys(session)).length;
+   const now=chosenCats(),made=autoHere(session).length;
    for(const[id,b]of Object.entries(ui.cats)){b.setAttribute('aria-pressed',String(now.includes(id)));b.disabled=ui.busy;}
    for(const b of Object.values(ui.density.buttons))b.disabled=ui.busy;
    ui.run.disabled=ui.busy||!now.length;ui.stop.hidden=!ui.busy;
@@ -261,7 +268,7 @@
      reader has not written on. */
   async function clearAuto(session){
    const ui=state(session).marks;if(!ui||ui.busy)return;
-   const keys=autoKeys(session),all=Object.keys(keys);if(!all.length)return;
+   const keys=autoKeys(session),all=autoHere(session);if(!all.length)return;
    if(!ui.armed){
     ui.armed=later(session,()=>{ui.armed=null;if(!session.destroyed){ui.line='';paintAuto(session);}},7000)||true;
     autoSay(session,T('한 번 더 누르면 자동 하이라이트 {0}개를 PDF에서 지웁니다. 되돌릴 수 없습니다.',all.length));return;
@@ -391,7 +398,7 @@
    const now=signatureOf(marksOf(session));
    if(onlyIfChanged&&st.signature===now)return;
    st.signature=now;
-   if(st.marks&&!st.marks.busy)renderMarks(session);
+   if(st.marks&&!st.marks.busy){if(session.data.sync)paintAuto(session);renderMarks(session);}
    if(st.comments)renderComments(session);
   }
   function tick(session){
@@ -465,7 +472,8 @@
    if(!card||card.kind==='comment')return null;
    // Gone on with in another reader of the paper since this card took it up (`recordAt`): that one stays, and this thread is a record beside it.
    const kept=card.recordId&&explanations(session).find(r=>r.id===card.recordId);
-   if(kept&&card.recordAt&&kept.at!==card.recordAt)card.recordId=null;
+   // On another computer, this thread has its record beside that one already (record-merge.js, choose).
+   if(kept&&card.recordAt&&kept.at!==card.recordAt)card.recordId=(explanations(session).find(r=>r.at===card.recordAt&&String(r.id).startsWith(card.recordId+'-'))||{}).id||null;
    const id=card.recordId||(card.recordId=newId());
    const record=PS.explanationOf({id,kind:card.kind,passage:card.passage,image:card.image,figure:card.figure,thread:card.thread,at:Date.now()});
    if(!record)return null;
@@ -651,13 +659,15 @@
    ui.line=el(doc,'p',{'class':'sc-ra-note',role:'status','aria-live':'polite'},c.root);
    renderNote(session);
   }
+  // Joined out of two computers' (record-merge.js), a note can be longer than one that is typed: it stays as long as it is.
+  const noteMost=text=>Math.max(NOTE_LIMIT,String(text||'').length);
   const noteText=session=>{const n=state(session).note.input;const v=typeof n.innerText==='string'?n.innerText:n.textContent;return String(v||'').replace(/\u00a0/g,' ');};
   const setNoteText=(session,text)=>{state(session).note.input.textContent=text||'';};
   function noteChanged(session,{now=false}={}){
    const ui=state(session).note;if(!ui||!session.loaded)return;
    const commit=()=>{
     ui.timer=null;if(session.destroyed)return;
-    const data=noteData(session),text=noteText(session).slice(0,NOTE_LIMIT);
+    const data=noteData(session),text=noteText(session).slice(0,noteMost(data.text));
     if(text===String(data.text||''))return;
     data.text=text;data.at=Date.now();saveSoon(session,{drawn:'note'});paintNote(session);
    };
@@ -668,7 +678,7 @@
    const ui=state(session).note;if(!ui)return;
    const data=noteData(session),length=String(data.text||'').length;
    if(ui.intro)ui.intro.hidden=length>0;
-   const label=data.noteID?'Zotero 노트 갱신':'Zotero 노트로 저장',text=ui.save.querySelector('.sc-ra-btn-text');
+   const label=data.noteID||data.noteKey?'Zotero 노트 갱신':'Zotero 노트로 저장',text=ui.save.querySelector('.sc-ra-btn-text');
    if(text)text.textContent=t(label);ui.save.setAttribute('aria-label',t(label));
    ui.line.textContent=[length?T('{0}자',length):'',length&&data.at?t('자동 저장됨'):'',data.savedAt?T('Zotero 노트로 저장: {0}',dayOf(data.savedAt)):''].filter(Boolean).join(' · ');
   }
@@ -683,7 +693,7 @@
   function noteOver(session,text,typed){
    const ui=session.study&&session.study.note,over=String(text||'').trimEnd();if(!ui)return;
    const box=noteText(session),none=!clean(box);
-   if(ui.timer===null&&(none||box.slice(0,NOTE_LIMIT)!==typed)){followNote(session);return;}
+   if(ui.timer===null&&(none||box.slice(0,noteMost(typed))!==typed)){followNote(session);return;}
    // All of it was rubbed out a moment ago, and that is not kept yet: the saved note alone.
    if(none){setNoteText(session,String(text||''));if(session.doc.activeElement===ui.input)caretAtEnd(ui.input);}
    else if(over)ui.input.insertBefore(session.doc.createTextNode(over+'\n\n'),ui.input.firstChild);
@@ -693,9 +703,11 @@
      holds other words, and one that is typed in next goes on after them. */
   function followNote(session){
    const ui=state(session).note;if(!ui||!session.loaded||ui.timer!==null)return;
-   if(noteText(session).slice(0,NOTE_LIMIT)===String(noteData(session).text||'')){paintNote(session);return;}
+   if(noteText(session).slice(0,noteMost(noteData(session).text))===String(noteData(session).text||'')){paintNote(session);return;}
    renderNote(session);if(session.doc.activeElement===ui.input)caretAtEnd(ui.input);
   }
+  // Something is being written in the note, or the caret stands in it.
+  const writing=session=>{const ui=session.study&&session.study.note;return !!ui&&(ui.timer!==null||session.doc.activeElement===ui.input);};
   // The saved note is in the box, which takes words from then on. Called again (pages were taken out), it leaves what is being typed.
   function loadedNote(session){
    const ui=session.study.note;if(!ui||!session.loaded)return;
@@ -712,15 +724,16 @@
    if(!item||!library||typeof library.createNoteHTML!=='function')throw own('이 Zotero에서는 노트를 만들 수 없습니다.');
    const html=PC.noteHTML({heading:t('읽기 노트'),title:fieldOf(item,'title'),text,date:new Date().toISOString().slice(0,10)});
    let updated=false;
-   if(data.noteID&&data.noteHTML){
+   if((data.noteID||data.noteKey)&&data.noteHTML){
     try{
-     const note=Z.Items.get(Number(data.noteID));
+     // Saved on another computer (record-sync.js), it is known by its key: the number is this library's own.
+     const note=Z.Items.get(Number(data.noteID||Z.Items.getIDFromLibraryAndKey(item.libraryID,data.noteKey)));
      if(note&&!note.deleted&&typeof note.isNote==='function'&&note.isNote()&&typeof note.getNote==='function'&&note.getNote()===data.noteHTML&&(typeof note.isEditable!=='function'||note.isEditable())){
       note.setNote(html);await note.saveTx();updated=true;
      }
     }catch(error){log(error);}
    }
-   if(!updated)data.noteID=String(await library.createNoteHTML(item.id,html)||'');
+   if(!updated){data.noteID=String(await library.createNoteHTML(item.id,html)||'');delete data.noteKey;}
    data.noteHTML=html;data.savedAt=Date.now();saveSoon(session,{drawn:'note'});paintNote(session);
    say(session,updated?t('Zotero 노트를 갱신했습니다.'):t('하위 노트로 저장했습니다.'));
   }
@@ -942,7 +955,9 @@
      highlights and comments follow the PDF's own annotations (tick). The quiz stays at its question, unless it is a new one. */
   function follow(session,parts){
    const st=session.study;if(!st)return;
-   const draws={brief:()=>st.brief&&renderBrief(session),marks:()=>st.marks&&paintAuto(session),ex:()=>st.explain&&renderExplain(session),cites:()=>st.cites&&renderCites(session),note:()=>followNote(session),
+   // Another computer's explanations can come in before one: whose words were selected is told by the card then.
+   const answerOf=text=>{const card=text.closest('.sc-st-ex');return card?card.getAttribute('data-id')+' '+[...card.querySelectorAll('.sc-ra-md')].indexOf(text):null;};
+   const draws={brief:()=>st.brief&&renderBrief(session),marks:()=>st.marks&&paintAuto(session),ex:()=>{if(st.explain)session.data.sync?keepSelected(session,st.explain.list,()=>renderExplain(session),answerOf):renderExplain(session);},cites:()=>st.cites&&renderCites(session),note:()=>followNote(session),
     quiz:()=>{const ui=st.quiz;if(!ui)return;if(ui.drawn!==quizData(session)){ui.at=null;ui.hint=false;}renderQuiz(session);}};
    for(const part of parts)try{if(draws[part])draws[part]();}catch(error){log(error);}
   }
@@ -950,7 +965,7 @@
   function languageChanged(session){try{if(session.study&&session.study.brief)renderBrief(session);}catch(error){log(error);}}
   function destroy(session){
    const st=session.study;if(!st)return;
-   try{if(st.note&&st.note.timer!==null){cancel(session,st.note.timer);st.note.timer=null;const data=noteData(session),text=noteText(session).slice(0,NOTE_LIMIT);if(session.loaded&&text!==String(data.text||'')){data.text=text;data.at=Date.now();saveSoon(session,{drawn:'note'});}}}catch(_){}
+   try{if(st.note&&st.note.timer!==null){cancel(session,st.note.timer);st.note.timer=null;const data=noteData(session),text=noteText(session).slice(0,noteMost(data.text));if(session.loaded&&text!==String(data.text||'')){data.text=text;data.at=Date.now();saveSoon(session,{drawn:'note'});}}}catch(_){}
    for(const part of [st.marks,st.quiz,st.brief&&st.brief.tldr,st.brief&&st.brief.keys])try{part&&part.token&&part.token.cancel();}catch(_){}
   }
   // A row of the AI tab opened with nothing in it (reader-assist.js pressRow): made now. True when it was started.
@@ -960,7 +975,7 @@
    runBrief(session,kind,{}).catch(error=>log(error));return true;
   }
   // citingSentences: the body's sentences that cite a reference, pages from 1, for the card over the paper (ctx.citingSentences).
-  return {build,buildBrief,show,loaded,follow,noteOver,languageChanged,destroy:session=>{destroyCites(session);destroy(session);},tick,keepExplanation,saveComment,saveHighlight,openBrief,runAuto,marksOf,refreshLists,citingSentences:citedIn};
+  return {build,buildBrief,show,loaded,follow,noteOver,writing,languageChanged,destroy:session=>{destroyCites(session);destroy(session);},tick,keepExplanation,saveComment,saveHighlight,openBrief,runAuto,marksOf,refreshLists,citingSentences:citedIn};
  }
  const api={create};
  if(typeof module==='object'&&module.exports)module.exports=api;

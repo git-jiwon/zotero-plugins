@@ -345,7 +345,11 @@
     const text=parts.filter(Boolean),key=text.join('\n');
     if(key!==liveKey){liveKey=key;liveText.replaceChildren();for(const part of text)node('span',null,liveText,{class:'scs-live-part'}).textContent=part;}
    }catch(error){if(!destroyed){put(readTime,'—');liveKey=null;put(liveText,t('현재 동작을 확인하지 못했습니다.'));}}
-   finally{statusPending=false;if(!destroyed)refreshFirst();}
+   finally{statusPending=false;if(!destroyed){refreshFirst();refreshLive();}}
+  }
+  // A line about what is going on now (spec.live) is read again with it, while it is there to be seen.
+  function refreshLive(){
+   for(const state of states.values())if(state.spec.live&&applies(state.spec))Promise.resolve().then(()=>runtime.getSetting(state.spec.key)).then(text=>{if(!destroyed)put(state.input,String(text??''));},()=>{});
   }
   search.addEventListener('input',filter);clearSearch.addEventListener('click',()=>{search.value='';filter();search.focus();});
   {

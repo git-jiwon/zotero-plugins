@@ -124,6 +124,9 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     // Installing the AI bridge from the settings, on Windows (bridge/install.ps1, packed in the XPI).
     const BridgeSetup=typeof CustomStyleBridgeSetup!=="undefined"?CustomStyleBridgeSetup:require("./bridge-setup.js");
     this.bridgeSetup=BridgeSetup.create({Zotero:this.Z,runtime:this});
+    // Reading and AI records of the reader's other computers, by way of Zotero's WebDAV server. Off until it is turned on.
+    const RecordSync=typeof CustomStyleRecordSync!=="undefined"?CustomStyleRecordSync:require("./record-sync.js");
+    this.recordSync=RecordSync.create({Zotero:this.Z,runtime:this});
     // Listening, a summary, a chat and a translation inside the reader. Idle until a reader opens the panel.
     const ReaderAssist=typeof CustomStyleReaderAssist!=="undefined"?CustomStyleReaderAssist:require("./reader-assist.js");
     this.readerAssist=ReaderAssist.create({Zotero:this.Z,runtime:this});
@@ -165,7 +168,12 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     let removed = 0;
     // The works store (citation lists, authors) is keyed the same way; 11 trashed papers left rows there
     // that the sweeps and the self-check counted as papers (1,214 against 1,204 live).
-    for (const key of keys) if (!alive.has(key) && !ledgered.has(key)) { delete store[key]; removed++; }
+    for (const key of keys) if (!alive.has(key) && !ledgered.has(key)) {
+      const read = this.recordSync.rest(key, store[key]);
+      if (read && read === store[key]) continue;
+      if (read) store[key] = read; else delete store[key];
+      removed++;
+    }
     for (const key of workKeys) if (!alive.has(key) && !ledgered.has(key)) { delete works[key]; removed++; }
     for (const key of Object.keys(citers)) if (!alive.has(key) && !ledgered.has(key)) { delete citers[key]; removed++; }
     if (removed) { this.dirty = true; this.scheduleFlush(5000); }
@@ -223,7 +231,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     const definition=this.settingDefinition(key);if(!definition)throw new Error('Unknown setting: '+key);
     // A note is read, never written: its text is what the runtime found, not a
     // stored preference, so it never reaches the preference store or validate().
-    if(definition.type==='note')return key==='updateStatus'?this.updateSummary():key==='bridgeSetupStatus'?this.bridgeSetupSummary():this.journalFigureSummary();
+    if(definition.type==='note')return key==='updateStatus'?this.updateSummary():key==='bridgeSetupStatus'?this.bridgeSetupSummary():key==='syncStatus'?this.recordSyncSummary():this.journalFigureSummary();
     if(key==='aiServer')return this.aiServer();
     let value=this.pref(key,undefined);
     if(value===undefined){
@@ -312,6 +320,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   }
   async applySettings(keys=[]) {
     if(!this.active||this.stopping)return;
+    if(keys.includes('syncRecords'))this.recordSync.apply();
     this.syncFeatureColumns();
     // A column's minimum is fixed when it is registered, so a new floor registers each again.
     if(keys.includes('columnMinWidth'))this.relabelColumns();
@@ -343,6 +352,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     // Revealing a folder and the AI bridge's buttons have nothing to do with the library
     // window, so they are answered before one is demanded.
     if(action==='journalFolder')return this.revealJournalFolder();
+    if(action==='syncRecords')return this.syncRecordsNow(options);
     if(CustomStyleRuntime.BRIDGE_ACTIONS.includes(action))return this.runBridgeAction(action,options);
     const win=this.Z.getMainWindow?.();if(!win)throw new Error('Zotero 문헌 창을 열어 주세요.');
     const selected=this.selected(win);
@@ -371,6 +381,38 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   }
   bridgeSetupSummary() {
     try { return this.bridgeSetup?.summary?.() || ''; } catch (error) { return ''; }
+  }
+  /* How the records of the reader's computers stand (record-sync.js), in words for the settings: what is under way, or what
+     stopped the last run and what to do about it, then when all was last in step and what there is of the other computers. */
+  recordSyncSummary() {
+    const {on,step,working,why,code,at,left,others}=this.recordSync.status(),say=(text,...values)=>values.reduce((line,value,i)=>line.replace('{'+i+'}',value),this.t(text));
+    if(!on)return this.t('꺼져 있습니다.');
+    if(working)return step?.reading?say('받는 중 {0}/{1}',step.reading,step.of):step?.sending?say('올리는 중 {0}/{1}',step.sending,step.of):this.t('동기화하는 중…');
+    const when=time=>{const date=this.localStamp(typeof time==='number'&&time?new Date(time).toISOString():time);return date?this.formatStamp(date):'';};
+    const stopped={
+      mode:'Zotero가 내 라이브러리의 첨부파일을 WebDAV로 동기화할 때만 쓸 수 있습니다. Zotero 설정의 ‘파일 동기화’에서 WebDAV를 고르세요.',
+      account:'Zotero가 아직 WebDAV 서버를 확인하지 않았습니다. Zotero 설정의 ‘파일 동기화’에서 주소와 로그인을 넣고 ‘서버 검증’을 누르세요.',
+      login:'WebDAV 서버가 로그인을 받지 않았습니다. Zotero 설정의 ‘파일 동기화’에서 사용자 이름과 비밀번호를 확인하세요.',
+      offline:'인터넷에 연결되어 있지 않습니다. 연결되면 다시 동기화합니다.',
+      full:'WebDAV 서버에 남은 공간이 없습니다. 공간을 비우면 다시 동기화합니다.',
+      disk:'이 컴퓨터에 파일을 저장하지 못했습니다. 디스크의 남은 공간과 Zotero 데이터 폴더를 확인하세요.'
+    }[why];
+    const lines=[];
+    if(why)lines.push(stopped?this.t(stopped):why==='server'&&code?say('WebDAV 서버가 요청을 받지 않았습니다(HTTP {0}). 나중에 다시 시도합니다.',code):this.t(why==='server'?'WebDAV 서버가 답하지 않았습니다. 나중에 다시 시도합니다.':'동기화하는 중에 오류가 났습니다. 나중에 다시 시도합니다.'));
+    if(at)lines.push(say('마지막 동기화: {0}',when(at)));else if(!why)lines.push(this.t('Zotero를 켠 뒤 아직 동기화하지 않았습니다. 곧 시작합니다.'));
+    if(left)lines.push(say('{0}개 파일은 다음에 다시 시도합니다.',left));
+    if(others.n)lines.push(say('함께 쓰는 다른 컴퓨터: {0}대 (마지막 기록 {1})',others.n,when(others.at)||'—'));
+    else if(at)lines.push(this.t('아직 다른 컴퓨터의 기록이 없습니다. 다른 컴퓨터에서도 이 설정을 켜세요.'));
+    return lines.join(' · ');
+  }
+  // 지금 동기화. `progress` is the pane's line under the button; a run that did not go through is its error, in the same words.
+  async syncRecordsNow({progress=null}={}) {
+    if(!this.recordSync.status().on)throw new Error('‘다른 컴퓨터와 기록 동기화’를 먼저 켜세요.');
+    const clock=this.clock,tick=progress&&typeof clock?.setInterval==='function'?clock.setInterval(()=>progress(this.recordSyncSummary()),500):null;
+    try{await this.recordSync.run();}finally{if(tick!==null)clock.clearInterval(tick);}
+    const line=this.recordSyncSummary();
+    if(this.recordSync.status().why)throw new Error(line);
+    return line;
   }
   /* The system Zotero runs on: 'windows', 'mac', 'linux' or ''. Settings rows marked platform: [...] show only there
      (the AI bridge's installer: install.ps1 on Windows, install.sh on macOS). */
@@ -796,6 +838,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     if (most < 0) {
       most = 0;
       for (const entry of Object.values(this.cache?.items || {})) { const seconds = Number(entry?.seconds) || 0; if (seconds > most) most = seconds; }
+      for (const [id, row] of Object.entries(this.recordSync.rows())) { const seconds = (Number(this.cache?.items?.[id]?.seconds) || 0) + row.s; if (seconds > most) most = seconds; }
       this.readTimeMemo = {at: now, most};
     }
     const h = Math.floor(most / 3600), m = Math.floor(most % 3600 / 60);
@@ -1016,6 +1059,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     this.Z.debug("Zotelier " + version + " ready");
     // Off the start path: a library sweep must not delay a window opening.
     this.scheduleFlush(60000);
+    this.recordSync.start();
     Promise.resolve().then(() => this.pruneDeletedItems()).catch(error => this.Z.logError(error));
     Promise.resolve().then(() => this.brightenStatusTagColors()).catch(error => this.Z.logError(error));
   }
@@ -1038,6 +1082,52 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       }
     }
     return changed;
+  }
+  /* What was read of a paper, here and on the reader's other computers (record-sync.js). The store has what was read here
+     and nothing else, and whatever counts goes to entry(); what shows reading asks here. It is the entry itself where the
+     others add nothing, else a copy with their reading in it, under the itemIDs the PDFs have here. */
+  readingOf(item) {
+    const own = this.entry(item), there = this.recordSync.row(item);
+    if (!there) return own;
+    const time = value => Date.parse(value || '') || 0, files = {...own.readingAttachments};
+    // Pages counted before each PDF had a record of its own.
+    if (own.pageTimes && own.readingAttachmentID) files[own.readingAttachmentID] ||= own;
+    let last = own.readingAttachmentID, when = time(own.lastRead);
+    for (const [key, file] of Object.entries(there.f || {})) {
+      const id = this.Z.Items.getIDFromLibraryAndKey?.(item.libraryID, key);
+      if (!id) continue;
+      const mine = files[id] || {}, theirs = {totalPages: file.n, lastPageIndex: file.i, lastRead: file.l}, pageTimes = {...mine.pageTimes};
+      const [late, early] = time(file.l) > time(mine.lastRead) ? [theirs, mine] : [mine, theirs];
+      for (const [page, seconds] of Object.entries(file.p)) pageTimes[page] = (Number(pageTimes[page]) || 0) + seconds;
+      files[id] = {pageTimes, totalPages: late.totalPages || early.totalPages || 0, lastPageIndex: late.lastPageIndex ?? early.lastPageIndex, lastRead: late.lastRead || early.lastRead};
+      if (!last || time(file.l) > when) { last = id; when = time(file.l); }
+    }
+    return {...own, seconds: (Number(own.seconds) || 0) + there.s, lastRead: time(there.l) > time(own.lastRead) ? there.l : own.lastRead,
+      readingAttachments: files, ...(last && {readingAttachmentID: last})};
+  }
+  /* The other computers' figures of these papers ({libraryID:key}) came or changed: the list is drawn again where it
+     stands, and the panel paper by paper, with turns for Zotero in between. */
+  recordsArrived(papers) {
+    if (!this.active || this.stopping) return Promise.resolve();
+    this.readTimeMemo = null; this.bumpState();
+    const states = [];
+    for (const [win, state] of this.windows) {
+      let closed = true; try { closed = win.closed; } catch (_) { closed = true; }
+      if (closed) continue;
+      states.push(state);
+      const view = win.ZoteroPane?.itemsView;
+      if (this.showsPlace(view)) this.repaintView(view);
+    }
+    const runtime = this;
+    return CustomStyleRuntime.inTurns((function* () {
+      for (const id of papers) {
+        const at = id.indexOf(':');
+        let item = null; try { item = runtime.Z.Items.getByLibraryAndKey(Number(id.slice(0, at)), id.slice(at + 1)); } catch (_) {}
+        if (item) for (const state of states) if (!runtime.stopping) state.workbench?.refreshMetrics?.(item.id);
+        yield;
+      }
+      for (const state of states) if (!runtime.stopping) state.workbench?.refreshTotals?.();
+    })(), () => this.pause(0)).catch(error => this.Z.logError(error));
   }
   // journal: what the table has for the paper's journal, from a caller that has looked it up.
   metrics(item, journal = this.journals.lookupDetail ? this.journals.lookupDetail(item) : {record: this.journals.lookup(item), successor: null}) {
@@ -1195,14 +1285,15 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   }
 
   computeState(item) {
-    const journal = this.journals.lookupDetail?.(item), metrics = this.metrics(item, journal);
+    const journal = this.journals.lookupDetail?.(item), own = this.metrics(item, journal), there = this.recordSync.row(item), metrics = there ? {...own, seconds: own.seconds + there.s} : own;
     const tags = item.getTags(), counted = this.pref("autoStatus", true)&&this.featureEnabled("readStatus") ? metrics.seconds : 0;
     const state = this.model.readState(tags, item.getField("extra"), counted);
     let statusReason = this.model.statusReason?.(tags, counted) || '';
-    if (this.entry(item).unreadOverride && state.status !== "done") { state.status = "unread"; statusReason = 'tag-unread'; }
+    // Of computers kept together the tags alone say it, for they are the same on all of them.
+    if (this.entry(item).unreadOverride && state.status !== "done" && !this.recordSync.together()) { state.status = "unread"; statusReason = 'tag-unread'; }
     // Beside the stored figures, not among them: metrics() keeps impact factors only.
     const impactEstimate = metrics.impactFactor == null ? this.impactEstimate(item, journal) : null;
-    return { ...metrics, ...state, impactEstimate, statusReason,lastRead:this.entry(item).lastRead||'',dateAdded:String(item.getField('dateAdded')||''),dateModified:String(item.getField('dateModified')||'') };
+    return { ...metrics, ...state, impactEstimate, statusReason,lastRead:this.readingOf(item).lastRead||'',dateAdded:String(item.getField('dateAdded')||''),dateModified:String(item.getField('dateModified')||'') };
   }
   value(key, item) {
     try {
@@ -1259,7 +1350,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       if (key === "authors") return (item.getCreators?.()||[]).map(c=>[c.firstName,c.lastName||c.name].filter(Boolean).join(' ')).join('; ');
       if (key === "added"||key === "modified")return String(item.getField(key==='added'?'dateAdded':'dateModified')||'');
       // Kept in UTC so it sorts; drawn in the reader's own clock (see localStamp).
-      if (key === "lastRead")return String(this.entry(item).lastRead||'');
+      if (key === "lastRead")return String(this.readingOf(item).lastRead||'');
       if (key === "tagCount")return String(item.getTags().filter(t=>!/^style-custom:/.test(t.tag)).length);
       if (key === "noteCount")return String(item.getNotes?.().length||0);
       // An ordinal key, not a label: the column has to sort the worst news to
@@ -2448,7 +2539,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   }
 
   computePageProgress(item,attachmentID) {
-    const entry=this.entry(item);let old;
+    const entry=this.readingOf(item);let old;
     const id=attachmentID??entry.readingAttachmentID;
     const bucket=id&&entry.readingAttachments?.[String(id)];
     // The page the reader was last on, when it was recorded: where 이어 읽기 goes back to.
@@ -3185,7 +3276,9 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       const rank = {unread: 0, reading: 1, done: 2};
       const from = this.state(preprint), to = this.state(held);
       const patch = {};
-      if (rank[from.status] > rank[to.status]) { patch.status = from.status; copied.status = from.status; rec.status = {before: to.status, after: from.status}; }
+      // A status that comes of time alone is not handed on as a tag: what the other computers have read of the preprint counts for the published paper from now on.
+      const ofTime = /^time/.test(from.statusReason) && !!this.recordSync.row(preprint);
+      if (rank[from.status] > rank[to.status] && !ofTime) { patch.status = from.status; copied.status = from.status; rec.status = {before: to.status, after: from.status}; }
       if (from.rating > 0 && !(to.rating > 0)) { patch.rating = from.rating; copied.rating = from.rating; rec.rating = {before: to.rating || 0, after: from.rating}; }
       if (Object.keys(patch).length) await this.edit([held], patch);
       const memo = String(this.entry(preprint).remark || ''), mine = String(this.entry(held).remark || '');
@@ -3219,6 +3312,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     preprint.deleted = true;
     await preprint.saveTx();
     this.bumpState?.();
+    await this.recordSync.reckon(preprint, held);
     await this.refreshWindows();
     return {published: held, preprint, copied};
   }
@@ -3359,6 +3453,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     if (he) {
       // Reading done since the merge stays where it was done; only what the merge added comes off.
       he.seconds = Math.max(0, (Number.isFinite(he.seconds) ? he.seconds : r.after.seconds) - r.seconds);
+      // The list shows the larger of this and the figure it last worked out, so that one comes down as well.
+      if (he.metrics) he.metrics.seconds = he.seconds;
       if (he.lastRead === r.after.lastRead) put(he, 'lastRead', r.heldBefore.lastRead);
       if (he.readingAttachmentID === r.after.readingAttachmentID) put(he, 'readingAttachmentID', r.heldBefore.readingAttachmentID);
       for (const id of r.ids) {
@@ -3414,6 +3510,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     // A memo or note that undo could not put back (edited meanwhile) keeps the ledger: the record of what the merge did is not thrown away.
     if (memoRestored) { delete this.mergeLedger()[String(rec.preprint)]; } else rec.memoUnrestored = true;
     this.dirty = true;
+    await this.recordSync.reckon(preprint, held);
     try { await this.flush(); } catch (_) {}
   }
   restorePreprint(preprintID) { return this._mergeSerial(preprintID, () => this._restorePreprint(preprintID)); }
@@ -3822,7 +3919,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       result.imported++;
       result.seconds += parsed.seconds;
     }
-    if (result.imported && !dryRun) { this.dirty = true; await this.flush(); await this.refreshWindows(); }
+    if (result.imported && !dryRun) { this.dirty = true; await this.recordSync.reckon(); await this.flush(); await this.refreshWindows(); }
     return result;
   }
 
@@ -4642,7 +4739,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   }
   _waiting(ref, entry) {
     if (!entry) return false;
-    const read = Date.parse(this.entry(ref).lastRead || '');
+    const read = Date.parse(this.readingOf(ref).lastRead || '');
     return !(Number.isFinite(read) && read > Date.parse(entry.at || ''));
   }
   async queueForReading(items, { reason, source } = {}) {
@@ -8138,7 +8235,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       this._promoting.add(promotingKey);
       this.edit([item], {status: 'reading'}).catch(error => this.Z.logError(error)).finally(() => { this._promoting.delete(promotingKey); });
     }
-    record.lastRead=new Date().toISOString();
+    record.lastRead=new Date().toISOString();this.recordSync.read(item);
     if(Number.isInteger(location?.attachmentID)&&location.attachmentID>0&&Number.isInteger(location.pageIndex)&&location.pageIndex>=0&&location.pageIndex<100000&&Number.isInteger(location.totalPages)&&location.totalPages>location.pageIndex&&location.totalPages<=100000){record.readingAttachments||={};const bucket=record.readingAttachments[String(location.attachmentID)]||={pageTimes:{},totalPages:location.totalPages};bucket.pageTimes||={};bucket.pageTimes[location.pageIndex]=(Number(bucket.pageTimes[location.pageIndex])||0)+seconds;bucket.totalPages=location.totalPages;bucket.lastRead=record.lastRead;bucket.lastPageIndex=shown&&shown.attachmentID===location.attachmentID&&Number.isInteger(shown.pageIndex)&&shown.pageIndex>=0&&shown.pageIndex<bucket.totalPages?shown.pageIndex:location.pageIndex;record.readingAttachmentID=location.attachmentID;}
     this.refreshReadingDisplays(item.id);
     /* The cells are already repainted in place. A full store write and an item
@@ -8309,7 +8406,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   /* How far through each paper the reader got, for the file the phone reads: this plugin's page
      times and Zotero's own bookmarks, merged by the rule in library-facts. */
   readingFacts(items = null) {
-    const rows = items && typeof items === 'object' ? items : (this.cache.items || {});
+    // A paper read on another computer only (record-sync.js) may have no row here.
+    const rows = {...this.recordSync.rows(), ...(items && typeof items === 'object' ? items : this.cache.items)};
     return this.pdfPageCounts().then(counts => {
       const out = {};
       for (const [id, entry] of Object.entries(rows)) {
@@ -8320,14 +8418,14 @@ var CustomStyleRuntime = class CustomStyleRuntime {
           catch (error) { item = null; }
         }
         if (!item || !this.isRegular(item)) continue;
-        const own = this.pageProgress(item);
+        const own = this.pageProgress(item), read = this.recordSync.row(item) ? this.readingOf(item) : entry;
         const places = this.readingPlaces(item, counts);
         if (Number.isInteger(own.lastPageIndex) && own.lastPageIndex >= 0) {
           places.push({page: own.lastPageIndex + 1, pages: Number(own.total) || 0,
                        file: Number(own.attachmentID) || 0});
         }
         const record = this.factTools.readingOf({places, visited: Number(own.visited) || 0,
-          total: Number(own.total) || 0, seconds: Number(entry?.seconds) || 0, at: String(entry?.lastRead || '')});
+          total: Number(own.total) || 0, seconds: Number(read?.seconds) || 0, at: String(read?.lastRead || '')});
         if (record) out[id] = record;
       }
       return out;
@@ -9673,6 +9771,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       await Promise.all([...this.windows.keys()].map(win=>attempt(()=>this.removeWindow(win,{leaving:keepColumns}))));
       await attempt(()=>citationJob?.promise);await attempt(()=>this.bulkCitationPromise);
       await attempt(()=>this.metadataQueue);await attempt(()=>this.activityQueue);
+      // The windows' clocks have written their last seconds; what it notes of them goes with the last save.
+      await attempt(()=>this.recordSync.stop());
       this.active=false;
       await attempt(()=>this.queue);
       // The last save. A run that is still on its way finds the plugin stopped (flush).

@@ -479,7 +479,9 @@
      ChatGPT model, or for Claude's when it could not (its limit, or an error), or null for an address in the settings. */
   const answeredBy=()=>{try{const s=runtime.assist&&typeof runtime.assist.status==='function'?runtime.assist.status():null;return s&&s.source==='bridge'&&(s.provider==='claude'||s.provider==='codex')?s.provider:null;}catch(_){return null;}};
   const BRIDGE_LABEL=(need('CustomStyleAssist','./assist.js')||{}).BRIDGE_LABEL||{claude:'Claude 계정 (이 컴퓨터)',codex:'ChatGPT 계정 (이 컴퓨터)'};
-  const byLabel=by=>by&&BRIDGE_LABEL[by]?t(BRIDGE_LABEL[by]):'';
+  const accountName=by=>by&&BRIDGE_LABEL[by]?t(BRIDGE_LABEL[by]):'';
+  // Of a saved answer. Shared with the reader's other computers, it may not be "this computer's" that answered.
+  const byLabel=by=>together()?accountName(by).replace(/\s*\([^()]*\)$/,''):accountName(by);
   /* Said under an answer when ChatGPT stood in: its account answered what was asked of Claude. Asked of a ChatGPT
      model, it answered as asked and there is nothing to say. The answer's own model tells (modelTag). */
   const FALLBACK_NOTE='Claude가 답하지 못해 ChatGPT 계정이 대신 답했습니다';
@@ -775,11 +777,13 @@
   async function loadData(session){
    if(await workInHand(session))return session.data;
    const gen=session.fileGen||0,goneAt=session.placesGone||0;
-   const [saved,sig]=await Promise.all([readWork(session),fileSignature(session)]);
+   const [saved,sig,others]=await Promise.all([readWork(session),fileSignature(session),session.probing?null:elsewhere(session.name)]);
    const fp=fingerprintOf(sig),lost=apart.get(session.data);
    if(lost){lost.fp=fp;if((session.placesGone||0)!==goneAt)lost.cut=true;}
    if(saved&&saved.v===1){
-    const moved=fitWork(saved,fp);Object.assign(session.data,saved);
+    if(others)others.stamp(saved);
+    const moved=fitWork(saved,fp);if(others)records().forget(saved);
+    Object.assign(session.data,saved);
     if(moved)saveSoon(session,{drawn:'ex'});
    }
    /* Zotero reloaded the file while this was read (fileReloaded): the kept state names the new file, as forgetText has
@@ -793,8 +797,57 @@
    if(!session.data.summary||typeof session.data.summary!=='object')session.data.summary={};
    if(!Array.isArray(session.data.chat))session.data.chat=[];
    if(!session.data.tr||typeof session.data.tr!=='object')session.data.tr={};
+   if(others&&!lost&&others.takeIn(session.data).changed)saveSoon(session,{drawn:''});
    return session.data;
   }
+  /* -- the reader's other computers --
+     With syncRecords on, what was made of a paper on them is in its saved work too (record-sync.js). It is put in when the
+     paper is opened, and soon after it has come while the paper is open (recordsArrived). */
+  const records=()=>runtime.recordSync||null,together=()=>!!(records()&&records().together());
+  const elsewhere=async name=>{try{return records()?await records().papers(name):null;}catch(error){log(error);return null;}};
+  /* What is in the reader's hands waits until it is let go: words being put right, the note while the caret is in it, and the
+     conversation while an exchange just deleted can still come back. By the beginning of the names record-merge.js has for them. */
+  const inHand=session=>[['summary:',editing(session,'summary')],['brief:tldr:',editing(session,'tldr')],['brief:keys:',editing(session,'keys')],['chat:',!!session.gone],['note',!!study&&study.writing(session)]].filter(([,held])=>held).map(([name])=>name);
+  const openReaders=name=>[...sessions.values()].filter(s=>s.name===name&&!s.noSave&&!s.probing);
+  /* This computer is one of several from now on (record-sync.js): what is open is looked at before any of it is sent, so
+     that what is deleted next leaves its mark. What is sent comes from the files, and one that lacks the last of it, such as
+     a question deleted a moment ago, is saved first. Saved work that could not be read is not here to be looked at (takeBack). */
+  async function recordsBegun(){
+   const open=[...sessions.values()],look=s=>{if(!s.noSave&&!s.probing&&!s.destroyed&&s.loaded&&!apart.has(s.data))try{records().stamp(s.data);}catch(error){log(error);}};
+   for(const s of open){look(s);if(!s.loaded&&s.ready)s.ready.then(()=>look(s)).catch(log);}
+   await Promise.all([...open.filter(s=>s.changed&&s.loaded&&!s.noSave&&!s.probing).map(s=>saveNow(s)),...[...saves.values()].map(save=>save.done)]);
+  }
+  // `names` are papers of which something has come from another computer, or null for any.
+  async function recordsArrived(names=null){
+   for(const name of new Set([...sessions.values()].map(s=>s.name)))if(!names||names.includes(name)){
+    const open=openReaders(name);if(!open.length)continue;
+    for(const s of open)s.taking=(s.taking||0)+1;
+    try{await Promise.all(open.map(s=>s.ready));putTogether(name,await elsewhere(name));}catch(error){log(error);}
+    for(const s of open)s.taking--;
+   }
+  }
+  function putTogether(name,others){
+   const open=openReaders(name).filter(s=>s.loaded);if(!others)return;
+   for(const data of new Set(open.map(s=>s.data))){
+    // Saved work that could not be read is not here to be put together with (takeBack).
+    if(apart.has(data))continue;
+    const readers=open.filter(s=>s.data===data),held=readers.flatMap(inHand);let waits=false;
+    const {changed,drawn}=others.takeIn(data,id=>{const waiting=held.some(name=>id.startsWith(name));waits=waits||waiting;return waiting;});
+    for(const s of readers){
+     s.waits=waits;
+     if(drawn.size){const behind=s.behind||(s.behind=new Set());for(const part of drawn)behind.add(part);}
+    }
+    if(changed)saveSoon(readers[0],{drawn:''});
+   }
+  }
+  // Every second, of a reader with something that waits (sync).
+  function takeWaiting(session){
+   const readers=[session,...sharers(session)];if(readers.some(s=>inHand(s).length))return;
+   for(const s of readers)s.waits=false;
+   recordsArrived([session.name]);
+  }
+  // Whether what the others have of the paper is here, or has been waited for long enough: there may be a summary in it.
+  const heardAll=session=>!together()||!session.taking&&records().complete(session.name)||Date.now()-session.openedAt>20000;
   /* What the study tabs made from the file before pages were taken out of it (a summary, the conversation, the brief,
      the quiz) names that file's pages. It is marked when they are taken out (dropPlaces), and what is marked is let go
      when the paper is opened next (loadData); what is made from then on is not marked, however close in time. The
@@ -854,7 +907,7 @@
    const typed=String(data.note&&data.note.text||'');
    try{
     if(saved.v!==1)throw new Error(name+' holds something else');
-    fitWork(saved,lost.fp);
+    fitWork(saved,lost.fp);if(records())records().forget(saved);
     if(lost.cut)markPrior(saved);
     if(lost.cut||lost.moved){clearPlaces(saved);dropListenPage(saved);}
     apart.delete(data);joinWork(data,saved);
@@ -901,7 +954,8 @@
   function writeWork(session){
    session.changed=false;session.writing=(session.writing||0)+1;
    const name=session.name+'.state',data=session.data,last=saves.get(name),held=apart.has(data)||!!last&&last.held;
-   const done=held?Promise.resolve(last&&last.done).then(()=>takeBack(session)).then(()=>store.write(name,data)).then(ok=>{if(ok)apart.delete(data);return ok;}):store.write(name,data);
+   const write=()=>{const all=records();if(all)all.stamp(data);return store.write(name,data).then(ok=>{if(ok&&all)all.wrote(session.name);return ok;});};
+   const done=held?Promise.resolve(last&&last.done).then(()=>takeBack(session)).then(write).then(ok=>{if(ok)apart.delete(data);return ok;}):write();
    const save={done,held};saves.set(name,save);done.then(()=>{if(saves.get(name)===save)saves.delete(name);});
    return done.then(ok=>{session.writing--;if(!ok)for(const s of [session,...sharers(session)])s.changed=true;});
   }
@@ -1713,13 +1767,22 @@
    try{session.chatToken&&session.chatToken.cancel();}catch(_){}
    renderChat(session);
   }
-  /* The summary for the current settings: model, language, server and prompt revision. A summary saved before
-     0.59.24 (keyed "model|language" only) is still shown for the same model and language. */
-  function summaryEntry(session){
+  /* The summary for the settings `a`: model, language, server and prompt revision. A summary saved before
+     0.59.24 (keyed "model|language" only) is still shown for the same model and language. With the reader's other
+     computers, which may ask another model, it is the latest one in the language: the same one on all of them, and still
+     so when the exchange has been turned off since. One put right by hand stands before all that were made without knowing
+     of it (`over`: when those were put right that a summary was made over, runSummary). */
+  function summaryFor(session,a){
    const all=session.data&&session.data.summary;if(!all)return null;
-   const a=aiSettings(),legacy=all[a.model+'|'+a.language];
+   if(together()||session.data.sync){
+    const at=x=>Number(x.editedAt||x.at)||0,mine=Object.entries(all).filter(([key,x])=>x&&(x.language||key.split('|')[1])===a.language).map(([,x])=>x);
+    const over=new Set(mine.flatMap(x=>Array.isArray(x.over)?x.over:[])),stands=x=>x.editedAt&&!over.has(x.editedAt)?1:0;
+    return mine.sort((x,y)=>stands(y)-stands(x)||at(y)-at(x))[0]||null;
+   }
+   const legacy=all[a.model+'|'+a.language];
    return all[summaryKeyOf(a)]||(legacy&&!legacy.rev?legacy:null)||null;
   }
+  const summaryEntry=session=>summaryFor(session,aiSettings());
   /* What the reader already has around this paper (paper-chat.libraryBlock): its tags and memo, the collections it
      is in and up to 15 other papers there, those sharing the most tags first. Titles only; '' when there is none. */
   function libraryContext(item){
@@ -1747,7 +1810,7 @@
   // On Windows the settings install the bridge (assist.js ADVICE); the command still follows.
   const noAIText=()=>{try{const pair=ASSIST.ADVICE&&ASSIST.ADVICE.noAI;if(pair)return T(pair[setupHere()?1:0],installCmd());}catch(_){}return T(NO_AI,installCmd());};
   /* Where a press sends the paper: the bridge's account, or the server's host. */
-  const aiPlace=()=>{try{const s=runtime.assist&&typeof runtime.assist.status==='function'?runtime.assist.status():null;if(!s||!s.available)return '';return s.source==='bridge'?byLabel(s.provider||'claude'):String(s.label||'');}catch(_){return '';}};
+  const aiPlace=()=>{try{const s=runtime.assist&&typeof runtime.assist.status==='function'?runtime.assist.status():null;if(!s||!s.available)return '';return s.source==='bridge'?accountName(s.provider||'claude'):String(s.label||'');}catch(_){return '';}};
   /* -- a person's own words --
      키워드 사전, 3줄 요약 and 요약 can be put right by hand. 고치기 opens the words as they are kept (the summary's markdown,
      the glossary's "term — meaning" lines, the three numbered lines) in an editable <div>, for the reason the question
@@ -1845,8 +1908,8 @@
    const ui=session.ui,entry=summaryEntry(session);
    if(!entry||session.summaryState==='loading')return;
    const all=session.data.summary,key=Object.keys(all).find(k=>all[k]===entry),own=summaryKeyOf(aiSettings());
-   // One made meanwhile would be shown before an entry of the older kind of key (summaryEntry): it goes.
-   openEditor(session,{kind:'summary',card:ui.summaryCard,before:ui.summaryStart,entry,text:String(entry.text||''),label:'요약 고치기',limit:20000,paint:renderSummary,put:()=>{const all=session.data.summary;all[key]=entry;if(own!==key)delete all[own];},back:ui.summaryEdit});
+   // One made meanwhile would be shown before an entry of the older kind of key (summaryFor): it goes. Of several computers' the latest is shown.
+   openEditor(session,{kind:'summary',card:ui.summaryCard,before:ui.summaryStart,entry,text:String(entry.text||''),label:'요약 고치기',limit:20000,paint:renderSummary,put:()=>{const all=session.data.summary;all[key]=entry;if(own!==key&&!together())delete all[own];},back:ui.summaryEdit});
   }
   function setSummaryLanguage(session,lang){
    if(session.summaryState==='loading'||language()===lang)return;
@@ -1901,9 +1964,14 @@
     finally{session.summaryDraft='';if(timer!==null){try{session.doc.defaultView.clearTimeout(timer);}catch(_){}}}
     if(session.destroyed)return;
     // Words put right by hand stand when this was not asked to replace them: in another reader of the paper since, or before in a file that could be read only now (takeBack).
-    const all=session.data.summary,there=all[key]||all[frozen.model+'|'+frozen.language];
-    if(!(there&&there.editedAt&&(there.editedAt>began||there!==had)))all[key]={text,at:Date.now(),prior:old()||undefined,model:frozen.model,language:frozen.language,endpoint:frozen.endpoint,rev:frozen.rev,truncated:input.truncated,incomplete:incomplete||undefined,by:answeredBy()||undefined};
-    const keys=Object.keys(all);if(keys.length>6)delete all[keys[0]];
+    const all=session.data.summary,there=summaryFor(session,frozen);
+    const several=together()||!!session.data.sync,over=several?Object.values(all).filter(x=>x&&x.editedAt).map(x=>x.editedAt):[];
+    const stays=there&&there.editedAt&&(there.editedAt>began||there!==had);
+    if(!stays)all[key]={text,at:Date.now(),prior:old()||undefined,model:frozen.model,language:frozen.language,endpoint:frozen.endpoint,rev:frozen.rev,truncated:input.truncated,incomplete:incomplete||undefined,by:answeredBy()||undefined,over:over.length?over:undefined};
+    const keys=Object.keys(all),time=k=>Number(all[k].editedAt||all[k].at)||0;
+    if(!several&&keys.length>6)delete all[keys[0]];
+    // Of several computers' (as many as record-merge.js lets in) the oldest go for a new one.
+    if(several&&!stays){const rest=keys.filter(k=>k!==key).sort((x,y)=>time(x)-time(y));while(rest.length>=20)delete all[rest.shift()];}
     session.summaryState='done';saveSoon(session,{drawn:'summary'});
    }catch(error){session.summaryState='error';session.summaryError=describe(error);}
    if(!session.destroyed)renderSummary(session);
@@ -1920,21 +1988,31 @@
      conversation shown again. An answer longer than LONG_ANSWER is folded unless it is the newest, with a button to
      unfold it. */
   function renderChat(session,options){
-   keepSelected(session,session.ui.chatList,()=>drawChat(session,options));
+   // Another computer's messages can come in before it: whose words were selected is told by the message then.
+   const messageOf=session.data.sync?text=>{const bubble=text.closest('.sc-ra-msg');return bubble?(session.drawn||[])[Number(bubble.getAttribute('data-index'))]:null;}:null;
+   keepSelected(session,session.ui.chatList,()=>drawChat(session,options),messageOf);
    if(session.behind)session.behind.delete('chat');
   }
   /* What the reader is at stays where it is in the panel as messages come or go above it that no press here was about: in
      another reader of the paper, out of its file (takeBack), or the oldest of a long conversation (trimChat). That is the
-     box being typed in, or the first message in sight of a conversation that fills half the panel or more. When that one
-     goes itself, what comes in its place stands where it began; begun out of sight, the next one in sight stays. */
+     box being typed in, or the first message in sight of a conversation that fills half the panel or more; with the records
+     of several computers, the first of the kept explanations too. When that one goes itself, what comes in its place stands
+     where it began; begun out of sight, the next one in sight stays. */
   function keepingSight(session,draw){
    const {body,chatList}=session.ui,rect=n=>n.getBoundingClientRect(),down=n=>rect(n).top-rect(body).top;let marks=[];
    try{
     const inSight=n=>rect(n).height>0&&rect(n).bottom>rect(body).top&&rect(n).top<rect(body).bottom;
     const on=session.doc.activeElement,typed=on&&body.contains(on)?on.closest('.sc-ra-edit'):null;
-    let seen=typed&&inSight(typed)?[typed]:[...chatList.querySelectorAll('.sc-ra-msg,.sc-ra-edit')].filter(inSight);
+    const kept=()=>session.data.sync?[...body.querySelectorAll('.sc-st-ex')]:[],nameOf=n=>n.getAttribute('data-id');
+    let seen=typed&&inSight(typed)?[typed]:[...chatList.querySelectorAll('.sc-ra-msg,.sc-ra-edit'),...kept()].filter(inSight);
     if(!typed&&seen.length&&down(seen[0])>rect(body).height/2)seen=[];
-    marks=seen.map(n=>{const m=(session.drawn||[])[Number(n.getAttribute('data-index'))];return {at:down(n),find:n.classList.contains('sc-ra-edit')?()=>body.contains(n)?n:null:()=>bubbleOf(session,m)};});
+    // How one is found again when it has been drawn anew.
+    const finder=n=>{
+     if(n.classList.contains('sc-ra-edit'))return ()=>body.contains(n)?n:null;
+     if(n.classList.contains('sc-st-ex')){const id=nameOf(n);return ()=>kept().find(x=>nameOf(x)===id)||null;}
+     const m=(session.drawn||[])[Number(n.getAttribute('data-index'))];return ()=>bubbleOf(session,m);
+    };
+    marks=seen.map(n=>({at:down(n),find:finder(n)}));
    }catch(_){}
    draw();
    try{
@@ -4035,7 +4113,7 @@
      opens a menu beside them; what they are, and what the menu does with them, is said here. The AI's lines answer in
      the same card a selection on the page gets, beside the panel; 이 부분에 대해 묻기 quotes the words over the
      question box. Words of the general conversation go on as one: nothing of the paper is sent with them. */
-  const keepSelected=(session,host,draw)=>texts?texts.keep(session,host,draw):draw();
+  const keepSelected=(session,host,draw,of)=>texts?texts.keep(session,host,draw,of):draw();
   // `all` names the whole of the text, for a menu opened with nothing selected; `written` is it as the AI wrote it.
   function textSource(session,node){
    const paper={mode:'paper',heading:t('AI 답변'),all:t('이 글 전체'),from:'panel'},bubble=node.closest('.sc-ra-msg'),m=bubble&&session.data.chat[Number(bubble.getAttribute('data-index'))];
@@ -8866,7 +8944,7 @@
   function createSession(reader,{probe=false,quiet=false}={}){
    const doc=reader._iframeWindow&&reader._iframeWindow.document;if(!doc||!doc.documentElement)return null;
    const attachment=attachmentOf(reader);if(!attachment)return null;
-   const session={probing:probe||quiet,noSave:probe,reader,doc,id:++sequence,name:attachment.libraryID+'-'+attachment.key,menus:new Set(),filters:{captions:false,references:false},tab:validTab(uiState().tab),open:false,collapsed:uiState().collapsed===true,destroyed:false,marks:[],pins:[],figToken:0,pinToken:0,lbToken:0,data:{v:1,summary:{},chat:[],tr:{}},ready:null};
+   const session={probing:probe||quiet,noSave:probe,reader,doc,id:++sequence,name:attachment.libraryID+'-'+attachment.key,menus:new Set(),filters:{captions:false,references:false},tab:validTab(uiState().tab),open:false,openedAt:Date.now(),collapsed:uiState().collapsed===true,destroyed:false,marks:[],pins:[],figToken:0,pinToken:0,lbToken:0,data:{v:1,summary:{},chat:[],tr:{}},ready:null};
    buildPanel(session);
    const host=doc.body||doc.documentElement;
    host.appendChild(session.ui.root);
@@ -8914,6 +8992,7 @@
    const bar=toolbars.get(reader);
    if(bar&&!probe){session.toolbarState=bar;try{bar.panel.setAttribute('aria-pressed','false');bar.nav.setAttribute('aria-pressed',String(!!session.figOpen));paintLayoutButton(session);paintSnipButton(session);renderPlayer(session);}catch(_){}}
    sessions.set(reader,session);
+   if(!session.probing&&records())records().opened(session.name);
    ensureReady(session).then(()=>{
     if(session.destroyed||session.noSave)return;
     try{const win=session.doc.defaultView;session.figLinkTimer=win.setTimeout(()=>{session.figLinkTimer=null;refreshFigureLinks(session);},LINKS_AFTER);}catch(error){log(error);}
@@ -8925,6 +9004,7 @@
   function destroySession(session){
    if(session.destroyed)return;
    session.destroyed=true;sessions.delete(session.reader);
+   if(records()&&!openReaders(session.name).length)records().closed(session.name);
    if(session.railRow)orderRows.delete(session.railRow);
    try{session.player&&session.player.destroy();}catch(_){}
    for(const tok of [session.chatToken,session.summaryToken])try{tok&&tok.cancel();}catch(_){}
@@ -9036,10 +9116,11 @@
     // The highlight and comment lists follow the PDF's annotations; they draw only when something changed, and those of a
     // tab that is not in front are looked at when it is.
     if(study&&shown)study.tick(session);
+    if(session.waits)takeWaiting(session);
     if(shown&&session.behind)try{catchUp(session);}catch(error){log(error);}
     // A split the reader closed by hand ends the side-by-side translation (the module notices and says so).
     if(layoutTr&&layoutMode(session)!=='off')try{layoutTr.refresh(session);}catch(error){log(error);}
-    if(shown&&!session.autoChecked&&session.loaded&&!probing&&!quietStart){
+    if(shown&&!session.autoChecked&&session.loaded&&!probing&&!quietStart&&heardAll(session)){
       session.autoChecked=true;
       // The one thing that runs by itself, and only because the reader asked for it in the settings.
       // Not for a paper whose saved work could not be read: there may be a summary in it.
@@ -9491,7 +9572,7 @@
    opening:session=>{for(const m of session.menus)m.close();const s=selections.get(session.reader);if(s&&s.node&&s.node.isConnected)putAway(session.reader);}}):null;
   const study=RS&&typeof RS.create==='function'?RS.create({headTitle,Z,runtime,t,T,log,describe,el,button,group,menu,clean,renderMarkdown,say,copyText,toNote,structure,goToPage,jumpWithReturn,saveSoon,whenLoaded,
    aiSettings,answeredBy,byLabel,tagLabel,localLine,bridgeNotice,noAI:noAIText,untilCancelled,isCancel,newToken:()=>TR.token(),attachmentOf,itemOf,fieldOf,pageLabelOf,pageCount,
-   tabstops,slideIndicator,uiState,persistUI,PAGE_BASE,openExternalURL,openInline,startSnip,cyclePages,loadFigures,setBadge,summaryInput:(structured,options)=>PC.summaryInput(structured,options),pagesWatch,openEditor,caretAtEnd,editing,showEdited,editedTip,confirmRedo,
+   tabstops,slideIndicator,uiState,persistUI,PAGE_BASE,openExternalURL,openInline,startSnip,cyclePages,loadFigures,setBadge,summaryInput:(structured,options)=>PC.summaryInput(structured,options),pagesWatch,openEditor,caretAtEnd,editing,showEdited,editedTip,confirmRedo,keepSelected:(...args)=>keepSelected(...args),
    // Which file the view shows: it moves on a reload (noteView), so what was read before it is not written after it.
    fileGen:session=>{try{noteView(session);}catch(error){log(error);}return session.fileGen||0;},
    // The citation card is made after the tabs; the 인용 tab asks for it when it needs it, so both share one request per reference.
@@ -9526,7 +9607,7 @@
    for(const session of [...sessions.values()])destroySession(session);
    sessions.clear();
   }
-  return Object.freeze({sync,mountToolbar,releaseWindow,selectionPopup,probe,probeAll,diagnose,reserve,setGuard,pruneCache,stop,sessions:()=>[...sessions.values()],owner});
+  return Object.freeze({sync,mountToolbar,releaseWindow,selectionPopup,recordsArrived,recordsBegun,probe,probeAll,diagnose,reserve,setGuard,pruneCache,stop,sessions:()=>[...sessions.values()],owner});
  }
  return Object.freeze({TC_WIDTH,TC_MIN,TC_SIZES,create,renderMarkdown,unmarkedButtons,pressable,shortcutOf,voicesFresh,voiceCache,VOICES_KEEP,KEY_HINTS,icon,ICONS,WIDTH,MIN_WIDTH,RAIL_WIDTH,MIN_PDF,BOTTOM_H,BOTTOM_MIN,STRIP_H,MIN_PDF_H,BUTTON_RADIUS,viewportFor,overlayBoxes,mergeBands,pointToPage,regionOnPage,regionPixels,sortIndexFor,findContentBounds,trimCanvasWhitespace});
 });

@@ -176,8 +176,8 @@ function factsFor({item = {}, work = {}, reading = null} = {}) {
 function libraryFacts({items = {}, works = {}, journalMetrics = {}, reading = {}} = {},
                       {made = new Date().toISOString(), inkOf = null} = {}) {
   const papers = {};
-  const ids = new Set([...Object.keys(items), ...Object.keys(works)]);
   const read = reading && typeof reading === 'object' ? reading : {};
+  const ids = new Set([...Object.keys(items), ...Object.keys(works), ...Object.keys(read)]);
   for (const id of ids) {
     const facts = factsFor({item: items[id] || {}, work: works[id] || {}, reading: read[id] || null});
     if (facts) papers[key(id)] = facts;

@@ -1289,7 +1289,7 @@ test('recent papers say what brought them there and when; the summary names the 
  const known={1:{status:'',citations:40,lastRead:new Date(now-2*day).toISOString()},2:{status:'',citations:300},5:{status:'done',citations:900}};
  f.runtime.state=ref=>({impactFactor:4,...known[ref.id]});
  const extra={id:'5',key:'K5',libraryID:1,title:'A finished classic',authors:'Grace Hopper',year:'1990',venue:'Nature',itemType:'journalArticle',tags:[]};
- f.library.snapshot=async()=>[{...f.papers[0],year:String(new Date().getFullYear()),dateAdded:new Date(now-9*day).toISOString()},{...f.papers[1],year:'2000',dateAdded:new Date(now-4*day).toISOString()},extra];
+ f.library.snapshot=async()=>[{...f.papers[0],year:String(new Date().getFullYear()),dateAdded:new Date(now-9*day).toISOString()},{...f.papers[1],year:String(new Date().getFullYear()-26),dateAdded:new Date(now-4*day).toISOString()},extra];
  f.refs.set(5,{id:5});
  await f.bench.show('recent');
  const why=[...f.body().querySelectorAll('.sc-paper-card')].map(c=>[c.querySelector('.sc-paper-title').textContent,c.querySelector('.sc-paper-why')?.textContent]);
@@ -1336,6 +1336,29 @@ test('an owned unread paper from the inbox waits under 읽기 대기 until readi
  assert.match(rows[0],/4쪽.*주석 2개.*check the control/);
  // Once loaded, the fold's own summary says how much it holds without opening it again.
  assert.match(f.body().querySelector('.sc-resume-pages summary').textContent,/쪽별 기록 · 방문 2\/8 · 주석 2/);
+ f.bench.destroy();
+});
+
+test('what was read of a paper on another computer counts under 읽기 진행, 이어 읽기, 오늘의 읽기 and the queue, and is written nowhere here',async()=>{
+ const f=fixture(),ago=minutes=>new Date(Date.now()-minutes*6e4).toISOString();
+ const there={1:{seconds:300,lastRead:ago(60),readingAttachmentID:100,readingAttachments:{100:{pageTimes:{5:300},totalPages:8,lastPageIndex:5,lastRead:ago(60)}}}};
+ f.runtime.formatReadTime=s=>Math.floor(s)+'s';
+ f.runtime.state=()=>({citations:3,impactFactor:4,status:''});
+ f.runtime.readingOf=ref=>({...f.runtime.entry(ref),...there[ref.id]});
+ f.runtime.pageProgress=ref=>ref.id===1?{pages:{5:300},total:8,visited:1,percent:13,attachmentID:100,lastPageIndex:5}:{pages:{},total:0,visited:0,percent:0};
+ f.runtime.watchedAuthorsByNews=()=>[{id:'A1',name:'First Person',seen:[],news:[{id:'W2',title:'Paper Alpha',doi:'10.1234/a',date:'2026-08-01'}]}];
+ const queued=()=>[...f.body().querySelectorAll('.sc-reading-queue-row .sc-resume-title')].map(n=>n.textContent);
+ await f.bench.show('reading');
+ const list=f.body().querySelector('[data-reading-progress]');
+ assert.match(list.textContent,/Paper Alpha/);assert.match(list.textContent,/300s/);
+ await f.bench.show('explore');
+ assert.match(f.body().querySelector('.sc-today').textContent,/Paper Alpha.*6쪽/,'the page last on, wherever that was');
+ // Put by after that reading it waits; once it was read again over there it waits no more.
+ await f.bench.show('authors');await f.click('읽기 대기');
+ await f.bench.show('reading');assert.deepEqual(queued(),['Paper Alpha']);
+ there[1].lastRead=new Date(Date.now()+1000).toISOString();
+ await f.bench.show('explore');await f.bench.show('reading');assert.deepEqual(queued(),[]);
+ assert.deepEqual([f.runtime.cache.items[1]?.seconds,f.runtime.cache.items[1]?.lastRead,f.runtime.cache.items[1]?.readingAttachments],[undefined,undefined,undefined]);
  f.bench.destroy();
 });
 
@@ -9160,6 +9183,9 @@ test('the list summary\'s reading total is recomputed at most every few seconds,
   assert.equal(tile().textContent,primed,'inside the interval the total is left alone');
   clock+=4000;seconds.set(1,170);f.bench.refreshMetrics(1);
   assert.match(tile().textContent,/170s/,'after a few seconds it catches up');
+  // Figures that came for several papers at once are in it when they are all in.
+  seconds.set(1,200);seconds.set(2,300);f.bench.refreshMetrics(1);f.bench.refreshMetrics(2);f.bench.refreshTotals();
+  assert.match(tile().textContent,/500s/,'nothing else comes that it would catch up with');
  }finally{Date.now=realNow;}
  f.bench.destroy();
 });

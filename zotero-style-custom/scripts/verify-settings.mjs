@@ -4,12 +4,14 @@ import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import Schema from '../src/settings-schema.js';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
-const files=['src/runtime.js','src/workbench.js','src/reader-tools.js','src/reading.js','src/assist.js','src/library.js','src/reader-assist.js'];
+const files=['src/runtime.js','src/workbench.js','src/reader-tools.js','src/reading.js','src/assist.js','src/library.js','src/reader-assist.js','src/paper-translate.js','src/updater.js'];
 const source=Object.fromEntries(files.map(file=>[file,fs.readFileSync(path.join(root,file),'utf8')]));
 const baseline=JSON.parse(fs.readFileSync(path.join(root,'data/style-baseline.json'),'utf8'));
 const rows=Schema.schema.settings;
 assert.equal(new Set(rows.map(row=>row.key)).size,rows.length,'Duplicate setting');
-assert.equal(rows.filter(row=>row.key.startsWith('feature.')).length,baseline.featureIDs.length);
+// Every switch is one of a feature in the inventory, of the baseline or added to it.
+const inventory=JSON.parse(fs.readFileSync(path.join(root,'data/features.json'),'utf8')).features.map(feature=>feature.id);
+assert.deepEqual(rows.filter(row=>row.key.startsWith('feature.')).map(row=>row.key.slice('feature.'.length)).filter(id=>!inventory.includes(id)),[],'Switch of a feature that is not in the inventory');
 assert.ok(baseline.featureIDs.every(id=>rows.some(row=>row.key==='feature.'+id)),'Missing baseline switch');
 const types=['Highlight','Underline','Note','Image','Text','Ink'];
 function consumers(row){
