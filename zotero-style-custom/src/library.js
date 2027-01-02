@@ -783,6 +783,8 @@
       if(tabbed&&!pane.libraryView?.loaded){
         // Zotero's own way (below) asks the library shown in the window, and there is none: a file that is here is handed to its reader at once, and for anything else a window with a library is asked, or one is opened in this.
         const file=item.isAttachment?.()?item:await item.getBestAttachment?.();
+        // (One that is in the reader's Google Drive and not here comes first.)
+        if(file)await runtime.googlePDFs?.fetch(win,[file.id]);
         if(file&&file.attachmentLinkMode!==Z.Attachments.LINK_MODE_LINKED_URL&&await file.getFilePathAsync()){
           await Z.FileHandlers.open(file,{location:location||undefined,openInWindow:!!Z.Prefs.get('openReaderInNewWindow'),window:win});
           Z.Notifier.trigger('open','file',file.id);

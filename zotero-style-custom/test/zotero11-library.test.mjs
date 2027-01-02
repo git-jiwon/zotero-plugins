@@ -190,6 +190,14 @@ test('a paper opened from the panel in a window without a library: its file at o
   assert.deepEqual(s.errors, []);
 });
 
+test('a file that is in the reader\'s Google Drive and not here comes first, and opens as one that is here; each window has Zotero\'s opening in hand, and gives it back', async () => {
+  const s = await scene(), held = [], asked = []; s.pdf(22, false); s.paper(2, 'book', 22);
+  s.plugin.googlePDFs = {...s.plugin.googlePDFs, attach: win => held.push(['attach', win]), detach: win => held.push(['detach', win]), fetch: async (win, ids) => { asked.push([win, ids]); s.Z.Items.get(22).getFilePathAsync = async () => '/made/up.pdf'; }};
+  const bare = s.bare(); await s.settle(); await s.plugin.libraries[0].openItem(2);
+  assert.ok(asked.length === 1 && asked[0][0] === bare); assert.deepEqual(asked[0][1], [22]); assert.deepEqual(s.files.map(([id]) => id), [22]); assert.equal(bare.Zotero_Tabs._tabs.length, 1, 'no library is opened for it');
+  bare.close(); await s.settle(); assert.deepEqual(held.map(([what, win]) => [what, win === bare]), [['attach', true], ['detach', true]]); assert.deepEqual(s.errors, []);
+});
+
 test('a paper opened from the panel stays in the window of the panel, whichever window was used last', async () => {
   const s = await scene(); s.pdf(21); s.paper(1, 'book', 21);
   const home = s.window({tabs: ['library']}), last = s.window({tabs: ['library']}); await s.settle();

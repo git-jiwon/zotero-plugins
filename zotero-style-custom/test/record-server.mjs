@@ -4,6 +4,9 @@
 import RecordSync from '../src/record-sync.js';
 import RM from '../src/record-merge.js';
 import DriveFolder from '../src/drive-folder.js';
+import GoogleDrive from '../src/google-drive.js';
+import I18N from '../src/i18n.js';
+import * as Google from './google-server.mjs';
 
 const USER = 'made.up.reader', PASSWORD = 'made-up pass/word', HOST = 'dav.example.test';
 export const SECRETS = [USER, PASSWORD, encodeURIComponent(PASSWORD), HOST];
@@ -22,11 +25,11 @@ export function dav() {
   const server = {
     files, asked, fail: null, etags: true, slow: false, later: null, made: false, away: new Set(),
     get now() { return clock; }, pass(ms) { clock += ms; },
-    names: () => [...files.keys()].sort(),
+    names: () => [...files.keys()].sort(), clear() { files.clear(); },
     json: name => JSON.parse(files.get(name).text),
     put(name, text) { files.set(name, {text, tag: '"' + (++n) + '"', at: clock}); },
     // What one computer's head file, or its file of a PDF, says.
-    head: id => server.json(RecordSync.headName(id)), paper: (id, ref) => server.json(RecordSync.paperName(id, ref)),
+    head: id => server.json(RecordSync.headName(id)), paper: (id, ref) => server.json(RecordSync.paperName(id, ref)), figures: id => server.json(RecordSync.figuresName(id)),
     since(from) { return asked.slice(from).map(one => one.method + ' ' + one.name + (one.status === 304 ? ' 304' : '')); },
     /* Zotero's weekly clearing (webdav.js, purgeOrphanedStorageFiles): it stops at a folder, passes over what is no .zip
        or .prop, and takes those of items that are not in the library and were put there a week before the last sync. */
@@ -71,6 +74,8 @@ export function timers(server, busy = () => false) {
   return {
     setTimeout(work, wait) { set.set(++n, {work, at: server.now + wait}); return n; },
     clearTimeout(id) { set.delete(id); },
+    // When the next one is due.
+    due: () => Math.min(...[...set.values()].map(one => one.at)),
     async pass(ms) {
       for (const end = server.now + ms; ;) {
         const [id, next] = [...set].filter(([, one]) => one.at <= end).sort(([, a], [, b]) => a.at - b.at)[0] || [];
@@ -142,7 +147,7 @@ export function disk(from = new Map(), clock = () => 1, drives = []) {
 
 /* What Zotero is to the plugin on one computer. `library`: [{library: 'u' or a group's number, key, pdfs: [keys], replaces:
    [keys]}], the same papers on every computer, under numbers of its own (`first`: the first itemID). */
-export function zotero(server, {library = [], first = 100, groups = {}} = {}) {
+export function zotero(server, {library = [], first = 100, groups = {}, google = null} = {}) {
   const USERLIB = 1, numbers = new Map(Object.entries(groups).map(([group, id]) => [Number(group), id]));
   const items = new Map(), logged = [], opened = [];
   let next = first;
@@ -186,6 +191,7 @@ export function zotero(server, {library = [], first = 100, groups = {}} = {}) {
       /* http.js: an address with its login in it, a body that is logged to its thousandth character unless it is told not
          to, and an error that names the address and what the server said. */
       async request(method, address, options = {}) {
+        if (google && typeof address === 'string') return Google.request(google, Z)(method, address, options);
         if (Z.offline) throw new Offline();
         const spec = address.spec, plain = spec.replace(/\/\/([^:]+):[^@]+@/, '//$1:********@'), name = spec.slice(controller.rootURI.spec.length);
         if (options.responseCharset) throw new ReferenceError('responseCharset is not defined');
@@ -215,21 +221,28 @@ export function zotero(server, {library = [], first = 100, groups = {}} = {}) {
 }
 
 /* A computer with Zotero and the plugin's store. Its reading and its reader are the least that record-sync.js meets;
-   test/record-computers.test.mjs has the plugin's own. With `folder` the computers meet in the folder instead. `drives` are
-   other places of the kind, for a computer that moves from one to another. */
-export function computer(server, {on = true, files, clock = () => server.now, timers: host = null, folder = false, drives = [], ...rest} = {}) {
-  const Z = rest.Z || zotero(server, rest), io = disk(files, clock, [...drives, server].map(one => mount(one, () => c))), STORE = '/data/style-custom.json';
+   test/record-computers.test.mjs has the plugin's own. With `folder` the computers meet in the folder instead, with `google`
+   in the Drive of test/google-server.mjs, where somebody is signed in. `drives` are other places of the kind, for a computer
+   that moves from one to another. */
+export function computer(server, {on = true, files, clock = () => server.now, timers: host = null, folder = false, google = null, drives = [], ...rest} = {}) {
+  const Z = rest.Z || zotero(server, {...rest, google}), io = disk(files, clock, [...drives, server].filter(one => one !== google).map(one => mount(one, () => c))), STORE = '/data/style-custom.json';
+  const account = google && Google.reader(google), place = folder ? 'folder' : google ? 'google' : 'webdav', columns = {items: {}, means: {}, unread: []};
+  if (google) { account.kept = google.grant(); Z.launchURL = address => account.opened.push(address); }
   const c = {
-    Z, io, settings: {syncRecords: on, syncPlace: folder ? 'folder' : 'webdav', driveFolder: folder ? DRIVE : ''}, arrivals: 0, told: [],
+    Z, io, account, settings: {...account?.settings, syncRecords: on, syncPlace: place, driveFolder: folder ? DRIVE : ''}, arrivals: 0, told: [],
+    // What its list shows of each paper, as runtime.js gives it (figuresShown): nothing, until a test shows something.
+    columns, looks: 0, changes: 0,
+    show(ref, line) { columns.items[ref] = line; c.changes++; },
     // Zotero is started: the store is read from its file.
     async start() {
       const saved = io.files.get(STORE);
       c.runtime = {
         cache: saved ? JSON.parse(saved.text) : {schema: 1, items: {}}, legacy: rest.legacy || {}, io, paths: {join: (...parts) => parts.join('/')}, clock: host, dirty: false,
-        getSetting: key => c.settings[key], scheduleFlush() {}, recordsArrived() { c.arrivals++; }, readerAssist: {recordsArrived: names => c.told.push(names)},
+        getSetting: key => c.settings[key], scheduleFlush() {}, recordsArrived() { c.arrivals++; }, figuresMark: () => String(c.changes), async figuresShown({turn}) { c.looks++; await turn(); return structuredClone(columns); }, readerAssist: {recordsArrived: names => c.told.push(names)},
         async flush() { if (!this.dirty) return; const text = JSON.stringify(this.cache); this.dirty = false; await io.writeUTF8(STORE, text); }
       };
       c.runtime.drive = DriveFolder.create({Zotero: Z, runtime: c.runtime, now: clock});
+      if (google) c.runtime.google = GoogleDrive.create({Zotero: Z, runtime: {i18n: I18N, getSetting: key => c.settings[key], vault: account.vault, listen: account.listen, clock: host, googleChanged() { c.sync.apply(); c.sync.run(); }}, now: clock});
       c.sync = RecordSync.create({Zotero: Z, runtime: c.runtime, now: clock});
       c.sync.start();
       await c.sync.reckon();
@@ -287,19 +300,19 @@ export function computer(server, {on = true, files, clock = () => server.now, ti
 }
 // All of them one after another, as often as it takes for what one sends last to reach the first.
 export async function settle(...computers) { for (let i = 0; i < 3; i++) for (const c of computers) { if (!await c.run()) throw new Error('a run did not go through: ' + JSON.stringify(c.sync.status())); } }
-/* Whatever is done on some computers, and wherever a run is cut short, everybody ends with the same and with all of it.
-   With `most`, data folders are copied until there are that many. */
-export async function play(seed, {steps = 60, computers = 3, most = 0, folder = false} = {}) {
+/* Whatever is done on some computers, and wherever a run is cut short, everybody ends with the same and with all of it, and what
+   the list of each shows is there as it is. With `most`, data folders are copied until there are that many. */
+export async function play(seed, {steps = 60, computers = 3, most = 0, folder = false, google = false} = {}) {
   let state = seed * 2654435761 >>> 0;
   const random = () => { state = state + 0x6d2b79f5 >>> 0; let t = Math.imul(state ^ state >>> 15, 1 | state); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
-  const pick = list => list[Math.floor(random() * list.length)], server = dav(), all = [], read = new Map(), asked = new Map();
-  for (let i = 0; i < computers; i++) { const skew = Math.floor(random() * 3 * MINUTE); all.push(await computer(server, {library: PAPERS, folder, first: 100 + 1000 * i, clock: () => server.now + skew}).start()); }
+  const pick = list => list[Math.floor(random() * list.length)], server = google ? Google.google() : dav(), at = {folder, google: google ? server : null}, all = [], read = new Map(), asked = new Map();
+  for (let i = 0; i < computers; i++) { const skew = Math.floor(random() * 3 * MINUTE); all.push(await computer(server, {library: PAPERS, ...at, first: 100 + 1000 * i, clock: () => server.now + skew}).start()); }
   const pdfs = PAPERS.map(paper => paper.pdfs[0]);
   let n = 0;
   for (let i = 0; i < steps; i++) {
     const c = pick(all), what = random();
     server.pass(Math.floor(random() * 4 * MINUTE));
-    if (what < 0.3) { const key = pick(PAPERS).key, seconds = Math.round(random() * 60000) / 1000; c.read(key, Math.floor(random() * 6), seconds); read.set(key, (read.get(key) || 0) + seconds); }
+    if (what < 0.3) { const key = pick(PAPERS).key, seconds = Math.round(random() * 60000) / 1000; c.read(key, Math.floor(random() * 6), seconds); read.set(key, (read.get(key) || 0) + seconds); if (i % 3 === 0) c.show('u-' + key, {c: i, at: '2030-01-01'}); }
     else if (what < 0.5) { const pdf = pick(pdfs), text = 'question ' + (++n); await c.ask(pdf, text); asked.set(text, pdf); }
     else if (what < 0.58) { const pdf = pick(pdfs), here = await c.questions(pdf); if (here.length) { const text = pick(here); await c.drop(pdf, text); asked.delete(text); } }
     else if (what < 0.62) await c.restart({crash: false});
@@ -312,13 +325,13 @@ export async function play(seed, {steps = 60, computers = 3, most = 0, folder = 
     else if (what < 0.66) {
       if (all.length >= most || !c.id) continue;
       await c.stop();
-      const Z = zotero(server), skew = Math.floor(random() * 3 * MINUTE);
+      const Z = zotero(server, {google: at.google}), skew = Math.floor(random() * 3 * MINUTE);
       for (const [id, item] of c.Z.items) Z.items.set(id, item);
-      all.push(await computer(server, {Z, folder, files: c.io.files, clock: () => server.now + skew}).start());
+      all.push(await computer(server, {Z, ...at, files: c.io.files, clock: () => server.now + skew}).start());
       await c.start();
     }
-    else if (what < 0.7) { server.etags = !server.etags; }
-    else if (what < 0.72) server.files.clear();
+    else if (what < 0.7) { server.etags = !server.etags; server.lag = server.etags ? 0 : 1; }
+    else if (what < 0.72) server.clear();
     else {
       // Any request of the run may fail, or its upload be cut or arrive although it is said to have failed.
       const rate = random() < 0.5 ? 0 : random() * 0.4, faults = [500, 503, 'cut', 'lost'];
@@ -327,13 +340,17 @@ export async function play(seed, {steps = 60, computers = 3, most = 0, folder = 
       server.fail = null;
     }
   }
-  server.pass(DAY);
+  server.pass(DAY); server.lag = 0;
   // What was passed over is asked for again when its time has come.
   for (let i = 0; i < 4; i++) { await settle(...all); server.pass(DAY); }
   const wrong = [];
   for (const [i, c] of all.entries()) {
     for (const {key} of PAPERS) { const want = Math.round((read.get(key) || 0) * 1000) / 1000; if (Math.abs(c.shown(key) - want) > 0.002) wrong.push(`computer ${i} shows ${c.shown(key)} of ${want} for ${key}`); }
     for (const pdf of pdfs) { const want = [...asked].filter(([, at]) => at === pdf).map(([text]) => text).sort().join('|'), have = (await c.questions(pdf)).sort().join('|'); if (have !== want) wrong.push(`computer ${i} has ${have} for ${want} in ${pdf}`); }
+  }
+  for (const [i, {id, columns: {items}}] of all.entries()) {
+    const named = server.head(id).figures, file = named || Object.keys(items).length ? server.figures(id) : {t: '', items: {}}, same = (a, b) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
+    if (file.t !== named || !same(file.items, items)) wrong.push(`what computer ${i} shows is not there: ${JSON.stringify([named, file, items])}`);
   }
   for (const c of all) await c.stop();
   return wrong;

@@ -156,6 +156,54 @@ test('동기화 is one page: the place first, then only what belongs to it, and 
  f.edit('syncPlace','webdav','change');await settle();assert.ok(!shown().some(key=>/pdf|drive/i.test(key)));
  pane.destroy();
 });
+test('구글 드라이브에 바로 연결 brings a guide of three steps, the two fields and the button while nobody is signed in; signed in, the way out and the PDFs\' choice stand there instead',async()=>{
+ const f=fixture(Schema.schema);let word='off',notice='';const asked=[];f.values.syncPlace='google';
+ f.runtime.settingWord=key=>key==='googleStatus'?word:'';f.runtime.settingNotice=async key=>{asked.push(key);return key==='googlePDFs'?notice:'';};
+ const pane=f.mount();await pane.ready;await settle();pane.selectCategory('sync');
+ const shown=()=>Schema.schema.settings.filter(spec=>spec.category==='sync'&&!f.row(spec.key).hidden).map(spec=>spec.key),next=async value=>{word=value;await pane.refreshStatus();await settle();};
+ const FIRST=['syncPlace','googleStatus','googleGuide','googleClientId','googleClientSecret'],FIELDS=['syncPlace','googleStatus','googleClientId','googleClientSecret'];
+ assert.deepEqual(shown(),[...FIRST,'google-connect','syncRecords','googlePDFs']);
+ const steps=[...f.row('googleGuide').querySelectorAll('ol.scs-steps>li')];assert.equal(steps.length,3);assert.equal(f.row('googleGuide').querySelector('.scs-value').hidden,true,'a guide has no value to show');
+ assert.deepEqual(steps.map(step=>[...step.querySelectorAll('button')].map(button=>[button.textContent,button.getAttribute('data-opens')])),[[['앱 만들기 페이지 열기','browser'],['자세한 안내 보기','browser']],[['API 페이지 열기','browser']],[]]);
+ // The Drive API is not turned on yet: the guide stays, and there is somebody to sign out.
+ await next('api');assert.deepEqual(shown(),[...FIRST,'google-disconnect','syncRecords','googlePDFs']);
+ asked.length=0;notice='이 컴퓨터에 PDF 3개가 있습니다.';await next('on');assert.deepEqual(shown(),[...FIELDS,'google-disconnect','syncRecords','googlePDFs']);
+ assert.deepEqual(asked,['googlePDFs'],'what it says depends on it');assert.equal(f.row('googlePDFs').querySelector('.scs-notice').textContent,notice);
+ await next('on');assert.deepEqual(asked,['googlePDFs'],'nothing is asked again while nothing changes');
+ notice='';f.edit('googlePDFs','open','change');await settle();
+ assert.deepEqual(shown(),[...FIELDS,'google-disconnect','syncRecords','googlePDFs','googlePDFStatus','sync-now'],'the PDFs alone can be asked for at once');assert.equal(f.row('googlePDFs').querySelector('.scs-notice').hidden,true);
+ f.edit('syncPlace','folder','change');await settle();assert.ok(!shown().some(key=>/google|sync-now/i.test(key)));
+ // Found by a word of its steps.
+ f.edit('syncPlace','google','change');await settle();await next('off');const search=f.doc.querySelector('input[type="search"]');search.value='Enable';search.dispatchEvent(new f.win.Event('input',{bubbles:true}));assert.equal(f.row('googleGuide').hidden,false);
+ pane.destroy();
+});
+test('while the sign-in waits for the browser the guide and the button stay, with what is to be done there said under it, and no longer',async()=>{
+ const f=fixture(Schema.schema);let word='off';f.values.syncPlace='google';f.runtime.settingWord=key=>key==='googleStatus'?word:'';f.runtime.runSettingAction=async()=>{word='waits';return '브라우저에서 구글 로그인을 마치세요.';};
+ const pane=f.mount();await pane.ready;pane.selectCategory('sync');const says=()=>f.row('google-connect').querySelector('.scs-feedback').textContent,shown=()=>['googleGuide','google-connect','google-disconnect'].filter(key=>!f.row(key).hidden),next=async value=>{word=value;await pane.refreshStatus();await settle();};
+ await f.click('구글에 연결하기');assert.deepEqual([says(),shown()],['브라우저에서 구글 로그인을 마치세요.',['googleGuide','google-connect']]);await next('waits');assert.match(says(),/마치세요/);
+ // Nobody came back for ten minutes, or Google has refused it: the line above says so.
+ await next('off');assert.deepEqual([says(),shown()],['',['googleGuide','google-connect']]);
+ await f.click('구글에 연결하기');assert.match(says(),/마치세요/);await next('on');assert.deepEqual([says(),shown()],['',['google-disconnect']]);pane.destroy();
+});
+test('all that was typed for Google is saved, though the window is closed while the button works',async()=>{
+ const f=fixture(Schema.schema),held=deferred(),given=[];f.values.syncPlace='google';f.runtime.settingWord=()=>'off';f.runtime.setSetting=async(key,value)=>{given.push([key,value]);await held.promise;return value;};
+ const pane=f.mount();await pane.ready;pane.selectCategory('sync');f.edit('googleClientId','made-up-id');f.edit('googleClientSecret','made-up-secret');await f.click('구글에 연결하기');pane.destroy();held.resolve();await settle();
+ assert.deepEqual(given,[['googleClientId','made-up-id'],['googleClientSecret','made-up-secret']]);assert.deepEqual(f.calls.at(-1),['action','googleConnect'],'and what was pressed is done');
+});
+test('what was typed for Google is saved by the buttons that need it, and one that cannot be saved stops them',async()=>{
+ const f=fixture(Schema.schema);f.values.syncPlace='google';f.runtime.settingWord=()=>'off';
+ const done=[],set=f.runtime.setSetting;f.runtime.setSetting=async(key,value)=>{done.push(['set',key,value]);await set(key,value);};let answer='브라우저에서 구글 로그인을 마치세요.';
+ f.runtime.runSettingAction=async action=>{done.push(['action',action]);if(answer instanceof Error)throw answer;return answer;};
+ const pane=f.mount();await pane.ready;pane.selectCategory('sync');
+ await f.click('앱 만들기 페이지 열기');assert.deepEqual(done.splice(0),[['action','googleAppPage']]);assert.equal(f.row('googleGuide').querySelector('.scs-feedback').textContent,'','a page that opens says enough');
+ f.edit('googleClientId','made-up-id');await f.click('API 페이지 열기');assert.deepEqual(done.splice(0),[['set','googleClientId','made-up-id'],['action','googleAPIPage']],'the page is that of the app entered just now');
+ f.edit('googleClientSecret','made-up-secret');await f.click('구글에 연결하기');assert.deepEqual(done.splice(0),[['set','googleClientSecret','made-up-secret'],['action','googleConnect']]);
+ assert.match(f.row('google-connect').querySelector('.scs-feedback').textContent,/로그인을 마치세요/);assert.equal(f.row('google-connect').querySelector('button').getAttribute('data-opens'),'browser');
+ answer=new Error('made up');await f.click('자세한 안내 보기');assert.match(f.row('googleGuide').querySelector('.scs-feedback').textContent,/실행하지 못했습니다: made up/);answer='';await f.click('자세한 안내 보기');assert.equal(f.row('googleGuide').querySelector('.scs-feedback').textContent,'');
+ done.length=0;f.runtime.setSetting=async()=>{throw new Error('made up, too');};f.edit('googleClientId','another');await f.click('구글에 연결하기');
+ assert.deepEqual(done,[]);assert.match(f.row('google-connect').querySelector('.scs-feedback').textContent,/made up, too/);assert.equal(f.input('googleClientId').value,'another');
+ pane.destroy();
+});
 test('a folder is picked in the system\'s window and saved at once; typed, it waits for 적용; left blank, the field says which one is used',async()=>{
  const f=fixture(Schema.schema);f.values.syncPlace='folder';let picked='/drive/Zotero',notice='';const asked=[];
  f.runtime.pickFolder=async(key,win)=>{asked.push([key,win===f.win]);if(picked instanceof Error)throw picked;return picked;};f.runtime.settingHint=async key=>key==='driveFolder'&&!f.values.driveFolder?'/found/Zotero':'';f.runtime.settingNotice=async key=>key==='driveFolder'?notice:'';
@@ -405,7 +453,7 @@ test('a newer AI bridge is said right under the bridge\'s status and under 로�
  const asked=[];let notices={bridgeSetupStatus:STATUS,aiLocalModel:LIST},late=null;
  f.runtime.settingNotice=async key=>{asked.push(key);if(late&&key==='aiLocalModel'){const wait=late;late=null;return wait;}return notices[key]||'';};
  const pane=f.mount();await pane.ready;pane.selectCategory('ai');
- assert.deepEqual([...new Set(asked)].sort(),['aiLocalModel','bridgeSetupStatus','driveFolder','drivePDFs'],'only the rows that can carry one are asked');
+ assert.deepEqual([...new Set(asked)].sort(),['aiLocalModel','bridgeSetupStatus','driveFolder','drivePDFs','googlePDFs'],'only the rows that can carry one are asked');
  const notice=key=>f.row(key).querySelector('.scs-notice');
  assert.deepEqual([notice('bridgeSetupStatus').textContent,notice('bridgeSetupStatus').hidden],[STATUS,false]);
  assert.deepEqual([notice('aiLocalModel').textContent,notice('aiLocalModel').hidden],[LIST,false]);

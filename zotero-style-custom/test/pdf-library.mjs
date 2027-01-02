@@ -1,4 +1,5 @@
-/* A Zotero library with PDFs and a folder that a drive's app keeps, for the tests of moving PDFs there (src/pdf-folder.js).
+/* A Zotero library with PDFs, and a folder that a drive's app keeps or a Google Drive itself, for the tests of moving PDFs to
+   the one (src/pdf-folder.js) and of having them in the other as well (src/google-pdfs.js).
    The tables are real ones, in Node's own SQLite, and a transaction that fails takes its changes back but leaves the items
    in memory as they are, as in Zotero. Only the rules the plugin meets are kept, the way Zotero's item.js, attachments.js,
    dataObject.js, db.js and relations.js have them. Every key, name and word is made up. */
@@ -6,11 +7,14 @@ import {createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import DriveFolder from '../src/drive-folder.js';
 import PDFFolder from '../src/pdf-folder.js';
+import GoogleDrive from '../src/google-drive.js';
+import GooglePDFs from '../src/google-pdfs.js';
 import I18N from '../src/i18n.js';
 import {timers} from './record-server.mjs';
+import * as Google from './google-server.mjs';
 
 const TABLES = `
-  CREATE TABLE items (itemID INTEGER PRIMARY KEY, libraryID INT NOT NULL, key TEXT NOT NULL, UNIQUE (libraryID, key));
+  CREATE TABLE items (itemID INTEGER PRIMARY KEY, libraryID INT NOT NULL, key TEXT NOT NULL, dateAdded TEXT, UNIQUE (libraryID, key));
   CREATE TABLE itemNotes (itemID INTEGER PRIMARY KEY, parentItemID INT, note TEXT);
   CREATE TABLE itemAttachments (itemID INTEGER PRIMARY KEY, parentItemID INT, linkMode INT, contentType TEXT, path TEXT);
   CREATE TABLE deletedItems (itemID INTEGER PRIMARY KEY);
@@ -54,10 +58,12 @@ export function files(clock, {windows = false} = {}) {
       if (!fs.file(from)) throw refuse('NotFoundError');
       fs.put(to, fs.file(from).text);
     },
-    async move(from, to) { await tick(); into(to); need('move', to); if (!fs.file(from)) throw refuse('NotFoundError'); fs.put(to, fs.file(from).text, fs.file(from).at); all.delete(name(from)); },
+    async move(from, to, {noOverwrite = false} = {}) { await tick(); if (noOverwrite && fs.has(to)) throw refuse('NoModificationAllowedError'); into(to); need('move', to); if (!fs.file(from)) throw refuse('NotFoundError'); fs.put(to, fs.file(from).text, fs.file(from).at); all.delete(name(from)); },
     async remove(path, {ignoreAbsent = true, recursive = false} = {}) { await tick(); need('remove', path); if (!fs.has(path)) { if (ignoreAbsent) return; throw refuse('NotFoundError'); } for (const key of [...all.keys()]) if (key === name(path) || recursive && key.startsWith(name(path) + '/')) all.delete(key); },
     async makeDirectory(path) { await tick(); need('folder', path); into(path); if (!fs.has(path)) fs.folder(path); },
     async setModificationTime(path, at) { await tick(); need('date', path); fs.file(path).at = at; },
+    async read(path) { await tick(); need('read', path); if (!fs.file(path)) throw refuse('NotFoundError'); return new Uint8Array(Buffer.from(fs.file(path).text)); },
+    async write(path, bytes, {mode = 'overwrite'} = {}) { await tick(); need('write', path); into(path); if (!(bytes instanceof Uint8Array)) throw new TypeError('not bytes'); fs.put(path, (mode === 'append' ? fs.file(path).text : '') + Buffer.from(bytes).toString()); return bytes.length; },
     async readUTF8(path) { await tick(); need('read', path); if (!fs.file(path)) throw refuse('NotFoundError'); return fs.file(path).text; },
     async writeUTF8(path, text) { await tick(); need('write', path); into(path); fs.put(path, text); }
   });
@@ -105,6 +111,15 @@ export function library(fs, {windows = false, data = windows ? 'C:\\Users\\reade
     get attachmentFilename() { return this.isStoredFileAttachment() ? this.d.path.slice(8) : lastOf(this.d.path); }
     getFilePath() { const {path} = this.d; return this.isStoredFileAttachment() ? join(Z.Attachments.getStorageDirectory(this).path, path.slice(8)) : path.startsWith('attachments:') ? Z.Attachments.resolveRelativePath(path) : path; }
     async getFilePathAsync() { const path = this.getFilePath(); return path && await fs.exists(path) ? path : false; }
+    async fileExists() { this.looked = (this.looked || 0) + 1; return !!await this.getFilePathAsync(); }
+    async relinkAttachmentFile(path) { if (!this.isStoredFileAttachment() || cut(path).slice(0, -1).join('/') !== cut(Z.Attachments.getStorageDirectory(this).path).join('/') || !fs.file(path)) throw new Error('not its file'); this.attachmentPath = 'storage:' + lastOf(path); await this.saveTx(); }
+    // What Zotero's file sync knows of it.
+    get attachmentSyncState() { return this.d.sync || 0; }
+    set attachmentSyncState(value) { const state = typeof value === 'string' ? Z.Sync.Storage.Local['SYNC_STATE_' + value.toUpperCase()] : value; if (!this.isStoredFileAttachment() || ![0, 1, 2, 3, 4, 5].includes(state)) throw new Error("Invalid sync state '" + value + "'"); if (state !== this.attachmentSyncState) { this.d.sync = state; this.changed.add('sync'); } }
+    get attachmentSyncedModificationTime() { return this.d.syncTime ?? null; }
+    set attachmentSyncedModificationTime(at) { if (!Number.isInteger(at) || at < 1e10) throw new Error('not a timestamp in milliseconds'); if (at !== this.d.syncTime) { this.d.syncTime = at; this.changed.add('sync'); } }
+    get attachmentSyncedHash() { return this.d.syncHash ?? null; }
+    set attachmentSyncedHash(hash) { if (!/^[0-9a-f]{32}$/.test(hash)) throw new Error('not a hash'); if (hash !== this.d.syncHash) { this.d.syncHash = hash; this.changed.add('sync'); } }
     getAttachmentLastPageIndex() { return this.d.page ?? null; } async setAttachmentLastPageIndex(n) { if (!Number.isInteger(n)) throw new Error('not a page'); this.d.page = n; this.changed.add('page'); }
     getAttachmentLastReadAloudPosition() { return this.d.aloud ?? null; } async setAttachmentLastReadAloudPosition(at) { this.d.aloud = at; this.changed.add('aloud'); }
     getRelationsByPredicate(predicate) { return this.d.relations.filter(([one]) => one === predicate).map(([, object]) => object); }
@@ -126,7 +141,7 @@ export function library(fs, {windows = false, data = windows ? 'C:\\Users\\reade
       this.changed.add('modified').add('json');
     }
     async loadAllData() { await tick(); }
-    async save({skipDateModifiedUpdate = false, skipSelect = false} = {}) {
+    async save({skipDateModifiedUpdate = false, skipSelect = false, skipAll = false} = {}) {
       needTransaction();
       await tick();
       if (!this.changed.size) return false;
@@ -134,16 +149,16 @@ export function library(fs, {windows = false, data = windows ? 'C:\\Users\\reade
       if (fault) throw fault;
       const {d} = this, isNew = !this.id;
       if (isNew) { this.id = next++; d.key ||= 'NEW' + String(++keys).padStart(5, '0'); d.added ||= stamp(); items.set(this.id, this); open.undo.push(() => { items.delete(this.id); }); }
-      if (!d.modified || !this.changed.has('modified') && !skipDateModifiedUpdate) d.modified = stamp();
+      if (!d.modified || !this.changed.has('modified') && !skipDateModifiedUpdate && !skipAll) d.modified = stamp();
       rows.set(this.id, clone(d));
       for (const table of ['items', 'itemNotes', 'itemAttachments', 'deletedItems', 'publicationsItems', 'itemRelations']) db.prepare(`DELETE FROM ${table} WHERE itemID = ?`).run(this.id);
-      db.prepare('INSERT INTO items VALUES (?, ?, ?)').run(this.id, d.libraryID, d.key);
+      db.prepare('INSERT INTO items VALUES (?, ?, ?, ?)').run(this.id, d.libraryID, d.key, d.added);
       if (this.isAttachment()) db.prepare('INSERT INTO itemAttachments VALUES (?, ?, ?, ?, ?)').run(this.id, this.parentItemID || null, d.linkMode, d.contentType, d.path);
       if (this.isNote() || d.note) db.prepare('INSERT INTO itemNotes VALUES (?, ?, ?)').run(this.id, this.parentItemID || null, d.note);
       if (d.deleted) db.prepare('INSERT INTO deletedItems VALUES (?)').run(this.id);
       if (d.inPublications) db.prepare('INSERT INTO publicationsItems VALUES (?)').run(this.id);
       for (const [predicate, object] of d.relations) db.prepare('INSERT INTO itemRelations SELECT ?, predicateID, ? FROM relationPredicates WHERE predicate = ?').run(this.id, object, predicate);
-      open.told.push([isNew ? 'add' : 'modify', this.id, {skipSelect}]);
+      if (!skipAll) open.told.push([isNew ? 'add' : 'modify', this.id, {skipSelect}]);
       if (this.changed.has('deleted') && d.deleted) open.told.push(['trash', this.id, {}]);
       this.changed.clear();
       return isNew ? this.id : true;
@@ -157,7 +172,18 @@ export function library(fs, {windows = false, data = windows ? 'C:\\Users\\reade
   const Z = {
     Item, items, logged, observers, failSave: null, isWin: windows, isMac: !windows, isLinux: false, DataDirectory: {dir: data}, Libraries: {userLibraryID: 1},
     Prefs: {all: new Map(), get(key) { return this.all.get(key); }, set(key, value) { this.all.set(key, value); }},
-    Promise: {delay: () => tick()}, logError: error => logged.push(error), Reader: {_readers: []}, Sync: {Runner: {syncInProgress: false}},
+    Promise: {delay: () => tick()}, logError: error => logged.push(error), Reader: {_readers: []},
+    /* Zotero's own sync of files: what its server has of each PDF (`server`: {key: {text, mtime}}), as the last sync of the
+       items has told it, and what the list shows while one comes. */
+    Sync: {
+      Runner: {syncInProgress: false}, server: new Map(), shown: [],
+      Data: {Local: {async getCacheObject(type, id, key, version) { await tick(); const item = byKey(id, key), file = Z.Sync.server.get(key); if (type !== 'item' || !item || version !== item.version) throw new Error('not as it should be asked for'); return version ? {key, version, data: {key, ...(file && {md5: createHash('md5').update(file.text).digest('hex'), mtime: file.mtime})}} : false; }}},
+      Storage: {
+        setItemDownloadPercentage(name, percent) { const [id, key] = name.split('/'); if (!byKey(Number(id), key)) throw new Error('no such item'); Z.Sync.shown.push([key, percent]); },
+        Local: {SYNC_STATE_TO_UPLOAD: 0, SYNC_STATE_TO_DOWNLOAD: 1, SYNC_STATE_IN_SYNC: 2, SYNC_STATE_FORCE_UPLOAD: 3, SYNC_STATE_FORCE_DOWNLOAD: 4, SYNC_STATE_IN_CONFLICT: 5, getEnabledForLibrary: id => id === 1 && !!Z.Prefs.get('sync.storage.enabled')}
+      }
+    },
+    Notifier: {told: [], trigger(...all) { Z.Notifier.told.push(all); }},
     Items: {
       get: id => Array.isArray(id) ? id.map(one => items.get(one)).filter(Boolean) : items.get(id) || false, getAsync: async id => { await tick(); return Z.Items.get(id); },
       getIDFromLibraryAndKey: (id, key) => byKey(id, key)?.id || false, getByLibraryAndKey: (id, key) => byKey(id, key) || false, getByLibraryAndKeyAsync: async (id, key) => { await tick(); return byKey(id, key) || false; }
@@ -171,6 +197,7 @@ export function library(fs, {windows = false, data = windows ? 'C:\\Users\\reade
       resolveRelativePath(path) { const base = Z.Prefs.get('baseAttachmentPath'); return path.startsWith('attachments:') && base ? join(base, ...cut(path.slice(12))) : false; }
     },
     File: {getValidFileName: name => name.replace(/[/\\?*:|"<>]/g, '').replace(/[\r\n\t]+/g, ' ').replace(/^\./, '').normalize('NFC') || '_'},
+    getTempDirectory: () => ({path: fs.folder(windows ? 'C:\\Temp\\Zotero' : '/tmp/zotero')}),
     Utilities: {Internal: {md5Async: async path => { await tick(); const file = fs.file(path); return file ? createHash('md5').update(file.text).digest('hex') : false; }}},
     Fulltext: {
       async transferItemIndex(from, to) {
@@ -259,4 +286,42 @@ export async function shelf({windows = false, drive = windows ? 'G:\\My Drive' :
   Z.observers.push((event, type, ids) => { if (event === 'add') c.pdfs?.arrived(ids); });
   if (start) c.begin();
   return c;
+}
+
+/* One computer with such a library and the plugin's own modules for a Google Drive that is reached over the network. `g` is
+   the Google of all the computers of a reader (test/google-server.mjs), and has the time for them as well. */
+export async function desk(g, {windows = false, fs = files(() => g.now, {windows}), mode = 'all', settings = {}, signedIn = true, start = true, timers: clock = timers(g), ...rest} = {}) {
+  const lib = library(fs, {windows, now: () => g.now, ...rest}), {Z} = lib, account = Google.reader(g), data = Z.DataDirectory.dir, LEDGER = lib.join(data, GooglePDFs.LEDGER);
+  fs.folder(lib.join(data, 'storage'));
+  if (signedIn) account.kept = g.grant();
+  // A window of Zotero, in which an attachment is opened: what is asked of it, and whether its file is there by then.
+  const win = {opened: [], ZoteroPane: {async viewAttachment(ids, ...more) { for (const id of [].concat(ids)) win.opened.push({key: Z.items.get(id).key, here: !!await Z.items.get(id).getFilePathAsync(), its: this === win.ZoteroPane, more}); return 'opened'; }}};
+  Object.assign(Z, {debugged: [], debug: text => Z.debugged.push(text), HTTP: {BrowserOfflineException: class extends Error {}}, launchURL: address => account.opened.push(address)});
+  Z.HTTP.request = Google.request(g, Z);
+  // Some seconds are longer than it takes Google to answer.
+  Z.Promise.delay = async ms => { for (let i = ms > 5000 ? 200 : 1; i > 0; i--) await tick(); };
+  const runtime = {
+    io: fs, paths: {join: lib.join}, clock, i18n: I18N, vault: account.vault, listen: account.listen, windows: new Map([[win, {}]]), said: [], reading: new Set(), pdfs: {isOpen: id => runtime.reading.has(id)},
+    settings: {...account.settings, googlePDFs: mode, ...settings}, getSetting: key => runtime.settings[key], googleChanged: () => d.pdfs.apply(),
+    say(where, text, {error = false} = {}) { if (where !== win) throw new Error('not the window'); runtime.said.push((error ? '! ' : '') + text); }, stampText: at => new Date(at).toISOString().slice(0, 16).replace('T', ' '),
+    fileAt: async path => { await tick(); if (!fs.file(path)) throw refuse('NotFoundError'); return new Blob([fs.file(path).text]); }
+  };
+  const d = {
+    ...lib, g, fs, win, clock, runtime, account,
+    begin() { runtime.google = GoogleDrive.create({Zotero: Z, runtime, now: () => g.now}); d.pdfs = GooglePDFs.create({Zotero: Z, runtime, now: () => g.now}); d.pdfs.start(); d.pdfs.attach(win); return d; },
+    async end() { runtime.google.stop(); await d.pdfs.stop(); return d; },
+    async set(more) { Object.assign(runtime.settings, more); runtime.google.apply(); await d.pdfs.apply(); await d.calm(); },
+    // Time goes by: what comes due is done to its end before the next.
+    async pass(ms) { const end = g.now + ms; await d.calm(); do { await clock.pass(Math.max(0, Math.min(clock.due(), end) - g.now)); await d.calm(); } while (g.now < end || clock.due() <= end); },
+    async calm() { const count = () => fs.asked.length + g.asked.length; let still = 0; for (let n = count(), i = 0; i < 200000 && still < 60; i++) { await tick(); if (count() === n) still++; else { still = 0; n = count(); } } },
+    // All of it is looked through now, until nothing is left to do.
+    async run() { await d.pdfs.run(); await d.pass(2000); return d.pdfs.summary(); },
+    path: key => lib.item(key).getFilePath(), text: key => fs.file(d.path(key))?.text ?? null, at: key => fs.file(d.path(key))?.at ?? null,
+    change(key, text, at = g.now) { fs.put(d.path(key), text, at); },
+    open: (key, ...more) => win.ZoteroPane.viewAttachment([lib.item(key).id], ...more),
+    ledger: () => fs.file(LEDGER) ? JSON.parse(fs.file(LEDGER).text) : null
+  };
+  Z.observers.push((event, type, ids) => { if (event === 'add') d.pdfs?.arrived(ids); });
+  if (start) d.begin();
+  return d;
 }

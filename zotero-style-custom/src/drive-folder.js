@@ -1,5 +1,5 @@
 /* The folder that Google Drive's own app keeps on this computer, and the one in it that the plugin uses (the settings'
-   동기화: 구글 드라이브 폴더). The app carries the files between the computers. The plugin reads and writes them here, knows
+   동기화: 구글 드라이브 앱의 폴더). The app carries the files between the computers. The plugin reads and writes them here, knows
    no Google account and asks Google for nothing.
 
      Windows   a drive of the app's own (G: unless it was given another letter), or a copy in the reader's own folder
@@ -20,6 +20,7 @@
   const last = path => parts(path).filter(Boolean).pop() || '';
   const isWindowsPath = path => /^[A-Za-z]:[\\/]/.test(path) || /^\\\\[^\\]/.test(path);
   const isAbsolute = path => isWindowsPath(path) || String(path).startsWith('/');
+  const sizeText = bytes => bytes >= 2 ** 30 ? (bytes / 2 ** 30).toFixed(1) + ' GB' : Math.max(1, Math.round(bytes / 2 ** 20)) + ' MB';
   /* What of `path` comes after `folder`, its names joined with '/', '' for the folder itself, or null when it is not in
      there. Windows and macOS take capitals and small letters for the same. */
   function within(path, folder, {exact = false} = {}) {
@@ -97,7 +98,7 @@
     return {drive, home, check, inData, isFolder, list, within: (path, folder) => within(path, folder, {exact: exact()})};
   }
 
-  const api = Object.freeze({create, isDrive, isAbsolute, isWindowsPath, parts, last, within, NAMES, INNER});
+  const api = Object.freeze({create, isDrive, isAbsolute, isWindowsPath, parts, last, within, sizeText, NAMES, INNER});
   root.CustomStyleDriveFolder = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(globalThis);

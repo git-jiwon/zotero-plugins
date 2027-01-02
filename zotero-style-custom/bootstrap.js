@@ -14,7 +14,12 @@ var predecessor = null;
 // A script of the plugin, read into its own scope. In this form because Zotero 11 will stop reading a plugin's files the shorter way.
 const readScript = url => Services.scriptloader.loadSubScriptWithOptions(url, { target: globalThis, allowUnsafeURL: true });
 function install() {}
-function uninstall() {}
+// Taken off (and not put in again in another version), the plugin takes along what it keeps with Zotero's passwords: the login to
+// Google Drive (src/google-drive.js), which nobody else has a use for.
+async function uninstall(data, reason) {
+  if (reason !== 6 && reason !== 'ADDON_UNINSTALL') return;
+  try { await globalThis.CustomStyleGoogleDrive?.vault(Zotero).set(null); } catch (error) { Zotero.logError(error); }
+}
 async function startup(data) {
   const { id, version, rootURI } = data;
   const mine = starting = {}, over = () => starting !== mine;
@@ -49,7 +54,7 @@ async function startup(data) {
       }
     } catch (error) { chromeHandle = null; Zotero.debug("Zotelier: chrome address not registered: " + (error && error.message)); }
     let heldFrom = Date.now();
-    for (const name of ["settings-schema", "data", "journals", "citations", "citation-formats", "supplementary", "discover", "paper-signals", "attention", "legacy-reading", "journal-metrics", "i18n", "strings", "author-portrait", "attachment-kinds", "library-facts", "item-kinds", "patents", "journal-identity", "jcr-categories", "jcr-browser", "affiliations", "paper-graph", "reading-path", "failures", "web", "store", "brand-icons", "selfcheck", "selfcheck-reader", "workspace", "paper-chat", "paper-study", "paper-translate", "read-aloud", "reader-figures", "paper-structure", "figure-hover", "layout-translate", "cite-card", "dictionary", "infographic", "panel-text", "assist", "library", "reader-study", "reader-assist", "select-menu", "reader-tools", "workbench", "marquee", "item-cells", "reading", "record-merge", "drive-folder", "record-sync", "pdf-folder", "updater", "bridge-setup", "runtime"]) {
+    for (const name of ["settings-schema", "data", "journals", "citations", "citation-formats", "supplementary", "discover", "paper-signals", "attention", "legacy-reading", "journal-metrics", "i18n", "strings", "author-portrait", "attachment-kinds", "library-facts", "item-kinds", "patents", "journal-identity", "jcr-categories", "jcr-browser", "affiliations", "paper-graph", "reading-path", "failures", "web", "store", "brand-icons", "selfcheck", "selfcheck-reader", "workspace", "paper-chat", "paper-study", "paper-translate", "read-aloud", "reader-figures", "paper-structure", "figure-hover", "layout-translate", "cite-card", "dictionary", "infographic", "panel-text", "assist", "library", "reader-study", "reader-assist", "select-menu", "reader-tools", "workbench", "marquee", "item-cells", "reading", "record-merge", "drive-folder", "google-drive", "record-sync", "pdf-folder", "google-pdfs", "updater", "bridge-setup", "runtime"]) {
       readScript(rootURI + "src/" + name + ".js");
       if (Date.now() - heldFrom < 8) continue;
       await breathe();

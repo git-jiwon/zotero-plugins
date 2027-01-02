@@ -32,7 +32,7 @@ function library({catalog = TABLE, items = {}, extra = {}} = {}) {
   const prefs = new Map([['extensions.style-custom.language', 'ko-KR']]), refs = [];
   const Z = {
     locale: 'ko-KR', debug() {}, logError(error) { throw error; },
-    Libraries: {userLibraryID: 1, get: () => ({editable: true, libraryType: 'user'})},
+    Libraries: {userLibraryID: 1, get: () => ({editable: true, libraryType: 'user'}), getAll: () => [{libraryID: 1, libraryType: 'user'}]},
     ItemTreeManager: {registerColumn: options => options.dataKey, unregisterColumn() {}, refreshColumns() {}},
     PreferencePanes: {register: async () => 'pane', unregister() {}},
     Prefs: {get: name => prefs.get(name), set: (name, value) => prefs.set(name, value), registerObserver: () => 1, unregisterObserver() {}},
@@ -228,6 +228,17 @@ test('what OpenAlex answered about the journal stands before the table\'s mean, 
     assert.equal(answer(today, {missing: true})[0], '~6.0');
   }
   finally { await plugin.stop(); }
+});
+
+test('the means that the IF column has are given by journal, with the day they are from, and only where it has no impact factor', async () => {
+  const key = (name, issn = '') => require('../src/journal-metrics.js').cacheKey({name, issn});
+  const lib = library({extra: {journalMetrics: {[key('Journal of Answers')]: {v: 2, citedness: 3.25, recent: 90, type: 'journal', name: 'Journal of Answers', openAlexID: 'S9', checkedAt: '2026-12-16T01:02:03.000Z'}, [key('Journal of None')]: {v: 2, citedness: null, checkedAt: '2026-12-16T01:02:03.000Z'}}}});
+  const papers = [{publicationTitle: 'Journal of Both'}, {publicationTitle: 'Journal of the Mean'}, {publicationTitle: 'Journal of the Mean', title: 'Another paper of it'}, {publicationTitle: 'Journal of the Mean', ISSN: '2049-3630'}, {publicationTitle: 'Journal of Answers'}, {publicationTitle: 'Journal of None'}, {publicationTitle: 'Journal of Nobody'}, {title: 'No journal'}, {ISSN: '2049-3630'}].map((fields, i) => lib.add(i + 1, fields));
+  await lib.start(); let turns = 0;
+  const {means} = await lib.plugin.figuresShown({nameOf: item => item.key, turn: async () => { turns++; }});
+  assert.deepEqual(means, {[key('Journal of the Mean')]: [7.5, '2026-09-22'], 'issn:20493630': [7.5, '2026-09-22'], [key('Journal of Answers')]: [3.25, '2026-12-16']}); assert.equal(turns, papers.length);
+  // The figure is the one that the list has, for each of them.
+  for (const item of papers) { const {impactFactor, impactEstimate} = lib.plugin.state(item), mean = means[lib.plugin.journalTools2.cacheKey(lib.plugin.journalRecord(item))]; assert.equal(impactEstimate?.value, item === papers.at(-1) ? undefined : mean?.[0]); assert.ok(impactFactor == null || !mean); }
 });
 
 test('an estimate found by the name alone, for a paper with another ISSN, is said to be a namesake\'s', () => {

@@ -624,3 +624,108 @@ test('computers that had their history off one copy have it off the other, or of
     await settle(...Object.values(all)); for (const one of 'abcd') assert.equal(all[one].shown('PAPER001'), 120, one + ' after ' + order);
   }
 });
+
+/* What the list shows of each paper (c.show) has a file of its own. `pass` lets time go by, and the runs come that nobody asked
+   for; c.run() is one that the reader asks for. `sent`: what went up since the last time it was asked for. */
+const SHOWN = {c: 12, at: '2030-01-01', f: [56.1, 2024, ''], a: ['Kim', 'A Made-up University', 'KR', 0, 1]};
+async function showing(options = {}, server = dav()) {
+  const a = await computer(server, {library: PAPERS, timers: timers(server, () => a.sync.status().working), ...options}).start(), host = a.runtime.clock;
+  let from = server.asked.length;
+  return {server, a, pass: host.pass, own: () => RecordSync.headName(a.id), file: () => RecordSync.figuresName(a.id),
+    sent() { const list = server.since(from).filter(line => line.startsWith('PUT')).map(line => line.slice(4)); from = server.asked.length; return list; },
+    // Whether the computer's own file names the one that is there.
+    named: () => server.head(a.id).figures === server.figures(a.id).t && RM.hash(JSON.stringify({items: server.figures(a.id).items, journals: server.figures(a.id).journals})) === server.figures(a.id).t};
+}
+
+test('what the list shows of each paper has a file of its own, which is sent when it is another one, ten minutes apart or when the reader asks', async () => {
+  const {server, a, pass, own, file, sent, named} = await showing(), count = c => a.show('u-PAPER001', {...SHOWN, c}), there = () => server.figures(a.id).items['u-PAPER001'].c;
+  a.show('u-PAPER002', {c: null, at: '2029-12-30', f: null, a: null}); count(12); a.columns.means['name:made up notes'] = [2.5, '2029-12-30'];
+  await pass(30000);
+  assert.deepEqual(sent(), [own(), RecordSync.INDEX, file(), own()], 'it goes first, then what names it'); assert.ok(named());
+  const {t, at, ...rest} = server.figures(a.id);
+  assert.deepEqual(rest, {v: 1, id: a.id, items: {'u-PAPER001': SHOWN, 'u-PAPER002': {c: null, at: '2029-12-30', f: null, a: null}}, journals: {'name:made up notes': [2.5, '2029-12-30']}});
+  assert.deepEqual([at, Object.keys(rest.items)], [new Date(server.now - 5000).toISOString(), ['u-PAPER001', 'u-PAPER002']]);
+  await pass(60 * MINUTE); assert.deepEqual([sent(), a.looks], [[], 1], 'while nothing is written here nobody looks');
+  count(13); await pass(5 * MINUTE); assert.deepEqual([sent(), a.looks, there()], [[file(), own()], 2, 13]);
+  count(14); await pass(5 * MINUTE); assert.deepEqual([sent(), a.looks, there()], [[], 2, 13]); await pass(5 * MINUTE); assert.deepEqual([sent(), a.looks, there()], [[file(), own()], 3, 14]);
+  // Something else was written: it is looked at, and is the same.
+  a.changes++; await pass(10 * MINUTE); assert.deepEqual([sent(), a.looks], [[], 4]);
+  count(15); await a.run(); assert.deepEqual([sent(), a.looks, there()], [[file(), own()], 5, 15], 'at once, when the reader asks'); await a.run(); assert.deepEqual([sent(), a.looks], [[], 6]);
+  // After a start the file there is known for its own.
+  await a.restart(); await pass(60 * MINUTE); assert.deepEqual([sent(), a.looks, named()], [[], 7, true]);
+  // No other computer asks for it, and one whose list shows nothing has none.
+  const b = await computer(server, {library: PAPERS, first: 5000}).start(), before = server.asked.length; await b.run(); await b.run();
+  assert.ok(!server.since(before).some(line => line.includes('figures')) && !server.files.has(RecordSync.figuresName(b.id)) && server.head(b.id).figures === '');
+  sent(); a.columns.items = {}; a.changes++; await pass(10 * MINUTE); assert.deepEqual([sent(), server.figures(a.id).items, named()], [[file(), own()], {}, true], 'all papers were deleted');
+  a.settings.syncRecords = false; a.sync.apply(); count(16); const off = server.asked.length; await pass(DAY); assert.equal(server.asked.length, off);
+});
+
+test('a file of what the list shows that does not go, or is not there any more as it was sent, is sent again, and none is named that is not there', async () => {
+  const {server, a, pass, own, file, sent, named} = await showing(), count = c => a.show('u-PAPER001', {...SHOWN, c}), there = () => server.figures(a.id).items['u-PAPER001'].c, fail = how => { server.fail = how && ((method, name) => method === 'PUT' && name === file() ? how : undefined); };
+  fail(500); count(1); a.read('PAPER001', 0, 60); await a.ask('PDF00001', 'why?'); await pass(30000);
+  assert.deepEqual([server.head(a.id).figures, server.head(a.id).rows['u-PAPER001'].s, server.names().includes(RecordSync.paperName(a.id, 'u-PDF00001')), a.sync.status().left], ['', 60, true, 1], 'the rest went');
+  fail(null); await pass(5 * MINUTE); assert.ok(named()); assert.equal(there(), 1);
+  // Later on the one before stands until the new one is there.
+  fail(503); count(2); await pass(10 * MINUTE); assert.ok(named()); assert.equal(there(), 1); fail(null); await pass(5 * MINUTE); assert.ok(named()); assert.equal(there(), 2);
+  // Kept although it is said to have failed, and half of it kept although it is said to have gone.
+  fail('lost'); count(3); await pass(10 * MINUTE); assert.equal(there(), 3); fail(null); await pass(5 * MINUTE); assert.ok(named());
+  fail('cut'); count(4); await pass(10 * MINUTE); assert.throws(there); fail(null); sent(); await pass(60 * MINUTE); assert.deepEqual(sent(), []); await a.run(); assert.deepEqual([sent(), there(), named()], [[file()], 4, true], 'the reader has asked');
+  server.files.delete(file()); await a.run(); assert.deepEqual([sent(), there(), named()], [[file()], 4, true]);
+  server.fail = (method, name) => method === 'GET' && name === file() ? 500 : undefined; await a.run(); assert.deepEqual([sent(), a.sync.status().left], [[], 1]); server.fail = null;
+  // The server's folder is put back to an earlier day, or emptied.
+  const day = new Map(server.files); count(5); await pass(10 * MINUTE); assert.equal(there(), 5); server.files.clear(); for (const [name, kept] of day) server.files.set(name, kept); assert.equal(there(), 4);
+  await pass(5 * MINUTE); assert.ok(named()); assert.equal(there(), 5); server.clear(); await pass(5 * MINUTE); assert.ok(named()); assert.equal(there(), 5);
+  // What cannot be gone through stays as it was sent.
+  const {figuresShown} = a.runtime; a.runtime.figuresShown = async () => { throw new Error('made up'); }; sent(); count(6); await pass(10 * MINUTE); assert.deepEqual([sent(), there(), a.sync.status().left, a.sync.status().why], [[], 5, 0, '']); a.runtime.figuresShown = figuresShown; await pass(5 * MINUTE); assert.equal(there(), 6);
+  assert.ok(own() && !a.Z.logged.join('\n').includes('Made-up University'));
+});
+
+test('what the list shows goes last: without room or an answer for it, reading and AI records go and come as ever', async () => {
+  const {server, a, pass, own, file, sent} = await showing(), b = await computer(server, {library: PAPERS, first: 5000}).start(), {answer} = server, paper = pdf => RecordSync.paperName(a.id, 'u-' + pdf);
+  let c = 0;
+  const round = async pdf => { a.show('u-PAPER001', {...SHOWN, c: ++c}); a.read('PAPER001', 0, 60); await a.ask(pdf, 'mine of ' + pdf); await b.ask(pdf, 'theirs of ' + pdf); await b.run(); };
+  await round('PDF00001'); await a.run(); assert.deepEqual(sent().filter(name => name.includes(a.id)), [own(), paper('PDF00001'), own(), file(), own()]);
+  // No room is left but for what is small.
+  server.fail = (method, name) => method === 'PUT' && name === file() ? 507 : undefined; await round('PDF00002'); await pass(11 * MINUTE); await b.run();
+  for (const one of [a, b]) assert.deepEqual([(await one.questions('PDF00002')).sort(), one.shown('PAPER001')], [['mine of PDF00002', 'theirs of PDF00002'], 120]);
+  const {why, left, at} = a.sync.status(); assert.deepEqual([why, left, at > server.now - 6 * MINUTE], ['', 1, true]); server.fail = null; await pass(60 * MINUTE); assert.equal(a.sync.status().left, 0);
+  // While it is on its way, and no end of it in sight, all the rest is at both ends.
+  let then = null; server.answer = async (method, name, options) => { if (method === 'PUT' && name === file()) { then ||= [a.sync.complete('1-PDF00003'), (await a.questions('PDF00003')).sort(), server.head(a.id).ai['u-PDF00003'] === server.paper(a.id, 'u-PDF00003').t, server.head(a.id).rows['u-PAPER001'].s, a.sync.status().step]; server.pass(2 * MINUTE); throw new Error('timeout'); } return answer(method, name, options); };
+  await round('PDF00003'); await pass(15 * MINUTE); assert.deepEqual(then, [true, ['mine of PDF00003', 'theirs of PDF00003'], true, 180, null]); assert.deepEqual([a.sync.status().why, a.sync.status().left], ['', 1]);
+});
+
+test('a place that does not take the file of what the list shows is sent it less and less often, until it takes it, the reader asks, or there is another place', async () => {
+  const {server, a, pass, file, named} = await showing(), tries = () => server.asked.filter(one => one.method === 'PUT' && one.name === file()).length, at = async (...times) => { const list = []; for (const minutes of times) { await pass(minutes * MINUTE); list.push(tries()); } return list; }, refuse = () => { server.fail = (method, name) => method === 'PUT' && name === file() ? 413 : undefined; };
+  refuse(); a.show('u-PAPER001', SHOWN); await pass(30000); assert.deepEqual([tries(), a.sync.status().left], [1, 1]);
+  assert.deepEqual(await at(5, 5, 5, 15, 5, 35, 5, 75, 5), [2, 2, 3, 3, 4, 4, 5, 5, 6], 'after 5, 10, 20, 40 and 80 minutes'); assert.deepEqual([a.looks, a.sync.status().left, a.sync.status().why], [6, 1, ''], 'nor are the papers gone through in between');
+  assert.deepEqual([(await at(24 * 60 - 155))[0], (await at(3 * 24 * 60))[0]], [9, 12], 'nine times on the first day, and once a day in the end');
+  await a.run(); assert.equal(tries(), 13); assert.deepEqual(await at(5, 5, 5), [14, 14, 15], 'the reader has asked');
+  a.settings.syncRecords = false; a.sync.apply(); a.settings.syncRecords = true; a.sync.apply(); await pass(30000); assert.equal(tries(), 16, 'turned on again');
+  server.fail = null; await pass(5 * MINUTE); assert.deepEqual([tries(), named(), a.sync.status().left], [17, true, 0]); await pass(DAY); assert.equal(tries(), 17);
+  refuse(); a.show('u-PAPER001', {...SHOWN, c: 13}); assert.deepEqual(await at(5, 5, 5, 5), [18, 19, 19, 20], 'from five minutes on again');
+});
+
+test('of a library that Zotero has not read since its start there is what was sent of it before, and of one that is gone there is nothing', async () => {
+  const {server, a, pass, named} = await showing({library: [...PAPERS, {library: 77, key: 'GROUP001'}], groups: {77: 9}}), there = () => server.figures(a.id), only = (items, means, unread) => { Object.assign(a.columns, {items, means, unread}); a.changes++; };
+  only({}, {}, [1, 9]); await pass(60 * MINUTE); assert.ok(!server.files.has(RecordSync.figuresName(a.id)), 'nothing is known yet');
+  only({'u-PAPER001': SHOWN, 'u-PAPER002': {c: 1}, 'g77-GROUP001': {c: 7}}, {'name:one': [1, '2030-01-01'], 'name:two': [2, '2030-01-01']}, []); await pass(10 * MINUTE);
+  await a.restart(); only({'u-PAPER001': SHOWN}, {'name:one': [1.5, '2030-01-02']}, [9]); await pass(30000);
+  assert.deepEqual([there().items, there().journals, named()], [{'g77-GROUP001': {c: 7}, 'u-PAPER001': SHOWN}, {'name:one': [1.5, '2030-01-02'], 'name:two': [2, '2030-01-01']}, true]);
+  only({'u-PAPER001': SHOWN}, {'name:one': [1.5, '2030-01-02']}, []); a.Z.leave(77); await pass(10 * MINUTE); assert.deepEqual([there().items, there().journals], [{'u-PAPER001': SHOWN}, {'name:one': [1.5, '2030-01-02']}]);
+  // What was kept here of the file is gone: there is no more than what is read.
+  only({}, {}, [1]); a.io.files.delete('/data/style-custom-sync/' + RecordSync.figuresName(a.id)); await pass(10 * MINUTE); assert.deepEqual([there().items, named()], [{}, true]);
+});
+
+test('a copied data folder has a file of its own for what its list shows, and a name that is given up takes none along', async () => {
+  const {server, a, pass, named} = await showing(); a.show('u-PAPER001', SHOWN); await pass(30000); await a.stop();
+  const b = await showing({files: a.io.files}, server), on = async () => { for (let i = 0; i < 4; i++) { await b.pass(5 * MINUTE); await pass(5 * MINUTE); } }; await a.start();
+  // The lists of both show the same, and then the one shows something else. Until one of them has something to say they go by one name.
+  b.a.show('u-PAPER001', SHOWN); b.a.read('PAPER002', 0, 5); await on(); assert.notEqual(a.id, b.a.id); assert.ok(named() && b.named());
+  b.a.show('u-PAPER001', {...SHOWN, c: 99}); await on(); assert.deepEqual([server.figures(a.id).items['u-PAPER001'].c, server.figures(b.a.id).items['u-PAPER001'].c, named(), b.named()], [12, 99, true, true]);
+});
+
+test('of a computer\'s own file the tag of that one is read, and what is no tag is none', async () => {
+  const {server, a} = await showing(); await a.run();
+  const head = figures => RM.head({...server.head(a.id), figures}, a.id).figures;
+  assert.deepEqual(['1a2b', 'x'.repeat(50), undefined, null, 5, {}, ['1a2b']].map(head), ['1a2b', 'x'.repeat(40), '', '', '', '', '']);
+});

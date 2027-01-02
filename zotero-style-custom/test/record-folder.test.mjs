@@ -21,7 +21,7 @@ test('two computers with one folder have the same reading time and the same ques
   for (let i = 0; i < 3; i++) { await a.restart(); await b.restart(); await settle(a, b); }
   for (const c of [a, b]) assert.equal(c.shown('PAPER001'), 68, 'neither counts the other\'s twice');
   assert.deepEqual(server.names(), [RecordSync.headName(a.id), RecordSync.headName(b.id), RecordSync.paperName(a.id, 'u-PDF00001'), RecordSync.paperName(b.id, 'u-PDF00001')].sort(), 'each writes its own files, and there is no list two of them would write');
-  assert.ok([a, b].every(c => c.Z.logged.every(line => !line.startsWith('HTTP')) && c.sync.status().folder === true && c.sync.status().others.n === 1));
+  assert.ok([a, b].every(c => c.Z.logged.every(line => !line.startsWith('HTTP')) && c.sync.status().where === 'folder' && c.sync.status().others.n === 1));
 });
 
 test('a run in which nothing changed writes nothing into the folder and reads nothing out of it', async () => {
@@ -33,6 +33,14 @@ test('a run in which nothing changed writes nothing into the folder and reads no
   assert.equal(a.arrivals, arrivals);
   await a.restart(); const then = server.asked.length; await a.run();
   assert.ok(server.since(then).every(line => line.startsWith('GET')), server.since(then).join('\n'));
+});
+
+test('what the list shows of each paper has its file in the folder too, which is not taken for a computer\'s', async () => {
+  const {server, a, b} = await two(); a.show('u-PAPER001', {c: 12, at: '2030-01-01'}); await settle(a, b);
+  const file = RecordSync.figuresName(a.id); assert.ok(server.files.has(file) && server.head(a.id).figures === server.figures(a.id).t); assert.deepEqual([a, b].map(c => c.sync.status().others.n), [1, 1]);
+  // Its second copy, one that is cut off, and one that the app has taken away.
+  server.put(file.replace('.json', ' (1).json'), server.files.get(file).text); server.put(file, '{"v":1,'); await settle(a, b); assert.equal(server.head(a.id).figures, server.figures(a.id).t);
+  server.files.delete(file); await settle(a, b); assert.deepEqual([server.figures(a.id).items, a.sync.status().others.n], [{'u-PAPER001': {c: 12, at: '2030-01-01'}}, 1]);
 });
 
 test('while the folder is not there nothing is lost and it is asked for as often as before; it goes on once it is back', async () => {

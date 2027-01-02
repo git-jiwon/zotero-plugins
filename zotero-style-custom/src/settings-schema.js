@@ -672,18 +672,22 @@
       "label": "동기화할 곳",
       "type": "select",
       "default": "webdav",
-      "linked": ["driveFolder"],
+      "linked": ["driveFolder", "googleStatus", "googlePDFs"],
       "options": [
         {
           "value": "webdav",
           "label": "WebDAV 서버"
         },
         {
+          "value": "google",
+          "label": "구글 드라이브에 바로 연결"
+        },
+        {
           "value": "folder",
-          "label": "구글 드라이브 폴더"
+          "label": "구글 드라이브 앱의 폴더"
         }
       ],
-      "description": "컴퓨터끼리 기록을 주고받을 곳입니다. WebDAV는 Zotero의 파일 동기화에 넣어 둔 서버를 그대로 씁니다. 구글 드라이브는 이 컴퓨터에 설치한 구글 드라이브 앱의 폴더를 쓰며, 파일을 올리고 내려받는 일은 그 앱이 합니다. Zotelier는 구글 계정에 로그인하지 않습니다."
+      "description": "컴퓨터끼리 기록을 주고받을 곳입니다. WebDAV는 Zotero의 파일 동기화에 넣어 둔 서버를 그대로 씁니다. ‘구글 드라이브에 바로 연결’은 구글 앱 없이 내 구글 계정에 로그인해 쓰며, 처음 한 번 구글에 내 앱을 등록해야 합니다(고르면 아래에서 안내합니다). ‘구글 드라이브 앱의 폴더’는 이 컴퓨터에 설치한 앱이 맞추는 폴더를 쓰며, Zotelier는 구글 계정에 로그인하지 않습니다."
     },
     {
       "key": "webdavStatus",
@@ -706,6 +710,96 @@
       "when": { "syncPlace": ["webdav"] }
     },
     {
+      "key": "googleStatus",
+      "category": "sync",
+      "label": "구글 드라이브 연결",
+      "type": "note",
+      "default": "",
+      "live": true,
+      "linked": ["googlePDFs"],
+      "description": "Zotelier는 드라이브에서 자기가 만든 파일만 보고 고칠 수 있으며, ‘Zotelier’ 폴더에 둡니다. 다른 파일은 볼 수 없습니다.",
+      "when": { "syncPlace": ["google"] }
+    },
+    {
+      "key": "googleGuide",
+      "category": "sync",
+      "label": "처음 연결할 때",
+      "type": "note",
+      "default": "",
+      "saves": ["googleClientId", "googleClientSecret"],
+      "steps": [
+        {
+          "text": "구글의 앱 만들기 페이지에서 로그인하고, 종류를 ‘데스크톱 앱(Desktop app)’으로 골라 만드세요. 나온 Client ID와 Client Secret을 아래 두 칸에 붙여 넣습니다. Secret은 이때만 볼 수 있습니다.",
+          "buttons": [
+            {
+              "label": "앱 만들기 페이지 열기",
+              "action": "googleAppPage"
+            },
+            {
+              "label": "자세한 안내 보기",
+              "action": "googleHelpPage"
+            }
+          ]
+        },
+        {
+          "text": "같은 계정으로 Google Drive API 페이지를 열어 ‘사용(Enable)’을 누르세요.",
+          "buttons": [
+            {
+              "label": "API 페이지 열기",
+              "action": "googleAPIPage"
+            }
+          ]
+        },
+        {
+          "text": "아래의 ‘구글에 연결하기’를 누르고, 브라우저에서 같은 계정을 골라 허용하세요."
+        }
+      ],
+      "description": "처음 한 번만 하면 됩니다. 돈은 들지 않고, 다른 사람의 앱이나 서버를 거치지 않습니다. 다른 컴퓨터에서는 1·2단계를 건너뛰고 같은 Client ID와 Client Secret을 넣으세요.",
+      "when": { "syncPlace": ["google"], "googleStatus": ["off", "waits", "api"] }
+    },
+    {
+      "key": "googleClientId",
+      "keepOnReset": true,
+      "category": "sync",
+      "label": "Client ID",
+      "type": "text",
+      "default": "",
+      "description": "쓰는 컴퓨터마다 같은 ID를 넣어야 같은 파일을 봅니다.",
+      "when": { "syncPlace": ["google"] }
+    },
+    {
+      "key": "googleClientSecret",
+      "category": "sync",
+      "label": "Client Secret",
+      "type": "password",
+      "default": "",
+      "secret": true,
+      "description": "이 컴퓨터의 Zotero 설정에 저장하고, 구글에만 보냅니다.",
+      "when": { "syncPlace": ["google"] }
+    },
+    {
+      "key": "google-connect",
+      "category": "sync",
+      "label": "구글에 연결하기",
+      "type": "action",
+      "default": null,
+      "action": "googleConnect",
+      "opens": "browser",
+      "saves": ["googleClientId", "googleClientSecret"],
+      "description": "브라우저에 구글 로그인 화면이 열립니다. 위 두 칸에 넣은 값은 함께 저장합니다.",
+      "when": { "syncPlace": ["google"], "googleStatus": ["off", "waits"] }
+    },
+    {
+      "key": "google-disconnect",
+      "category": "sync",
+      "label": "이 컴퓨터의 연결 끊기",
+      "type": "action",
+      "default": null,
+      "action": "googleDisconnect",
+      "description": "이 컴퓨터에 저장한 로그인만 지웁니다. 드라이브의 파일과 다른 컴퓨터의 연결은 그대로입니다.",
+      "when": { "syncPlace": ["google"], "googleStatus": ["on", "api"] }
+    },
+    {
       "key": "driveFolder",
       "keepOnReset": true,
       "category": "sync",
@@ -723,7 +817,7 @@
       "label": "다른 컴퓨터와 기록 동기화",
       "type": "boolean",
       "default": false,
-      "description": "읽은 시간과 AI 기록(요약·대화·번역)을 위에서 고른 곳에 올려, 이 설정을 켠 다른 컴퓨터와 같게 맞춥니다. 쓰는 컴퓨터마다 켜세요. 읽은 쪽과 ‘읽는 중’ 표시, 설명·퀴즈·고정한 참고문헌, 리더의 노트 탭에 쓴 글도 함께 맞춥니다. 파일 이름은 모두 zotelier-로 시작하며, WebDAV에서는 그 서버의 zotero 폴더에 올라갑니다. 논문 본문, API 키, 설정은 올리지 않습니다. 다만 설명이나 번역을 받은 대목은 그 기록에 들어 있어 함께 올라갑니다. 끄면 주고받기를 멈추고 읽은 시간은 이 컴퓨터의 것만 보입니다. 이미 받은 AI 기록과 올린 파일은 그대로 남습니다. 기본은 꺼짐."
+      "description": "읽은 시간과 AI 기록(요약·대화·번역)을 위에서 고른 곳에 올려, 이 설정을 켠 다른 컴퓨터와 같게 맞춥니다. 쓰는 컴퓨터마다 켜세요. 읽은 쪽과 ‘읽는 중’ 표시, 설명·퀴즈·고정한 참고문헌, 리더의 노트 탭에 쓴 글도 함께 맞춥니다. 파일 이름은 모두 zotelier-로 시작하며, WebDAV에서는 그 서버의 zotero 폴더에 올라갑니다. 논문마다 IF·피인용·교신 저자(소속·나라 포함) 값도 파일 하나로 올라갑니다. 논문 본문, API 키, 설정은 올리지 않습니다. 다만 설명이나 번역을 받은 대목은 그 기록에 들어 있어 함께 올라갑니다. 끄면 주고받기를 멈추고 읽은 시간은 이 컴퓨터의 것만 보입니다. 이미 받은 AI 기록과 올린 파일은 그대로 남습니다. 기본은 꺼짐."
     },
     {
       "key": "syncStatus",
@@ -735,14 +829,47 @@
       "when": { "syncRecords": [true] }
     },
     {
+      "key": "googlePDFs",
+      "category": "sync",
+      "label": "PDF도 구글 드라이브에 두기",
+      "type": "select",
+      "notice": true,
+      "default": "off",
+      "options": [
+        {
+          "value": "off",
+          "label": "두지 않기"
+        },
+        {
+          "value": "all",
+          "label": "두고, 없는 PDF는 미리 받기"
+        },
+        {
+          "value": "open",
+          "label": "두고, 없는 PDF는 열 때 받기"
+        }
+      ],
+      "description": "이 컴퓨터의 PDF를 드라이브에도 올리고, 여기에 없는 PDF는 드라이브에서 받습니다. Zotero 안의 PDF는 옮기지 않고 경로도 바꾸지 않습니다. 쓰는 컴퓨터마다 켜세요. 처음에는 Zotero를 쓰는 동안 하나씩 모두 올리고, 그다음에는 새로 넣거나 바뀐 것만 올립니다. 내 라이브러리에서 Zotero가 보관하는 PDF만 올리며(연결된 파일은 올리지 않음), 드라이브의 공간을 PDF 크기만큼 씁니다. 문헌 목록은 Zotero 계정의 동기화로 맞추어야 합니다. Zotero에서 지운 PDF도 드라이브에는 남습니다. 휴대폰·웹의 Zotero에서는 드라이브의 PDF가 열리지 않습니다. 기본은 두지 않기.",
+      "when": { "syncPlace": ["google"] }
+    },
+    {
+      "key": "googlePDFStatus",
+      "category": "sync",
+      "label": "구글 드라이브의 PDF",
+      "type": "note",
+      "default": "",
+      "live": true,
+      "when": { "syncPlace": ["google"], "googlePDFs": ["all", "open"] }
+    },
+    {
       "key": "sync-now",
       "category": "sync",
       "label": "지금 동기화",
       "type": "action",
       "default": null,
       "action": "syncRecords",
-      "when": { "syncRecords": [true] },
-      "description": "기다리지 않고 바로 주고받습니다. 켜 두면 5분마다, 그리고 논문을 열거나 읽기를 멈춘 뒤에 저절로 동기화합니다."
+      "when": [{ "syncRecords": [true] }, { "syncPlace": ["google"], "googlePDFs": ["all", "open"] }],
+      "description": "기다리지 않고 바로 주고받습니다. 켜 두면 기록은 5분마다, 그리고 논문을 열거나 읽기를 멈춘 뒤에 저절로 동기화합니다."
     },
     {
       "key": "drivePDFs",

@@ -208,3 +208,13 @@ test('a saved file damaged by a power cut does not keep the plugin from starting
   assert.deepEqual(errors,[],what);
  }
 });
+
+test('taken off for good, the plugin takes its login to Google Drive along; another version, or Zotero closing, leaves it',async()=>{
+ const f=await boot(),all=[{origin:'chrome://style-custom',httpRealm:'Zotelier Google Drive',username:'made up',password:'{}'},{origin:'chrome://zotero',httpRealm:'Zotero Web API',username:'made up',password:'not ours'}];
+ f.context.Services.logins={searchLoginsAsync:async match=>all.filter(one=>one.origin===match.origin&&one.httpRealm===match.httpRealm),removeLoginAsync:async one=>{all.splice(all.indexOf(one),1);}};
+ const end=(name,reason)=>vm.runInContext(name+'({},'+JSON.stringify(reason)+')',f.context);
+ for(const reason of [2,4,7,8]){await end('uninstall',reason);assert.equal(all.length,2,'reason '+reason);}
+ await end('shutdown',6);await end('uninstall',6);assert.deepEqual(all.map(one=>one.password),['not ours']);assert.deepEqual(f.errors,[]);
+ // What cannot be taken away does not keep the plugin from going.
+ f.context.Services.logins.searchLoginsAsync=async()=>{throw new Error('locked');};await end('uninstall',6);assert.equal(f.errors.length,1);
+});

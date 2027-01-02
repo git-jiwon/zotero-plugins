@@ -815,3 +815,39 @@ test('a PDF that was open when it was moved is sent as one, with what is read in
   for (const c of [a, b]) { assert.deepEqual(c.runtime.pageProgress(c.item('PAPER001')).pages, {2: 65, 8: 2}); assert.equal(c.state('PAPER001').seconds, 67); }
   await over(a, b);
 });
+
+test('a PDF that was first read after it was moved, and then moved back: its pages are there on both computers, by a name both know', async () => {
+  const server = dav(), [a, b] = await two(server), pages = () => [a, b].map(c => c.runtime.pageProgress(c.item('PAPER001')).pages);
+  a.move('PDF00001', 'MOVED001'); await a.followed(); await zoteroSync(a, b); await b.followed();
+  await a.read('PAPER001', 3, 60); await b.read('PAPER001', 4, 20); await all(a, b);
+  assert.deepEqual(pages(), [{2: 60, 3: 20}, {2: 60, 3: 20}]);
+  a.move('MOVED001', 'BACK0001', {stored: true}); await a.followed(); await all(a, b);
+  const names = c => Object.keys(server.head(c.runtime.cache.sync.id).rows['u-PAPER001'].f);
+  assert.deepEqual(names(a), ['PDF00001'], 'the one that the attachment names, for nobody can tell whose the other was');
+  // The other computer's Zotero hears of it, and erases the linked one after that.
+  const back = b.move('MOVED001', 'BACK0001', {stored: true}); await b.followed(); await all(a, b); await all(a, b);
+  assert.deepEqual([names(b), pages()], [['PDF00001'], [{2: 60, 3: 20}, {2: 60, 3: 20}]]); assert.equal(b.runtime.pageProgress(b.item('PAPER001')).attachmentID, back.id);
+  assert.deepEqual([a, b].map(c => c.state('PAPER001').seconds), [80, 80]);
+  await over(a, b);
+});
+
+test('what the columns of the list show goes along as they show it, in a file of its own, and looking writes nothing of the papers', async () => {
+  const server = dav(), a = await computer(server), id = () => a.runtime.cache.sync.id, file = () => server.figures(id()), sent = () => server.asked.filter(one => one.method === 'PUT' && one.name === RecordSync.figuresName(id())).length;
+  const journal = async (key, fields) => { const item = a.item(key); for (const [name, value] of Object.entries(fields)) item.setField(name, value); await item.save(); a.runtime.bumpState(); };
+  await a.run(); assert.deepEqual(file().items, {'u-PAPER001': {f: null}, 'u-PAPER002': {f: null}, 'u-PAPER003': {f: null}}, 'no journal is named, and nobody was asked about the rest');
+  // One that OpenAlex has answered for, one with a figure that the reader typed in for this paper, one that was asked for in vain.
+  await journal('PAPER001', {publicationTitle: 'Made-up Letters of Nothing', ISSN: '1234-5679', DOI: '10.1000/one'}); await journal('PAPER002', {publicationTitle: 'Made-up Notes', extra: 'Impact Factor: 42\nCitations: 30 (OpenAlex, 2026-12-01)'}); await journal('PAPER003', {publicationTitle: 'Another Made-up Journal', DOI: '10.1000/three'});
+  const asked = (citedness, day) => ({v: 2, citedness, recent: 400, name: 'Made-up Letters of Nothing', issn: '12345679', openAlexID: 'S1', type: 'journal', checkedAt: day + 'T01:02:03.000Z'}), people = [{name: 'Minji Kim', institution: 'A Made-up University', country: 'KR', position: 'first'}, {name: 'Ada Lee', institution: 'Another Made-up University', country: 'GB', position: 'last', corresponding: true}];
+  a.runtime.cache.journalMetrics = {'issn:12345679': asked(17.1875, '2026-12-16'), 'name:another made up journal': {v: 2, citedness: null, checkedAt: '2026-12-16T00:00:00.000Z'}, 'name:made up notes': {...asked(2, '2026-12-16'), openAlexID: 'S3', name: 'Made-up Notes'}};
+  a.runtime.cache.works = {'1:PAPER001': {v: 2, doi: '10.1000/one', citations: 124, people, checkedAt: '2026-12-30T01:02:03.000Z'}, '1:PAPER003': {doi: '10.1000/three', missing: true, checkedAt: '2026-12-29T01:02:03.000Z'}};
+  a.runtime.cache.items = {}; await a.run(); assert.deepEqual(a.runtime.cache.items, {});
+  const LEE = ['Ada Lee', 'Another Made-up University', 'GB', 0, 1];
+  assert.deepEqual([file().items, file().journals], [{'u-PAPER001': {c: 124, at: '2026-12-30', f: [17.1875, null, '~'], a: LEE}, 'u-PAPER002': {c: 30, at: '2026-12-01', f: [42, null, '']}, 'u-PAPER003': {c: null, at: '2026-12-29', f: null, a: null}}, {'issn:12345679': [17.1875, '2026-12-16'], 'name:made up notes': [2, '2026-12-16']}]);
+  const columns = key => ['if', 'citations'].map(column => a.runtime.displayValue(column, a.item(key))).concat(a.runtime.value('correspondingAuthor', a.item(key))); assert.deepEqual(['PAPER001', 'PAPER002', 'PAPER003'].map(columns), [['17.1875', '124', 'Ada Lee'], ['42', '30', ''], ['', '', '']]);
+  // Nothing new, nothing sent, and after a start the file on the server is known for its own. Asked again, the later answer goes up.
+  const n = sent(); await a.run(); await a.stop(); await a.start(); await a.run(); assert.equal(sent(), n); assert.equal(server.head(id()).figures, file().t);
+  a.runtime.cache.journalMetrics['issn:12345679'] = asked(15.625, '2027-01-01'); await a.run(); assert.deepEqual([file().items['u-PAPER001'].f, file().journals['issn:12345679'], sent()], [[15.625, null, '~'], [15.625, '2027-01-01'], n + 1]);
+  // A paper in the bin is not in the list, nor in the file.
+  a.item('PAPER003').deleted = true; await a.run(); assert.deepEqual(Object.keys(file().items), ['u-PAPER001', 'u-PAPER002']);
+  await over(a);
+});

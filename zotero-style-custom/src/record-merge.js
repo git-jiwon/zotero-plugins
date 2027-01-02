@@ -308,7 +308,9 @@
     if (!Number.isFinite(value.born) || !starts.length) return null;
     const tags = (map, name) => Object.fromEntries(Object.entries(isObject(map) ? map : {}).filter(([key, tag]) => name.test(key) && typeof tag === 'string' && tag).map(([key, tag]) => [key, tag.slice(0, 40)]));
     return {v: VERSION, id, born: value.born, n: whole(value.n, 0, Infinity) ? value.n : 0, starts, at: time(value.at) ? value.at : '',
-      compared: Object.fromEntries(Object.entries(tags(value.compared, COMPUTER)).filter(([, mark]) => COMPUTER.test(mark))), rows: makeRows(value.rows), ai: tags(value.ai, REF), lacks: tags(value.lacks, /^[\w.-]{1,80}$/)};
+      compared: Object.fromEntries(Object.entries(tags(value.compared, COMPUTER)).filter(([, mark]) => COMPUTER.test(mark))), rows: makeRows(value.rows), ai: tags(value.ai, REF), lacks: tags(value.lacks, /^[\w.-]{1,80}$/),
+      // The tag of the file with what its list shows (record-sync.js), '' where there is none.
+      figures: typeof value.figures === 'string' ? value.figures.slice(0, 40) : ''};
   }
 
   /* ---- AI records ----------------------------------------------------------

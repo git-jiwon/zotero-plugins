@@ -8,7 +8,7 @@ import Settings from '../src/settings.js';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 async function mountPreview(document,api,schema){
  const values=Object.fromEntries(schema.schema.settings.filter(row=>row.type!=='action').map(row=>[row.key,row.default]));
- const runtime={settingsSchema:schema.schema,getSetting:key=>values[key],setSetting:async(key,value)=>{schema.validate(key,value);values[key]=value;return value;},resetSettings:async category=>{for(const row of schema.schema.settings)if(row.category===category&&!row.secret&&row.type!=='action')values[row.key]=row.default;},runSettingAction:async()=>{throw new Error('설정 화면 미리보기입니다. 실제 Zotero 작업은 실행하지 않습니다.');},getSettingsStatus:()=>({version:'미리보기',recordReading:values.recordReading,selectedTitle:'예시 문헌',readSeconds:0,citationStatus:'실제 연결 없음',storagePath:'예시 · 실제 파일에 저장하지 않음'})};
+ const runtime={settingsSchema:schema.schema,getSetting:key=>values[key],setSetting:async(key,value)=>{schema.validate(key,value);values[key]=value;return value;},resetSettings:async category=>{for(const row of schema.schema.settings)if(row.category===category&&!row.secret&&row.type!=='action')values[row.key]=row.default;},runSettingAction:async()=>{throw new Error('설정 화면 미리보기입니다. 실제 Zotero 작업은 실행하지 않습니다.');},settingWord:key=>key==='googleStatus'?'off':'',getSettingsStatus:()=>({version:'미리보기',recordReading:values.recordReading,selectedTitle:'예시 문헌',readSeconds:0,citationStatus:'실제 연결 없음',storagePath:'예시 · 실제 파일에 저장하지 않음'})};
  const pane=api.mount({document,runtime});await pane.ready;return pane;
 }
 const {document,window}=parseHTML('<html><body><div id="style-custom-settings-root"></div></body></html>');

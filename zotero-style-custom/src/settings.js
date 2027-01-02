@@ -26,7 +26,9 @@
      the bridge). It follows the value on screen, so the rows change the moment the choice does. */
   const clauses=spec=>!spec.when?[]:Array.isArray(spec.when)?spec.when:[spec.when];
   const controls=new Set(schema.settings.flatMap(spec=>clauses(spec).flatMap(clause=>Object.keys(clause))));
-  const onScreen=key=>{const state=states.get(key);return !state?undefined:state.spec.type==='boolean'?state.input.checked:state.input.value;};
+  // A line that says how something stands has a word of its own for this (the runtime's settingWord), whatever the line says.
+  const word=key=>{try{return String(runtime.settingWord?.(key)||'');}catch(_){return '';}};
+  const onScreen=key=>{const state=states.get(key);return !state?undefined:state.spec.type==='note'?word(key):state.spec.type==='boolean'?state.input.checked:state.input.value;};
   const applies=spec=>!spec.when||clauses(spec).some(clause=>Object.entries(clause).every(([key,values])=>(Array.isArray(values)?values:[values]).map(String).includes(String(onScreen(key)))));
   const TEXT_ATTRS=new Set(['aria-label','placeholder','title']);
   // The lists of the pane's selects are drawn in the pane: select-menu.js says why. Without it a select opens its own.
@@ -230,11 +232,24 @@
     if(state.spec.key==='language')state.feedback.textContent+=' '+t('문헌 목록의 열 이름은 Zotero를 다시 시작하면 바뀝니다.')+' '+t('이 설정창은 다시 열면 새 언어로 보입니다.');
     // A value that sets another (AI 서버 writes the server address) has that row read again, draft kept.
     for(const key of state.spec.linked||[]){const other=states.get(key);if(other&&!other.pending){void hydrate(other);void refreshOptions(other);void refreshNotice(other);}}
-    if(state.spec.folder)void refreshNotice(state);
+    if(state.notice)void refreshNotice(state);
     // The row is free again the moment the value is saved; the lines above it follow.
     void refreshStatus();
    }catch(error){if(!destroyed){state.error=true;state.dirty=true;state.feedback.textContent=t('적용하지 못했습니다: {0}').replace('{0}',t(String(error.message||error)));}}
    finally{state.pending=false;if(!destroyed)sync(state);}
+  }
+  // What was typed and not applied yet in the rows a button is about (spec.saves) is applied with it: all at once, so that none of it is left over when the window is closed meanwhile.
+  async function applyDrafts(spec){
+   const drafts=(spec.saves||[]).map(key=>states.get(key)).filter(other=>other?.dirty);await Promise.all(drafts.map(save));
+   const wrong=drafts.find(other=>other.error);if(wrong)throw new Error(wrong.feedback.textContent);
+  }
+  // A button of a step (spec.steps): what it opens is in the browser, so nothing is said here unless it could not be opened.
+  async function openPage(state,action){
+   if(state.pending||destroyed)return;
+   state.pending=true;state.error=false;let line='';
+   try{await applyDrafts(state.spec);await runtime.runSettingAction(action);}catch(error){state.error=true;line=t('실행하지 못했습니다: ')+t(String(error.message||error));}
+   state.pending=false;
+   if(!destroyed){state.feedback.textContent=line;sync(state);}
   }
   async function reset(category){
    const section=categories.get(category);if(section.pending||destroyed)return;
@@ -260,7 +275,7 @@
   }
   function filter(){
    const query=search.value.trim().toLocaleLowerCase();let count=0;
-   for(const [id,section]of sections){let visible=0;for(const state of states.values())if(state.spec.category===id){const hay=[state.spec.label,descriptionOf(state.spec),state.spec.help,categories.get(id).label,...(state.spec.options||[]).map(option=>option.label)].map(t).concat((state.extra||[]).map(option=>option.label)).join(' ').toLocaleLowerCase();const matches=shown(state.spec)&&applies(state.spec)&&(!query||hay.includes(query));state.row.hidden=!matches;if(matches)visible++;}section.hidden=query?!visible:id!==active;if(!section.hidden)count+=visible;}
+   for(const [id,section]of sections){let visible=0;for(const state of states.values())if(state.spec.category===id){const hay=[state.spec.label,descriptionOf(state.spec),state.spec.help,categories.get(id).label,...(state.spec.options||[]).map(option=>option.label),...(state.spec.steps||[]).map(step=>step.text)].map(t).concat((state.extra||[]).map(option=>option.label)).join(' ').toLocaleLowerCase();const matches=shown(state.spec)&&applies(state.spec)&&(!query||hay.includes(query));state.row.hidden=!matches;if(matches)visible++;}section.hidden=query?!visible:id!==active;if(!section.hidden)count+=visible;}
    for(const [id,category]of categories){category.button.setAttribute('aria-current',!query&&id===active?'page':'false');category.button.classList.toggle('active',!query&&id===active);}
    empty.hidden=count>0;resultCount.textContent=query?t(`${count}개 설정 검색됨`):'';
    for(const state of states.values())if(state.more){const open=!!query||state.more.toggle.getAttribute('aria-expanded')==='true';state.more.span.hidden=!open;state.more.toggle.hidden=!!query;}
@@ -283,6 +298,17 @@
     /* Read-only: what the runtime found, not a value anybody sets. It still
        loads through hydrate, so it is current every time the pane opens. */
     state.input=node('output',null,line,{id,class:'scs-note'});
+    // What to do one after the other (spec.steps), each step with the buttons that open its pages in the browser.
+    if(spec.steps){
+     line.hidden=true;
+     const list=node('ol',null,row,{class:'scs-steps'});
+     for(const step of spec.steps){
+      const item=node('li',null,list);node('span',step.text,item);
+      if(!step.buttons)continue;
+      const buttons=node('div',null,item,{class:'scs-step-buttons'});
+      for(const {label,action}of step.buttons)node('button',label,buttons,{type:'button','data-opens':'browser'}).addEventListener('click',()=>openPage(state,action));
+     }
+    }
    }else if(spec.type==='action'){
     state.input=node('button',spec.label,line,{type:'button',id});label.hidden=true;
     /* A button that opens something outside the panel says so, so the running
@@ -291,7 +317,7 @@
     state.input.addEventListener('click',async()=>{if(state.pending||destroyed)return;state.pending=true;state.error=false;state.feedback.textContent=t('실행하는 중…');sync(state);
      // A long action (the AI bridge installer) rewrites this line step by step; its answer replaces it at the end.
      const progress=text=>{if(!destroyed&&state.pending&&text)state.feedback.textContent=String(text);};
-     try{const answer=await runtime.runSettingAction(spec.action,{progress});if(!destroyed){state.feedback.textContent=typeof answer==='string'&&answer?answer:t('실행했습니다.');await refreshStatus();refreshNotes();}}catch(error){if(!destroyed){state.error=true;state.feedback.textContent=t('실행하지 못했습니다: ')+t(String(error.message||error));refreshNotes();}}finally{state.pending=false;if(!destroyed)sync(state);}});
+     try{if(spec.saves)await applyDrafts(spec);const answer=await runtime.runSettingAction(spec.action,{progress});if(!destroyed){followWords();state.feedback.textContent=typeof answer==='string'&&answer?answer:t('실행했습니다.');await refreshStatus();refreshNotes();}}catch(error){if(!destroyed){state.error=true;state.feedback.textContent=t('실행하지 못했습니다: ')+t(String(error.message||error));refreshNotes();}}finally{state.pending=false;if(!destroyed)sync(state);}});
    }else{
     if(spec.type==='select'){state.input=node('select',null,line,{id});for(const option of spec.options||[]){const entry=node('option',null,state.input,{value:option.value});/* a language is named in its own language, whatever the interface speaks */entry.textContent=spec.literal?option.label:t(option.label);}}
     // A checklist is a group of boxes, named by the row's label: it is saved the moment a box changes, as a select is.
@@ -364,6 +390,17 @@
   // A line about what is going on now (spec.live) is read again with it, while it is there to be seen.
   function refreshLive(){
    for(const state of states.values())if(state.spec.live&&applies(state.spec))Promise.resolve().then(()=>runtime.getSetting(state.spec.key)).then(text=>{if(!destroyed)put(state.input,String(text??''));},()=>{});
+   followWords();
+  }
+  /* With the word of such a line the rows change that it decides about, and what the rows it names (spec.linked) say. What was
+     said under their buttons before (구글에 연결하기: 브라우저에서 구글 로그인을 마치세요) is over then. */
+  function followWords(){
+   for(const key of controls){
+    const state=states.get(key);if(state?.spec.type!=='note'||state.word===word(key))continue;
+    state.word=word(key);filter();
+    for(const other of state.spec.linked||[])void refreshNotice(states.get(other));
+    for(const other of states.values())if(other.spec.type==='action'&&!other.pending&&[].concat(other.spec.when||[]).some(one=>key in one)){other.error=false;other.feedback.textContent='';sync(other);}
+   }
   }
   search.addEventListener('input',filter);clearSearch.addEventListener('click',()=>{search.value='';filter();search.focus();});
   {

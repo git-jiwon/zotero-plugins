@@ -78,6 +78,12 @@
 #style-custom-settings-root .scs-setting[data-type=boolean] .scs-help,#style-custom-settings-root .scs-setting[data-type=boolean] .scs-feedback{grid-column:1}
 #style-custom-settings-root .scs-unit{align-self:center;color:GrayText;font-size:12px}
 #style-custom-settings-root .scs-note{flex:1;min-width:0;overflow-wrap:anywhere;font-size:12px}
+/* What to do one after the other, each step with its buttons under it. */
+#style-custom-settings-root .scs-steps{margin:2px 0 8px;padding:0;list-style:none;counter-reset:step;display:grid;gap:10px;font-size:12.5px;line-height:1.55}
+#style-custom-settings-root .scs-steps li{counter-increment:step;display:grid;grid-template-columns:20px minmax(0,1fr);column-gap:9px;align-items:start}
+#style-custom-settings-root .scs-steps li::before{content:counter(step);display:grid;place-items:center;width:20px;height:20px;border-radius:10px;font-size:11px;font-weight:600;color:CanvasText;background:color-mix(in srgb,CanvasText 9%,transparent)}
+#style-custom-settings-root .scs-steps span{min-width:0;overflow-wrap:anywhere}
+#style-custom-settings-root .scs-step-buttons{grid-column:2;display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 /* What to do now, under a row (a newer AI bridge): a soft box like 먼저 할 것's, in the text colour. */
 #style-custom-settings-root .scs-notice{margin:8px 0 2px;padding:6px 10px;font-size:12px;color:CanvasText;border:1px solid color-mix(in srgb,GrayText 30%,transparent);border-radius:8px;background:color-mix(in srgb,SelectedItem 8%,transparent)}
 

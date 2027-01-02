@@ -5,12 +5,13 @@ import Runtime from '../src/runtime.js';
 import Model from '../src/data.js';
 import Settings from '../src/settings.js';
 import {files,joiner} from './pdf-library.mjs';
+import {google,reader,request,CLIENT,SECRET,WHO} from './google-server.mjs';
 const settle=async()=>{for(let n=0;n<8;n++)await new Promise(resolve=>setImmediate(resolve));};
-function fixture(){
+function fixture(Made=Runtime){
  const prefs=new Map([['extensions.style-custom.language','ko-KR']]),columns=new Map(),items=new Map(),clockOptions=[],errors=[];
  const Z={locale:'ko-KR',Prefs:{get:key=>prefs.get(key),set:(key,value)=>prefs.set(key,value),registerObserver:()=>1,unregisterObserver(){}},Libraries:{userLibraryID:1,get:()=>({editable:true,libraryType:'user'})},Items:{get:id=>items.get(id),getAsync:async id=>items.get(id)},Reader:{_readers:[]},ItemTreeManager:{registerColumn:option=>{columns.set(option.dataKey,option);return option.dataKey;},unregisterColumn:key=>columns.delete(key)},PreferencePanes:{register:async option=>{Z.pane=option;return 'settings';},unregister(){}},DataDirectory:{dir:'/fixture'},getMainWindow:()=>null,logError:error=>errors.push(error),debug(){}};
  const storage={read:async()=>({schema:1,items:{}}),write:async()=>{}};
- const runtime=new Runtime({Zotero:Z,model:Model,marquee:{attach:()=>()=>{}},reading:{attach:(_win,options)=>{clockOptions.push(options);return ()=>{};}},storage});
+ const runtime=new Made({Zotero:Z,model:Model,marquee:{attach:()=>()=>{}},reading:{attach:(_win,options)=>{clockOptions.push(options);return ()=>{};}},storage});
  const paper={id:1,key:'PAPER',libraryID:1,getField:key=>({title:'Selected paper',dateAdded:'2020-01-01',dateModified:'2020-01-02'})[key]||'',getTags:()=>[],getCreators:()=>[],isRegularItem:()=>true,isEditable:()=>true,hasChanged:()=>false};items.set(1,paper);
  return {runtime,Z,prefs,columns,items,paper,storage,clockOptions,errors,start:()=>runtime.start({id:'zotelier@git-jiwon.github.io',version:'0.8.0',rootURI:'file:///plugin/'})};
 }
@@ -353,6 +354,63 @@ test('the exchange is told of another place, another folder and the switch, and 
  for(const [key,value]of [['syncPlace','folder'],['driveFolder','C:\\Users\\reader\\OneDrive\\PDF'],['syncRecords',true],['syncRecords',false]]){const before=told;await f.runtime.setSetting(key,value);assert.equal(told,before+1,key);}
  const before=told;await f.runtime.setSetting('setupTips',false);await f.runtime.setSetting('panelFontSize',16);assert.equal(told,before);
  await f.runtime.setSetting('syncPlace','webdav');await assert.rejects(f.runtime.setSetting('drivePDFs',true));assert.equal(f.runtime.getSetting('drivePDFs'),false);await f.runtime.stop();
+});
+/* A reader with a Google account (google-server.mjs). What looks for the login that was kept is counted in `looked`. */
+async function withGoogle({start=true}={}){
+ const g=google(),account=reader(g);let looked=0;
+ const f=fixture(class extends Runtime{get vault(){return {get:()=>{looked++;return account.vault.get();},set:account.vault.set};}get listen(){return account.listen;}}),io=files(()=>g.now);
+ Object.assign(f.Z,{DataDirectory:{dir:'/home/reader/Zotero'},HTTP:{BrowserOfflineException:class extends Error{}},launchURL:address=>account.opened.push(address),logError:error=>f.errors.push(error)});f.Z.HTTP.request=request(g,f.Z);
+ io.folder('/home/reader/Zotero');Object.assign(f.runtime,{io,paths:{join:joiner(false),homeDir:'/home/reader'}});if(start)await f.start();
+ return {...f,g,account,io,looks:()=>looked,enter:async()=>{await f.runtime.setSetting('syncPlace','google');await f.runtime.setSetting('googleClientId',' '+CLIENT+'\n');await f.runtime.setSetting('googleClientSecret',SECRET);}};
+}
+test('Google is asked nothing, and no login is looked for, while another place is chosen',async()=>{
+ const f=await withGoogle();await f.runtime.setSetting('syncRecords',true);f.account.kept=f.g.grant();
+ assert.equal(await f.runtime.getSetting('googleStatus'),'');assert.equal(await f.runtime.settingNotice('googlePDFs'),'');assert.equal(f.runtime.settingWord('googleStatus'),'off');assert.equal(f.runtime.settingWord('syncStatus'),'');
+ f.runtime.googleChanged();await settle();assert.deepEqual([f.looks(),f.g.asked.length,f.account.doors.length],[0,0,0]);await f.runtime.stop();assert.deepEqual([f.looks(),f.g.asked.length],[0,0]);assert.deepEqual(f.errors,[]);
+});
+test('from the settings to a signed-in Drive and back: the two fields, the pages of the guide, the browser, and what the rows go by',async()=>{
+ const f=await withGoogle(),act=action=>f.runtime.runSettingAction(action);await f.enter();assert.equal(f.runtime.getSetting('googleClientId'),CLIENT,'as it is, without what was copied with it');
+ assert.equal(await f.runtime.getSetting('googleStatus'),'연결되어 있지 않습니다.');assert.equal(f.runtime.getSetting('googleGuide'),'');
+ for(const [action,page]of [['googleAppPage',/^https:\/\/console\.cloud\.google\.com\/auth\/overview\/personal/],['googleAPIPage',/drive\.googleapis\.com\?project=123456789012$/],['googleHelpPage',/^https:\/\/github\.com\/git-jiwon\/zotero-plugins\/.*google-drive\.md#%ED/]]){await act(action);assert.match(f.account.opened.pop(),page);}
+ const ran=[],{recordSync,googlePDFs}=f.runtime;f.runtime.recordSync={...recordSync,run:async()=>{ran.push('records');return true;}};f.runtime.googlePDFs={...googlePDFs,apply:async()=>{ran.push('pdfs');}};
+ assert.match(await act('googleConnect'),/브라우저에서/);assert.equal(f.runtime.settingWord('googleStatus'),'waits');assert.match((await f.account.browse()).html,/연결했습니다/);await settle();
+ assert.equal(f.runtime.settingWord('googleStatus'),'on');assert.match(await f.runtime.getSetting('googleStatus'),new RegExp('^연결됨: '+WHO));assert.ok(ran.includes('records')&&ran.includes('pdfs'),'what has waited for it goes on');
+ // 기본값 복원 keeps what was typed and who is signed in.
+ await f.runtime.setSetting('googlePDFs','open');await f.runtime.resetSettings('sync');assert.deepEqual(['syncPlace','googlePDFs','googleClientId','googleClientSecret'].map(key=>f.runtime.getSetting(key)),['webdav','off',CLIENT,SECRET]);assert.ok(f.account.kept);assert.equal(await f.runtime.getSetting('googleStatus'),'');
+ await f.runtime.setSetting('syncPlace','google');assert.match(await f.runtime.getSetting('googleStatus'),/^연결됨/);assert.match(await act('googleDisconnect'),/연결을 끊었습니다/);assert.equal(f.runtime.settingWord('googleStatus'),'off');assert.equal(f.account.kept,null);
+ await f.runtime.stop();assert.deepEqual(f.errors,[]);
+});
+test('each part is told of the settings that concern it, and of no others',async()=>{
+ const f=await withDrive(),told=[];
+ f.runtime.google={...f.runtime.google,apply:()=>told.push('google')};f.runtime.recordSync={...f.runtime.recordSync,apply:()=>told.push('records')};f.runtime.googlePDFs={...f.runtime.googlePDFs,apply:async()=>{told.push('pdfs');}};
+ for(const [key,value,who]of [['syncPlace','google','google records pdfs'],['googleClientId','made-up','google records pdfs'],['googleClientSecret','made-up','google records pdfs'],['googlePDFs','all','pdfs'],['syncRecords',true,'records'],['driveFolder','C:\\Users\\reader\\OneDrive\\PDF','records'],['panelFontSize',16,''],['setupTips',false,'']]){await f.runtime.setSetting(key,value);assert.equal(told.splice(0).join(' '),who,key);}
+ await assert.rejects(f.runtime.setSetting('googlePDFs','sometimes'));await f.runtime.stop();
+});
+test('지금 동기화 is for the records and for the PDFs in the Drive, or for the one of them that is on',async()=>{
+ const f=await withGoogle(),ran=[],act=()=>f.runtime.runSettingAction('syncRecords');let why='',on=false,wrong=false;
+ f.runtime.recordSync={...f.runtime.recordSync,status:()=>({on,where:'google',working:false,why,code:0,at:why?0:1,left:0,others:{n:0,at:''}}),run:async()=>{ran.push('records');return !why;}};f.runtime.googlePDFs={...f.runtime.googlePDFs,run:async()=>{ran.push('pdfs');},summary:()=>'how the PDFs stand',wrong:()=>wrong};
+ await f.runtime.setSetting('googlePDFs','all');await assert.rejects(act(),/먼저 켜세요/,'the PDFs are for Google alone');await f.runtime.setSetting('syncPlace','google');
+ assert.equal(await act(),'how the PDFs stand');assert.deepEqual(ran.splice(0),['pdfs']);
+ wrong=true;await assert.rejects(act(),/how the PDFs stand/,'what did not go is no success');ran.length=0;
+ on=true;assert.match(await act(),/^마지막 동기화/);assert.deepEqual(ran.splice(0).sort(),['pdfs','records']);why='full';await assert.rejects(act(),/구글 드라이브에 남은 공간이 없습니다/);
+ await f.runtime.setSetting('googlePDFs','off');why='';ran.length=0;await act();assert.deepEqual(ran,['records']);await f.runtime.stop();
+});
+test('what keeps the records from going through Google is said in its own words, and how the other computers join',async()=>{
+ const f=await withGoogle();let status={};f.runtime.recordSync={...f.runtime.recordSync,status:()=>({on:true,where:'google',working:false,why:'',code:0,at:0,left:0,others:{n:0,at:''},...status})};
+ for(const [more,says]of [[{why:'google'},/위의 ‘구글 드라이브 연결’을 확인하세요/],[{why:'full'},/^구글 드라이브에 남은 공간/],[{why:'server',code:503},/^구글 드라이브가 요청을 받지 않았습니다\(HTTP 503\)/],[{why:'server'},/^구글 드라이브가 답하지 않았습니다/],[{why:'offline'},/^인터넷에/],[{why:'disk'},/^이 컴퓨터에 파일을/],[{why:'error'},/^동기화하는 중에 오류/],[{at:1},/같은 Client ID로 연결하고/]]){
+  status=more;const line=f.runtime.getSetting('syncStatus');assert.match(line,says);assert.doesNotMatch(line,/WebDAV|드라이브 폴더|\{0\}/);
+  await f.runtime.setSetting('language','en-US');assert.doesNotMatch(f.runtime.getSetting('syncStatus'),/[가-힣]|WebDAV/);await f.runtime.setSetting('language','ko-KR');
+ }
+ await f.runtime.stop();
+});
+test('the PDFs in the Drive begin and end with the plugin and its windows, hear of what is added, and count as files that can be opened',async()=>{
+ const f=await withGoogle({start:false}),told=[],note=name=>(...rest)=>{told.push([name,...rest]);return undefined;};let observer=null;f.Z.Notifier={registerObserver:(one,types)=>{assert.ok(types.includes('file'));observer=one;return 1;},unregisterObserver(){}};
+ f.runtime.googlePDFs={...f.runtime.googlePDFs,start:note('start'),stop:note('stop'),detach:note('detach'),arrived:note('arrived'),opened:note('opened'),has:item=>item.key==='THERE'};f.runtime.google={...f.runtime.google,stop:note('google stop')};await f.start();assert.deepEqual(told.splice(0),[['start']]);
+ observer.notify('add','item',[7],{});assert.deepEqual(told.splice(0),[['arrived',[7]]]);observer.notify('modify','item',[7],{});assert.deepEqual(told.splice(0),[]);
+ // What Zotero has opened may be changed by the program it is open in, and what its own sync has brought is new here.
+ observer.notify('open','file',[7],{});observer.notify('download','file',[8],{});observer.notify('close','file',[7],{});assert.deepEqual(told.splice(0),[['opened',[7]],['arrived',[8]]]);
+ const stored=key=>({key,libraryID:1,isStoredFileAttachment:()=>true});assert.deepEqual([f.runtime.awaitsDownload(stored('THERE')),f.runtime.awaitsDownload(stored('NOT')),f.runtime.awaitsDownload({...stored('THERE'),isStoredFileAttachment:()=>false})],[true,false,false]);
+ const {window}=parseHTML('<html><body></body></html>');f.runtime.windows.set(window,{});await f.runtime.stop();assert.deepEqual(told.map(([name])=>name),['detach','google stop','stop'],'nothing is asked of Google while the rest ends');assert.equal(told[0][1]===window,true);
 });
 test('a settings window that is closed meanwhile does not end what its button began',async()=>{
  const f=await withDrive(),said=[],work=async({progress})=>{progress('1/2');await Promise.resolve();progress('2/2');return 'all of it';};

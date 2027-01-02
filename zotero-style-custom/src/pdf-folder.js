@@ -12,7 +12,7 @@
 (function (root) {
   'use strict';
   const Drive = root.CustomStyleDriveFolder || require('./drive-folder.js');
-  const {parts, last} = Drive;
+  const {parts, last, sizeText} = Drive;
   const BASE = 'baseAttachmentPath', RELATIVE = 'saveRelativeAttachmentPath', AT_BASE = 'attachments:', REPLACES = 'dc:replaces', RELATED = 'dc:relation';
   const READER = 'style-custom-reader', RECORDS = 'zotelier-records', PDF = /\.pdf$/i;
   /* A new PDF is moved when Zotero has given it its paper and its name, and left where it is when it has had no paper for
@@ -29,7 +29,6 @@
   class Told extends Error {}
   const fold = text => String(text).normalize('NFC').toLowerCase();
   const bytesOf = text => new TextEncoder().encode(text).length;
-  const sizeText = bytes => bytes >= 2 ** 30 ? (bytes / 2 ** 30).toFixed(1) + ' GB' : Math.max(1, Math.round(bytes / 2 ** 20)) + ' MB';
   // The path after the base directory, or null for a path of its own.
   const fromBase = path => String(path).startsWith(AT_BASE) ? String(path).slice(AT_BASE.length) : null;
 
@@ -262,13 +261,14 @@
     }
     const replaced = item => { try { return (item.getRelationsByPredicate?.(REPLACES) || []).map(keyIn).filter(Boolean); } catch (_) { return []; } };
     /* The PDFs whose place an attachment took. Zotero's own way back from a linked file to a stored one makes a new
-       attachment, too, with the same names of those before it: then it is the linked one beside it that it comes from. */
+       attachment, too, with the same names of those before it: then it is the linked one beside it that it comes from. It
+       erases that one and does not name it: what was read of it goes under a name that both have (`first`). */
     function origins(item) {
       const keys = item.isPDFAttachment?.() ? replaced(item) : [];
       if (!keys.length) return [];
       if (item.isLinkedFileAttachment?.()) return keys.map(key => before(item.libraryID, key)).filter(Boolean);
       const beside = itemOf(item.parentItemID)?.getAttachments?.() || [];
-      return beside.map(itemOf).filter(one => one && one.id !== item.id && one.isLinkedFileAttachment?.() && replaced(one).some(key => keys.includes(key))).map(({id, key, libraryID}) => ({id, key, libraryID}));
+      return beside.map(itemOf).filter(one => one && one.id !== item.id && one.isLinkedFileAttachment?.()).map(one => ({id: one.id, key: one.key, libraryID: one.libraryID, first: replaced(one).find(key => keys.includes(key))})).filter(one => one.first);
     }
     // {from, to: the number of the new one}, until it is done.
     const pairs = [], noted = (from, to) => { if (!pairs.some(pair => pair.to === to && pair.from.key === from.key)) pairs.push({from, to}); };
@@ -479,7 +479,7 @@
       },
       // Before the setting is turned on: whether it can work here, and Zotero's base directory for it.
       prepare: () => alone(ready),
-      summary,
+      summary, isOpen,
       // For the setting while it is off: what another computer has put into the drive does not open here before.
       async notice() {
         if (setting('syncPlace') !== 'folder' || on() || base()) return '';

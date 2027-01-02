@@ -63,6 +63,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     this.windows = new Map(); this.columns = []; this.observers = [];
     this.queue = Promise.resolve(); this.writeQueue = Promise.resolve();
     this.cache = { schema: 1, items: {} }; this.active = false; this.dirty = false;
+    // How often papers were added, changed or taken away since the start (figuresMark).
+    this.itemsChanged = 0;
     // The clock for what is not to end with a window, whose own timers are gone when it closes: the plugin's, which Zotero gives a plugin's scope.
     this.clock = typeof globalThis.setTimeout === 'function' ? globalThis : null;
     // Characters in one save before the lists that can be fetched again give way (makeRoom).
@@ -127,12 +129,18 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     // The folder another app carries between the reader's computers, Google Drive's first (the settings' 동기화).
     const DriveFolder=typeof CustomStyleDriveFolder!=="undefined"?CustomStyleDriveFolder:require("./drive-folder.js");
     this.drive=DriveFolder.create({Zotero:this.Z,runtime:this});
-    // Reading and AI records of the reader's other computers, by way of Zotero's WebDAV server or of that folder. Off until it is turned on.
+    // Their Google Drive itself, over the network and with an app of their own. Nobody is asked anything before they sign in.
+    const GoogleDrive=typeof CustomStyleGoogleDrive!=="undefined"?CustomStyleGoogleDrive:require("./google-drive.js");
+    this.google=GoogleDrive.create({Zotero:this.Z,runtime:this});
+    // Reading and AI records of the reader's other computers, by way of Zotero's WebDAV server, of that folder or of that Drive. Off until it is turned on.
     const RecordSync=typeof CustomStyleRecordSync!=="undefined"?CustomStyleRecordSync:require("./record-sync.js");
     this.recordSync=RecordSync.create({Zotero:this.Z,runtime:this});
     // PDFs in that folder, with Zotero linking to them. Off until it is turned on.
     const PDFFolder=typeof CustomStylePDFFolder!=="undefined"?CustomStylePDFFolder:require("./pdf-folder.js");
     this.pdfs=PDFFolder.create({Zotero:this.Z,runtime:this});
+    // PDFs in that Drive as well, with Zotero keeping its own. Off until it is turned on.
+    const GooglePDFs=typeof CustomStyleGooglePDFs!=="undefined"?CustomStyleGooglePDFs:require("./google-pdfs.js");
+    this.googlePDFs=GooglePDFs.create({Zotero:this.Z,runtime:this});
     // Listening, a summary, a chat and a translation inside the reader. Idle until a reader opens the panel.
     const ReaderAssist=typeof CustomStyleReaderAssist!=="undefined"?CustomStyleReaderAssist:require("./reader-assist.js");
     this.readerAssist=ReaderAssist.create({Zotero:this.Z,runtime:this});
@@ -243,6 +251,9 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       case 'webdavStatus':return this.webdavSummary();
       case 'syncStatus':return this.recordSyncSummary();
       case 'pdfStatus':return this.pdfs.summary();
+      case 'googleStatus':return this.googleSummary();
+      case 'googlePDFStatus':return this.googlePDFs.summary();
+      case 'googleGuide':return '';
       default:return this.journalFigureSummary();
     }
     if(key==='aiServer')return this.aiServer();
@@ -258,6 +269,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   async setSetting(key,value,{apply=true}={}) {
     this.settingsTools.validate(key,value);
     if(key==='driveFolder'){value=value.trim();await this.drive.check(value);}
+    // Copied from a page, these come with a space or a line's end at times.
+    if(key==='googleClientId'||key==='googleClientSecret')value=value.trim();
     // Not turned on where it could not work: the row says why.
     if(key==='drivePDFs'&&value)await this.pdfs.prepare();
     // Anything remembered from a preference is dropped the moment one is set.
@@ -316,6 +329,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   async settingNotice(key) {
     if(key==='driveFolder')return this.driveFolderNotice();
     if(key==='drivePDFs')return this.pdfs.notice();
+    if(key==='googlePDFs')return this.googlePDFs.notice();
     if(key!=='bridgeSetupStatus'&&key!=='aiLocalModel')return '';
     let info=null;try{info=await this.assist?.bridgeInfo?.()||null;}catch(error){info=null;}
     if(!info||(key==='aiLocalModel'?info.lists:!info.outdated))return '';
@@ -329,6 +343,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     else{let command='';try{command=this.assist?.installCommand?.()||'';}catch(error){command='';}how=t('플러그인 폴더에서 다시 실행하세요: {0}').replace('{0}',command||'bridge/install.sh');}
     return [head,here,how].filter(Boolean).join(' ');
   }
+  // How a thing that has a line in the settings stands, in one word for the rows that depend on it (spec.when).
+  settingWord(key) { return key==='googleStatus'?this.google.stage():''; }
   // The folder for the records and the PDFs: what is the matter with it, and for an empty field the one that was found.
   async driveFolderNotice() {
     if(this.getSetting('syncPlace')!=='folder'||await this.drive.home({again:true}))return '';
@@ -354,7 +370,10 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   }
   async applySettings(keys=[]) {
     if(!this.active||this.stopping)return;
-    if(['syncRecords','syncPlace','driveFolder'].some(key=>keys.includes(key)))this.recordSync.apply();
+    const google=['syncPlace','googleClientId','googleClientSecret'].some(key=>keys.includes(key));
+    if(google)this.google.apply();
+    if(google||keys.includes('syncRecords')||keys.includes('driveFolder'))this.recordSync.apply();
+    if(google||keys.includes('googlePDFs'))this.applyGooglePDFs();
     this.syncFeatureColumns();
     // A column's minimum is fixed when it is registered, so a new floor registers each again.
     if(keys.includes('columnMinWidth'))this.relabelColumns();
@@ -393,6 +412,11 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     if(action==='movePDFs')return this.pdfs.move(options);
     if(action==='fixPDFPaths')return this.pdfs.fix(options);
     if(action==='fileSyncSettings')return this.openFileSyncSettings();
+    if(action==='googleConnect')return this.google.connect();
+    if(action==='googleDisconnect')return this.google.disconnect();
+    if(action==='googleAppPage')return this.google.openPage('app');
+    if(action==='googleAPIPage')return this.google.openPage('api');
+    if(action==='googleHelpPage')return this.google.openPage('more');
     if(CustomStyleRuntime.BRIDGE_ACTIONS.includes(action))return this.runBridgeAction(action,options);
     const win=this.Z.getMainWindow?.();if(!win)throw new Error('Zotero 문헌 창을 열어 주세요.');
     const selected=this.selected(win);
@@ -442,37 +466,60 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     if(!page||typeof this.Z.Utilities?.Internal?.openPreferences!=='function')throw new Error('Zotero의 설정을 열지 못했습니다. Zotero 설정에서 ‘파일 동기화’를 찾아 여세요.');
     this.Z.Utilities.Internal.openPreferences(page,{scrollTo:'#storage-settings'});
   }
+  // How it stands with Google (google-drive.js), after the login that was kept has been looked for.
+  async googleSummary() {
+    if(this.getSetting('syncPlace')!=='google')return '';
+    await this.google.remember();
+    return this.google.summary();
+  }
+  applyGooglePDFs() { this.googlePDFs.apply().catch(error=>this.Z.logError?.(error)); }
+  // google-drive.js: somebody has signed in or out, or the Drive API was turned on. What has waited for that goes on.
+  googleChanged() {
+    if(!this.active||this.stopping||this.getSetting('syncPlace')!=='google')return;
+    this.recordSync.apply();
+    this.recordSync.run().catch(error=>this.Z.logError?.(error));
+    this.applyGooglePDFs();
+  }
   /* How the records of the reader's computers stand (record-sync.js), in words for the settings: what is under way, or what
      stopped the last run and what to do about it, then when all was last in step and what there is of the other computers. */
   recordSyncSummary() {
-    const {on,folder,step,working,why,code,at,left,others}=this.recordSync.status(),say=(text,...values)=>values.reduce((line,value,i)=>line.replace('{'+i+'}',value),this.t(text));
+    const {on,where,step,working,why,code,at,left,others}=this.recordSync.status(),say=(text,...values)=>values.reduce((line,value,i)=>line.replace('{'+i+'}',value),this.t(text));
     if(!on)return this.t('꺼져 있습니다.');
     if(working)return step?.reading?say('받는 중 {0}/{1}',step.reading,step.of):step?.sending?say('올리는 중 {0}/{1}',step.sending,step.of):this.t('동기화하는 중…');
-    const when=time=>{const date=this.localStamp(typeof time==='number'&&time?new Date(time).toISOString():time);return date?this.formatStamp(date):'';};
-    const stopped={
+    const stopped=where==='google'?{
+      google:'구글 드라이브에 연결되어 있지 않아 동기화하지 못했습니다. 위의 ‘구글 드라이브 연결’을 확인하세요.',
+      offline:'인터넷에 연결되어 있지 않습니다. 연결되면 다시 동기화합니다.',
+      full:'구글 드라이브에 남은 공간이 없습니다. 공간을 비우면 다시 동기화합니다.',
+      server:code?'구글 드라이브가 요청을 받지 않았습니다(HTTP {0}). 나중에 다시 시도합니다.':'구글 드라이브가 답하지 않았습니다. 나중에 다시 시도합니다.',
+      disk:'이 컴퓨터에 파일을 저장하지 못했습니다. 디스크의 남은 공간과 Zotero 데이터 폴더를 확인하세요.'
+    }[why]:{
       ...this.WEBDAV_NEEDS,
       folder:'드라이브 폴더가 지금 없습니다. 드라이브 앱이 켜져 있는지 확인하거나 ‘드라이브 폴더’에서 직접 고르세요. 폴더가 보이면 다시 동기화합니다.',
       place:'드라이브 폴더의 파일을 읽거나 쓰지 못했습니다. 드라이브 앱의 상태와 남은 공간을 확인하세요. 나중에 다시 시도합니다.',
       login:'WebDAV 서버가 로그인을 받지 않았습니다. Zotero 설정의 ‘파일 동기화’에서 사용자 이름과 비밀번호를 확인하세요.',
       offline:'인터넷에 연결되어 있지 않습니다. 연결되면 다시 동기화합니다.',
       full:'WebDAV 서버에 남은 공간이 없습니다. 공간을 비우면 다시 동기화합니다.',
+      server:code?'WebDAV 서버가 요청을 받지 않았습니다(HTTP {0}). 나중에 다시 시도합니다.':'WebDAV 서버가 답하지 않았습니다. 나중에 다시 시도합니다.',
       disk:'이 컴퓨터에 파일을 저장하지 못했습니다. 디스크의 남은 공간과 Zotero 데이터 폴더를 확인하세요.'
     }[why];
     const lines=[];
-    if(why)lines.push(stopped?this.t(stopped):why==='server'&&code?say('WebDAV 서버가 요청을 받지 않았습니다(HTTP {0}). 나중에 다시 시도합니다.',code):this.t(why==='server'?'WebDAV 서버가 답하지 않았습니다. 나중에 다시 시도합니다.':'동기화하는 중에 오류가 났습니다. 나중에 다시 시도합니다.'));
-    if(at)lines.push(say('마지막 동기화: {0}',when(at)));else if(!why)lines.push(this.t('Zotero를 켠 뒤 아직 동기화하지 않았습니다. 곧 시작합니다.'));
+    if(why)lines.push(say(stopped||'동기화하는 중에 오류가 났습니다. 나중에 다시 시도합니다.',code));
+    if(at)lines.push(say('마지막 동기화: {0}',this.stampText(at)));else if(!why)lines.push(this.t('Zotero를 켠 뒤 아직 동기화하지 않았습니다. 곧 시작합니다.'));
     if(left)lines.push(say('{0}개 파일은 다음에 다시 시도합니다.',left));
-    if(others.n)lines.push(say('함께 쓰는 다른 컴퓨터: {0}대 (마지막 기록 {1})',others.n,when(others.at)||'—'));
-    else if(at)lines.push(this.t(folder?'아직 다른 컴퓨터의 기록이 없습니다. 다른 컴퓨터에서도 같은 드라이브 폴더를 고르고 이 설정을 켜세요.':'아직 다른 컴퓨터의 기록이 없습니다. 다른 컴퓨터에서도 이 설정을 켜세요.'));
+    if(others.n)lines.push(say('함께 쓰는 다른 컴퓨터: {0}대 (마지막 기록 {1})',others.n,this.stampText(others.at)||'—'));
+    else if(at)lines.push(this.t(where==='folder'?'아직 다른 컴퓨터의 기록이 없습니다. 다른 컴퓨터에서도 같은 드라이브 폴더를 고르고 이 설정을 켜세요.':where==='google'?'아직 다른 컴퓨터의 기록이 없습니다. 다른 컴퓨터에서도 같은 Client ID로 연결하고 이 설정을 켜세요.':'아직 다른 컴퓨터의 기록이 없습니다. 다른 컴퓨터에서도 이 설정을 켜세요.'));
     return lines.join(' · ');
   }
-  // 지금 동기화. `progress` is the pane's line under the button; a run that did not go through is its error, in the same words.
+  /* 지금 동기화: the records, and the PDFs in the Google Drive, whose own line in the settings says how they stand. `progress`
+     is the pane's line under the button; a run that did not go through is its error, in the same words. */
   async syncRecordsNow({progress=null}={}) {
-    if(!this.recordSync.status().on)throw new Error('‘다른 컴퓨터와 기록 동기화’를 먼저 켜세요.');
-    const clock=this.clock,tick=progress&&typeof clock?.setInterval==='function'?clock.setInterval(()=>progress(this.recordSyncSummary()),500):null;
-    try{await this.recordSync.run();}finally{if(tick!==null)clock.clearInterval(tick);}
-    const line=this.recordSyncSummary();
-    if(this.recordSync.status().why)throw new Error(line);
+    const pdfs=this.getSetting('syncPlace')==='google'&&this.getSetting('googlePDFs')!=='off',on=this.recordSync.status().on;
+    if(!on&&!pdfs)throw new Error('‘다른 컴퓨터와 기록 동기화’를 먼저 켜세요.');
+    const sending=pdfs?this.googlePDFs.run():null,summary=()=>on?this.recordSyncSummary():this.googlePDFs.summary();
+    const clock=this.clock,tick=progress&&typeof clock?.setInterval==='function'?clock.setInterval(()=>progress(summary()),500):null;
+    try{await (on?this.recordSync.run():sending);}finally{if(tick!==null)clock.clearInterval(tick);}
+    const line=summary();
+    if(on?this.recordSync.status().why:this.googlePDFs.wrong())throw new Error(line);
     return line;
   }
   /* The system Zotero runs on: 'windows', 'mac', 'linux' or ''. Settings rows marked platform: [...] show only there
@@ -965,6 +1012,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     const time = Date.parse(utc);
     return Number.isFinite(time) ? new Date(time) : null;
   }
+  // The same of a time, as a number or as it is stored. '' for none.
+  stampText(time) { const date = this.localStamp(typeof time === 'number' && time ? new Date(time).toISOString() : time); return date ? this.formatStamp(date) : ''; }
   formatStamp(date) {
     const two = n => String(n).padStart(2, '0');
     return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}`;
@@ -1084,7 +1133,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
          paint has the same count and the same date, so the strip's memo is
          also dropped here, for the paper whose annotation changed -- during a
          sync too. A deletion may leave nothing to look up; then all of it. */
-      if(type==='item'&&event!=='redraw'&&event!=='select')this.invalidateHeldRows();
+      if(type==='item'&&event!=='redraw'&&event!=='select'){this.invalidateHeldRows();this.itemsChanged++;}
       if(type==='item'&&this.annotationMemo?.size){
         for(const id of ids||[]){
           const changed=this.Z.Items?.get?.(id);
@@ -1098,7 +1147,8 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       if(type==='item'&&(event==='modify'||event==='add'))for(const id of ids||[]){try{this.mirrorMemoNote(id);}catch(error){this.Z.logError?.(error);}}
       if(type==='item'&&event==='modify')for(const id of ids||[]){try{const changed=this.Z.Items?.get?.(id);if(changed)this.forgetIfIdentityChanged(changed);}catch(error){this.Z.logError?.(error);}}
       // A PDF that was added here, or one in the drive that the sync has brought.
-      if(type==='item'&&event==='add')try{this.pdfs.arrived(ids);}catch(error){this.Z.logError?.(error);}
+      if(type==='item'&&event==='add')for(const pdfs of [this.pdfs,this.googlePDFs])try{pdfs.arrived(ids);}catch(error){this.Z.logError?.(error);}
+      if(type==='file'&&['open','download'].includes(event))try{this.googlePDFs[event==='open'?'opened':'arrived'](ids);}catch(error){this.Z.logError?.(error);}
       // Another library tab in front (Zotero 11): what the plugin puts on a list goes with it.
       if(type==='tab')for(const [win,state] of [...this.windows])try{this.followLibrary(win,state);}catch(error){this.Z.logError?.(error);}
       /* A sync rewrites every item it touches. Answering each one queues a
@@ -1118,12 +1168,13 @@ var CustomStyleRuntime = class CustomStyleRuntime {
          every descendant), so the whole memo goes rather than guessing which
          papers it touched. */
       if((type==='collection'||type==='collection-item')&&this.collectionMemo?.size)this.collectionMemo.clear();
-    }},["item","tab","collection","collection-item"],"style-custom-citations");
+    }},["item","tab","collection","collection-item","file"],"style-custom-citations");
     this.Z.debug("Zotelier " + version + " ready");
     // Off the start path: a library sweep must not delay a window opening.
     this.scheduleFlush(60000);
     this.recordSync.start();
     this.pdfs.start();
+    this.googlePDFs.start();
     Promise.resolve().then(() => this.pruneDeletedItems()).catch(error => this.Z.logError(error));
     Promise.resolve().then(() => this.brightenStatusTagColors()).catch(error => this.Z.logError(error));
   }
@@ -1171,8 +1222,9 @@ var CustomStyleRuntime = class CustomStyleRuntime {
   }
   /* A PDF has another attachment in Zotero from now on (pdf-folder.js), with a number and a key of its own. What the store
      has for the one before goes over: the reading of its pages, which stays under the key it began with on every computer
-     (record-sync.js), the saved tab groups it is in, and what undoing a merge brings back. `from` is {id, key, libraryID};
-     its number is 0 where it is not in the library any more. */
+     (record-sync.js), the saved tab groups it is in, and what undoing a merge brings back. `from` is {id, key, libraryID, first};
+     its number is 0 where it is not in the library any more, and `first` is the key that the new attachment knows the PDF by
+     where that is not the key of the one before. */
   fileReplaced(from, to) {
     const old = String(from.id), now = String(to.id), time = value => Date.parse(value || '') || 0;
     let changed = false;
@@ -1182,7 +1234,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       // It may have been read under its new number before this.
       const since = files[now], [last, first] = time(since?.lastRead) > time(was.lastRead) ? [since, was] : [was, since], pageTimes = {...was.pageTimes};
       for (const [page, seconds] of Object.entries(since?.pageTimes || {})) pageTimes[page] = (Number(pageTimes[page]) || 0) + (Number(seconds) || 0);
-      files[now] = {...first, ...last, pageTimes, key: was.key || from.key};
+      files[now] = {...first, ...last, pageTimes, key: was.key || from.first || from.key};
       delete files[old]; changed = true;
     };
     const pointTo = holder => { if (from.id && String(holder?.readingAttachmentID) === old) { holder.readingAttachmentID = to.id; changed = true; } };
@@ -1230,9 +1282,10 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       for (const state of states) if (!runtime.stopping) state.workbench?.refreshTotals?.();
     })(), () => this.pause(0)).catch(error => this.Z.logError(error));
   }
-  // journal: what the table has for the paper's journal, from a caller that has looked it up.
-  metrics(item, journal = this.journals.lookupDetail ? this.journals.lookupDetail(item) : {record: this.journals.lookup(item), successor: null}) {
-    const old = this.entry(item);
+  /* journal: what the table has for the paper's journal, from a caller that has looked it up. old: the paper's row in the
+     store, or a copy of it from one that only looks (figuresOf): of what is put in there nothing is kept. */
+  metrics(item, journal = this.journals.lookupDetail ? this.journals.lookupDetail(item) : {record: this.journals.lookup(item), successor: null}, old = this.entry(item)) {
+    const learnt = () => { if (this.cache.items[this.identity(item)] === old) this.quietDirty(); };
     const liveAPI = this.Z.ZoteroStyle?.api;
     const userLibrary = item.libraryID === this.Z.Libraries.userLibraryID;
     const legacy = this.legacy && typeof this.legacy === "object" ? this.legacy : {};
@@ -1250,13 +1303,13 @@ var CustomStyleRuntime = class CustomStyleRuntime {
         && String(item.getField("extra")||"").split(/\r?\n/).includes(old.citationExtra.line)) {
       live.citations=null;live.citationSource=null;
     }
-    if (!old.legacyCitationIdentity) { old.legacyCitationIdentity=cached.citationKey||citationKey; this.quietDirty(); }
+    if (!old.legacyCitationIdentity) { old.legacyCitationIdentity=cached.citationKey||citationKey; learnt(); }
     // Adding a previously absent author is enrichment, not a conflicting paper
     // identity. Keep opaque legacy counts while the stricter title lookup runs.
     if (old.legacyCitationIdentity !== citationKey) try {
       const previous=JSON.parse(old.legacyCitationIdentity), current=JSON.parse(citationKey);
       if(previous.length===6 && !previous[0] && !previous[5] && current[5] && previous.slice(0,5).every((v,i)=>v===current[i])) {
-        old.legacyCitationIdentity=citationKey;this.quietDirty();
+        old.legacyCitationIdentity=citationKey;learnt();
       }
     } catch(_) {}
     const changedCitation = cached.citationKey && cached.citationKey !== citationKey;
@@ -1314,7 +1367,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     const own = number(old.seconds) ? old.seconds : 0;
     const prior = number(cached.seconds) ? cached.seconds : 0;
     merged.seconds = Math.max(own, prior, number(live.seconds) ? live.seconds : 0);
-    if (!this.constructor.sameFlat(cached, merged)) { old.metrics = merged; this.quietDirty(); }
+    if (!this.constructor.sameFlat(cached, merged)) { old.metrics = merged; learnt(); }
     return merged;
   }
   /* One computation of a row's state per repaint, not one per column.
@@ -1579,7 +1632,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
 
   // A stored file of a library whose files are synced: Zotero downloads it when it is opened.
   awaitsDownload(attachment) {
-    try { return !!attachment?.isStoredFileAttachment?.() && !!this.Z.Sync?.Storage?.Local?.getEnabledForLibrary?.(attachment.libraryID); }
+    try { return !!attachment?.isStoredFileAttachment?.() && (!!this.Z.Sync?.Storage?.Local?.getEnabledForLibrary?.(attachment.libraryID) || this.googlePDFs.has(attachment)); }
     catch (_) { return false; }
   }
 
@@ -3905,6 +3958,58 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     const shown = mean => { const value = this.journalTools2.standIn(mean); return value === null ? null : {value, name: mean.name || '', checkedAt: mean.checkedAt || ''}; };
     return shown(found) || (table && table.openAlexID !== found.openAlexID ? shown(table) : null);
   }
+  /* What the columns IF, citations and corresponding author show for a paper, for whatever shows it elsewhere (record-sync.js):
+       c, at   how often it is cited, and the day of that count. One without a day is of unknown age, and the older plugin's,
+               which the list shows with "~", has old: 1
+       f       [the impact factor, its year or null, '']. With '~' it is OpenAlex's mean, with a journal's name it is that one's
+       a       [who answers for it, institution, country, how many others do, 1], with 0 for one who is only taken for it
+     What was asked for in vain is null, and so is the impact factor of what has none. What has not been asked for yet is left
+     out. `means` takes in OpenAlex's mean for a journal the table has no impact factor of, {journal (cacheKey): [the mean, the
+     day it was asked for]}. Nothing is written for any of it: a paper the list has not shown has no row in the store. */
+  figuresOf(item, means = {}) {
+    const identity = this.identity(item), row = this.cache.items[identity] || {}, work = this.paperWorks()[identity], line = {};
+    const journal = this.journals.lookupDetail?.(item), record = this.journalRecord(item), key = this.journalTools2.cacheKey(record), metrics = this.metrics(item, journal, {...row});
+    const day = at => /\d{4}-\d\d-\d\d/.exec(String(at || ''))?.[0] || '';
+    const asked = !!work && (work.doi || '') === (this.discoverTools.bareDOI(this.bibliographyRecord(item).DOI) || ''), tried = row.citationAttempt;
+    let at = '';
+    // A count that the plugin wrote into Extra on another computer has its day beside it there.
+    if (metrics.citations != null) { line.c = metrics.citations; at = day(metrics.citationCheckedAt) || day(metrics.citationSource); if (metrics.citationLegacy) line.old = 1; }
+    else {
+      at = [asked && work.checkedAt, tried?.identity === metrics.citationKey && ['not-found', 'unsupported'].includes(tried.status) && tried.checkedAt].map(day).sort().pop();
+      if (at) line.c = null;
+    }
+    if (at) line.at = at;
+    const mean = journal?.record ? null : this.impactEstimate(item, journal);
+    if (mean?.checkedAt && key !== 'name:') means[key] ??= [mean.value, day(mean.checkedAt)];
+    if (metrics.impactFactor != null) line.f = [metrics.impactFactor, metrics.impactYear ?? null, metrics.impactSuccessor || ''];
+    else if (mean) line.f = [mean.value, null, '~'];
+    else if (!record.name || journal?.predates || this.journalCache()[key] || this.tableMean(record, journal)) line.f = null;
+    const where = this.affiliationOf(item), who = where && (where.corresponding || where.first);
+    if (who) line.a = [who.name, who.institution, who.country, where.extraCorresponding, where.correspondingKnown ? 1 : 0];
+    else if (asked) line.a = null;
+    return line;
+  }
+  // Zotero reads the papers of a library when it is first opened, or synced.
+  isRead(library) { return typeof library.getDataLoaded !== 'function' || !!library.getDataLoaded('item'); }
+  /* The same for every paper in the reader's library and groups: {items: {its name, as nameOf(item) gives it: figuresOf},
+     means, unread: the libraries that Zotero has not read yet}. `turn` gives Zotero its turns. */
+  async figuresShown({nameOf, turn = async () => {}}) {
+    const items = {}, means = {}, unread = [];
+    let failed = null;
+    for (const library of this.Z.Libraries.getAll()) {
+      if (library.libraryType === 'feed') continue;
+      if (!this.isRead(library)) { unread.push(library.libraryID); continue; }
+      for (const item of await this.libraryItems(library.libraryID)) {
+        await turn();
+        // One that cannot be worked out is left out, and the others are there all the same.
+        try { const name = this.isRegular(item) && nameOf(item); if (name) items[name] = this.figuresOf(item, means); } catch (error) { failed ||= error; }
+      }
+    }
+    if (failed) this.Z.logError?.(failed);
+    return {items, means, unread};
+  }
+  // Another one whenever that may be different: something was written here, a paper was changed, or a library was read or is there no more.
+  figuresMark() { return [this.stateGeneration || 0, this.itemsChanged, ...this.Z.Libraries.getAll().filter(library => library.libraryType !== 'feed').map(library => (this.isRead(library) ? '' : '-') + library.libraryID)].join(); }
   /* A journal's impact factor by its name and ISSN, for what is not a paper of the library: a new paper of a followed
      author, a journal in the list of all of them. null where none is known, where the name is two journals', and for a
      journal that has another name now: the figure is its successor's. With `estimate`, what the IF column would have
@@ -9695,6 +9800,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     this.attachColumnFit(win,state);
     this.followLibrary(win,state);
     state.readerCleanup=this.readerTools.attach(win);
+    this.googlePDFs.attach(win);
     for(const tab of this.readerTools.tabs(win))if(tab.itemID)this.tabItems.set(tab.id,tab.itemID);
     state.workbench=this.Workbench.attach(win,{runtime:this,library:this.Library.create({Zotero:this.Z,runtime:this,window:win}),reader:this.readerTools,model:this.workspaceTools,assist:this.assist});
     this.tellRecovery(win);
@@ -9843,6 +9949,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
     cleanup(()=>state.workbench?.destroy({leaving}));cleanup(()=>state.readerCleanup?.());
     cleanup(()=>state.itemPaneObserver?.disconnect());
     cleanup(()=>state.rollCleanup?.());cleanup(()=>state.cellsCleanup?.());cleanup(()=>this.leaveLibrary(win,state));
+    cleanup(()=>this.googlePDFs.detach(win));
     for(const row of win.document.querySelectorAll(`${this.constructor.ITEM_PANE} .meta-row[style*="min-height"]`))cleanup(()=>row.style.removeProperty('min-height'));
     for(const node of state.titleNodes||[])cleanup(()=>node.remove());
     for(const[cell,position]of state.titlePositions||[])cleanup(()=>{if(cell.style.position==='relative'){if(position)cell.style.position=position;else cell.style.removeProperty('position');}});
@@ -9872,6 +9979,7 @@ var CustomStyleRuntime = class CustomStyleRuntime {
       await Promise.all([...this.windows.keys()].map(win=>attempt(()=>this.removeWindow(win,{leaving:keepColumns}))));
       await attempt(()=>citationJob?.promise);await attempt(()=>this.bulkCitationPromise);
       await attempt(()=>this.metadataQueue);await attempt(()=>this.activityQueue);
+      await attempt(()=>this.google.stop());await attempt(()=>this.googlePDFs.stop());
       await attempt(()=>this.pdfs.stop());
       // The windows' clocks have written their last seconds; what it notes of them goes with the last save.
       await attempt(()=>this.recordSync.stop());

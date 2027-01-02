@@ -1,12 +1,14 @@
 /* Keeps the reading time and the AI records of several computers together, through the WebDAV server Zotero keeps the
-   reader's files on, or through a folder that another app carries between them (syncPlace; drive-folder.js). What the
-   records come to together is decided in record-merge.js; this carries them.
+   reader's files on, through a folder that another app carries between them (drive-folder.js), or through the reader's
+   Google Drive itself (google-drive.js), as syncPlace has it. What the records come to together is decided in
+   record-merge.js; this carries them.
 
    Off until it is turned on, on each computer (syncRecords). Then there are, in the server's `zotero` folder beside
-   Zotero's own files, or in `zotelier-records` in the folder:
-     zotelier-computers.json          which computers there are (on the server only)
-     zotelier-<computer>.json         what one of them has read, and which AI records it has sent
+   Zotero's own files, or in `zotelier-records` in the folder or in the Drive:
+     zotelier-computers.json          which computers there are (on the WebDAV server only)
+     zotelier-<computer>.json         what one of them has read, and which of the files below it has sent
      zotelier-<computer>-<PDF>.json   its AI records of one PDF
+     zotelier-<computer>-figures.json what its list shows of each paper: impact factor, citations, corresponding author
    A computer is twelve letters and figures drawn by chance. It writes its own files and the list, and never another's.
    Files that hold text go first, then what names them: whoever reads in between finds the earlier state. One that is
    missing, late or cut off is passed over, what was read of it before stands, and it is asked for again later. If it does
@@ -23,7 +25,7 @@
   const FOLDER = 'style-custom-sync', READER = 'style-custom-reader', INDEX = 'zotelier-computers.json', LOCAL = 'local.json', RECORDS = 'zotelier-records';
   const MINUTE = 60000, EVERY = 5 * MINUTE, HOUR = 60 * MINUTE, COMPUTERS = 60, MOST = 40 * 1024 * 1024, PAST = 400000, LATER = [429, 503];
   const isObject = value => !!value && typeof value === 'object' && !Array.isArray(value);
-  const headName = id => `zotelier-${id}.json`, paperName = (id, ref) => `zotelier-${id}-${ref}.json`;
+  const headName = id => `zotelier-${id}.json`, paperName = (id, ref) => `zotelier-${id}-${ref}.json`, figuresName = id => paperName(id, 'figures');
 
   // Why a run ended before its end, by a word the settings have a sentence for. Never an address, or what was sent.
   class Halt extends Error {
@@ -162,6 +164,54 @@
     };
   }
 
+  /* The reader's Google Drive as a server. What there is of a kind is asked for once in a run, when something of it is wanted,
+     and by that a file is read only when it is another one than the last time. Its name stands in the file's property `key`. */
+  function direct({google, now, stopped = () => false}) {
+    const line = google.line(stopped), lists = new Map(), made = new Map(), marks = new Map(), JSON_FILE = {type: 'application/json'}, SOON = 10 * MINUTE;
+    const WHY = {stopped: 'stopped', offline: 'offline', full: 'full', off: 'google', login: 'google', client: 'google', denied: 'google', api: 'google'};
+    const kindOf = name => /^zotelier-[a-z0-9]{12}\.json$/.test(name) ? 'head' : /^zotelier-[a-z0-9]{12}-figures\.json$/.test(name) ? 'figures' : 'paper';
+    async function ask(work) {
+      if (stopped()) throw new Halt('stopped');
+      try { return await work(); } catch (error) { throw error?.why && !(error instanceof Halt) ? new Halt(stopped() ? 'stopped' : WHY[error.why] || 'server', error.status) : error; }
+    }
+    async function look(kind) {
+      const found = new Map();
+      // Of two with one name, as there can be after a request of which no answer came, the one written last counts.
+      for (const file of await ask(() => line.list(kind))) { const other = found.get(file.key); if (!other || file.at > other.at || file.at === other.at && file.id > other.id) found.set(file.key, file); }
+      // What was written from here just now may not be in the list yet, or as it was before. One that has been there for longer and is not in it is in the bin.
+      for (const [name, file] of made) {
+        const other = found.get(name);
+        if (now() - file.since > SOON) made.delete(name); else if (kindOf(name) === kind && (other ? other.at < file.at : now() - file.first <= SOON)) found.set(name, file);
+      }
+      return found;
+    }
+    const there = kind => { if (!lists.has(kind)) lists.set(kind, look(kind)); return lists.get(kind); };
+    return {
+      async connect() { lists.clear(); await there('head'); },
+      computers: async () => [...(await there('head')).keys()].map(name => /^zotelier-([a-z0-9]{12})\.json$/.exec(name)?.[1]).filter(Boolean),
+      async get(name, {again = false} = {}) {
+        const file = (await there(kindOf(name))).get(name);
+        if (file && again && marks.get(name) === file.md5) return {is: 'same'};
+        marks.delete(name);
+        if (!file) return {is: 'none'};
+        if (file.size > MOST) return {is: 'bad'};
+        let bytes;
+        try { bytes = await ask(() => line.read(file.id, {size: file.size})); } catch (error) { if (error.status === 404) return {is: 'none'}; throw error; }
+        try { const text = new TextDecoder('utf-8').decode(bytes), value = JSON.parse(text); marks.set(name, file.md5); return {is: 'new', value, text}; } catch (_) { return {is: 'bad'}; }
+      },
+      async put(name, text) {
+        const kind = kindOf(name), files = await there(kind), old = files.get(name), body = new TextEncoder().encode(text), add = () => line.add(kind, {name, key: name, within: 'records'}, body, JSON_FILE);
+        marks.delete(name);
+        try {
+          const file = await ask(() => !old ? add() : line.replace(old.id, {}, body, JSON_FILE).catch(error => { if (error.why !== 'gone') throw error; return add(); }));
+          const last = made.get(name), since = now();
+          files.set(name, file); made.set(name, {...file, since, first: last?.id === file.id ? last.first : since});
+        } catch (error) { lists.delete(kind); throw error; } // It may be there all the same: the next one looks.
+      },
+      cancel() { line.cancel(); }
+    };
+  }
+
   function create({Zotero: Z, runtime, now = () => Date.now(), server = null}) {
     const io = () => runtime.io || (typeof IOUtils !== 'undefined' ? IOUtils : null), paths = () => runtime.paths || (typeof PathUtils !== 'undefined' ? PathUtils : null);
     // An error by its kind and its line in the plugin: its own words can hold an address.
@@ -174,8 +224,9 @@
     const quiet = (() => { try { return !!Z.Prefs?.get?.('extensions.style-custom.selfCheck', true); } catch (_) { return false; } })();
     let started = false, stopped = false, running = null, timer = null, due = 0, tries = 0;
     const active = () => started && !stopped;
-    // Where the computers meet, as the settings have it. Another folder is another place.
-    const place = () => { try { return runtime.getSetting('syncPlace') === 'folder' ? 'folder:' + (runtime.getSetting('driveFolder') || '') : 'webdav'; } catch (_) { return 'webdav'; } };
+    // Where the computers meet, as the settings have it: 'webdav', 'folder' or 'google'. Another folder, or another account, is another place.
+    const where = () => { try { const set = runtime.getSetting('syncPlace'); return ['folder', 'google'].includes(set) ? set : 'webdav'; } catch (_) { return 'webdav'; } };
+    const PLACES = {webdav: () => '', folder: () => runtime.getSetting('driveFolder') || '', google: () => runtime.google?.mark() || ''}, place = () => where() + ':' + PLACES[where()]();
     let remote = null, placed = '';
 
     /* ---- this computer ----
@@ -387,6 +438,50 @@
       return mine;
     });
 
+    /* ---- what the list shows of each paper ----
+       Its impact factor, how often it is cited and who answers for it (runtime.js, figuresOf), for whatever shows the same
+       papers elsewhere: asked for there on another day, they would be others. No other computer reads it, so it goes last,
+       and where it is not taken the rest has gone all the same: it is sent again after five minutes, and from then on after
+       twice as long each time, once a day at the least (`refused`). The papers are gone through when something was changed
+       since the last time, ten minutes after it at the soonest, when the reader asks for a run (`pressed`), and when the
+       server has not what was sent. `figures` is the tag of this computer's file there. */
+    let figures = '', looked = {at: -Infinity, mark: '', t: ''}, pressed = false, refused = {n: 0, until: 0};
+    const sorted = map => Object.fromEntries(Object.entries(map).sort(([a], [b]) => a < b ? -1 : 1));
+    async function sendFigures(sync) {
+      const mark = runtime.figuresMark?.(), name = figuresName(sync.id), turn = turns();
+      if (mark === undefined || !pressed && figures === looked.t && (mark === looked.mark || now() - looked.at < 10 * MINUTE)) return;
+      if (refused.until > now()) { status.left++; return; }
+      status.step = null;
+      let shown;
+      try { shown = await runtime.figuresShown({nameOf: item => refOf(item.libraryID, item.key), turn: async () => { await turn(); working(); }}); }
+      catch (error) { if (error instanceof Halt) throw error; log(error); return; }
+      const {items, means: journals, unread} = shown;
+      // Of a library that Zotero has not read since its start there is what was sent before.
+      if (unread.length) {
+        const last = await readLocal(name); working();
+        for (const [ref, line] of Object.entries(last?.items || {})) if (unread.includes(libraryOf(ref))) items[ref] = line;
+        for (const [key, mean] of Object.entries(last?.journals || {})) journals[key] ??= mean;
+      }
+      if (!figures && !Object.keys(items).length) return;
+      const all = {items: sorted(items), journals: sorted(journals)}; await turn();
+      const t = RM.hash(JSON.stringify(all)); await turn();
+      try {
+        // A file that was cut off or deleted there is missed by no other computer. When the reader asks, it is looked at.
+        const there = t !== figures ? null : pressed ? await remote.get(name, {again: true}) : {is: 'same'};
+        if (!there || there.is === 'none' || there.is === 'bad' || there.is === 'new' && there.value?.t !== t) {
+          const file = JSON.stringify({v: RM.VERSION, id: sync.id, t, at: new Date(now()).toISOString(), ...all});
+          await remote.put(name, file);
+          figures = t;
+          await writeLocal(name, file);
+        }
+      } catch (error) {
+        if (!(error instanceof Halt) || !['server', 'login', 'place', 'full'].includes(error.why)) throw error;
+        status.left++; pressed = false; refused = {n: refused.n + 1, until: now() + Math.min(24 * HOUR, EVERY * 2 ** refused.n)};
+        return;
+      }
+      looked = {at: now(), mark, t}; pressed = false; refused = {n: 0, until: 0};
+    }
+
     /* ---- what is known from the last time ----
        {computers, seen: {the reader's file: its time and size when it was last looked at}, have: {file kept here: its tag},
         sent: {PDF: tag of this computer's file, as the server has it}} */
@@ -416,9 +511,12 @@
     function goTo() {
       if (remote && placed === place()) return;
       placed = place();
-      const stopped = () => !active();
-      remote = server || (placed === 'webdav' ? webdav(Z, {stopped}) : shared({io, paths, stopped, find: async () => (await runtime.drive?.home({make: true}))?.path || null}));
-      index = null; sentHead = null; sentMark = ''; askedAt = checkedAt = 0;
+      const stopped = () => !active(), make = {
+        webdav: () => webdav(Z, {stopped}), google: () => direct({google: runtime.google, now, stopped}),
+        folder: () => shared({io, paths, stopped, find: async () => (await runtime.drive?.home({make: true}))?.path || null})
+      };
+      remote = server || make[where()]();
+      index = null; sentHead = null; sentMark = ''; askedAt = checkedAt = 0; refused = {n: 0, until: 0};
       late.clear(); again.clear();
       Object.assign(status, {at: 0, why: '', code: 0});
     }
@@ -464,7 +562,7 @@
 
     const join = () => ({id: drawn(12), born: Math.max(now(), ...[...heads.values()].map(head => head.born + 1)), n: 0, starts: [], compared: {}, inherited: {}, claims: {}, kept: {}, groups: {}});
     // What makes a head another one. Its number and its marks go with it and are no reason to send it, but for the last mark's sake (sendHead).
-    const bare = ({v, id, born, compared, rows, ai, lacks}) => ({v, id, born, compared, rows, ai, lacks});
+    const bare = ({v, id, born, compared, rows, ai, lacks, figures}) => ({v, id, born, compared, rows, ai, lacks, figures});
     /* This computer's own file is read before it is written. What the server has is what that file says, not what was
        sent: of a run that was cut short, or a server that was emptied, the rest is sent again. */
     async function checkOwn(sync) {
@@ -472,7 +570,7 @@
       if (answer.is === 'same') return sync;
       // What stands there under this computer's name is never written over unseen.
       if (answer.is === 'late') throw new Halt('place');
-      sentHead = was ? bare(was) : null; sentMark = was ? was.starts.at(-1) : '';
+      sentHead = was ? bare(was) : null; sentMark = was ? was.starts.at(-1) : ''; figures = was ? was.figures : '';
       // Sent after a start that this store does not know of, or after all that this store knows to have been sent.
       if (was && (was.n > sync.n || !sync.starts.some(one => one.id === was.starts.at(-1)))) return rename(sync, was, answer.text);
       if (!was && answer.is !== 'none') return sync;
@@ -489,7 +587,7 @@
       // Before the store has another name: from then on what is kept under the old one is another computer's.
       await writeLocal(headName(old), text); working();
       runtime.cache.sync = {...join(), starts, kept, groups, compared: {...compared, [old]: was.starts.at(-1)}, inherited, claims: {...claims, [old]: past(was.starts) || handOn({...atStart})}};
-      sentHead = null;
+      sentHead = null; figures = '';
       await saveStore();
       local.sent = {}; local.seen = {}; scanned = false;
       await saveLocal();
@@ -505,8 +603,8 @@
        this computer knows the file for its own whatever happens. */
     async function sendHead(sync, own = null) {
       const lacks = Object.fromEntries([...late].filter(([, one]) => one.n > 1).map(([name, one]) => [name, one.tag])), ai = {...local.sent};
-      if (!own && sentHead && RM.alike(ai, sentHead.ai) && RM.alike(lacks, sentHead.lacks)) return;
-      const rows = RM.contribution(own || ownRows(sync), RM.taken(sync, [...heads.values()], home), home), head = bare({v: RM.VERSION, id: sync.id, born: sync.born, compared: {...sync.compared}, rows, ai, lacks});
+      if (!own && sentHead && figures === sentHead.figures && RM.alike(ai, sentHead.ai) && RM.alike(lacks, sentHead.lacks)) return;
+      const rows = RM.contribution(own || ownRows(sync), RM.taken(sync, [...heads.values()], home), home), head = bare({v: RM.VERSION, id: sync.id, born: sync.born, compared: {...sync.compared}, rows, ai, lacks, figures});
       // By the last mark in it this computer knows the file for its own: a later one is sent long before that one is dropped here.
       const marks = sync.starts.map(one => one.id);
       if (RM.alike(head, sentHead) && marks.indexOf(sentMark) >= marks.length - RM.MARKS / 2) return;
@@ -621,7 +719,9 @@
     }
 
     async function sync() {
-      await remember(); working();
+      await remember();
+      if (where() === 'google') await runtime.google.remember();
+      working();
       learnNames();
       goTo();
       await remote.connect(); working();
@@ -642,6 +742,8 @@
       await writeIndex(mine.id);
       await readPapers(mine);
       await sendPapers(mine);
+      await sendHead(mine);
+      await sendFigures(mine);
       await sendHead(mine);
     }
     // The papers of these PDFs that are open take in what came; null for all that are open.
@@ -689,14 +791,21 @@
     // What is known from the last time is there at once; the server is asked when Zotero has settled.
     function begin(wait) {
       const mine = ledger();
-      started = true; tries = 0; scanned = false;
+      started = true; tries = 0; scanned = false; refused = {n: 0, until: 0};
       if (mine) mark(mine);
       remember().then(() => active() && reckon()).then(() => active() && tell(null)).catch(log);
       plan(wait);
     }
     function end() { started = false; cancelTimer(); try { remote?.cancel?.(); } catch (_) {} }
     // The computers meet somewhere else now: what is under way ends, and the first run there follows.
-    async function move() { end(); await running; if (on() && !started && !stopped) begin(1000); }
+    async function move() {
+      // Nothing that is said of the place before holds for this one.
+      const clear = () => Object.assign(status, {at: 0, why: '', code: 0, left: 0});
+      end(); clear();
+      await running;
+      clear();
+      if (on() && !started && !stopped) begin(1000);
+    }
 
     return {
       // A computer that was one of several goes on leaving its marks while this is off: its folder may be copied then, too.
@@ -708,7 +817,11 @@
       // A setting was changed. Turned off, the figures are this computer's own again, and nothing is sent or asked any more.
       apply() {
         if (stopped || quiet) return;
-        if (started && on()) { if (remote && placed !== place()) move().catch(log); return; }
+        if (started && on()) {
+          // What was wrong with the login to Google may be right now.
+          if (remote && placed !== place()) move().catch(log); else if (status.why === 'google') { tries = 0; plan(1000); }
+          return;
+        }
         if (started === on()) return;
         if (on()) begin(1000); else { end(); status.why = ''; reckon().catch(log); }
       },
@@ -727,7 +840,7 @@
         for (const one of [...mine.starts].reverse()) if ((size += JSON.stringify(one.was || 0).length) > PAST) delete one.was;
         runtime.dirty = true;
       },
-      run() { tries = 0; return run(); },
+      run() { tries = 0; pressed = true; refused = {n: 0, until: 0}; return run(); },
       // Whether this computer is one of several now.
       together: () => started && !stopped,
       // Papers were put together or taken apart here (`items`), or reading was taken in from the older plugin.
@@ -787,15 +900,15 @@
         return askedAt > (wanted.get(ref) || 0) - MINUTE && ![...heads].some(([id, {ai}]) => ai[ref] && local.have[paperName(id, ref)] !== ai[ref] && !late.has(paperName(id, ref)));
       },
 
-      /* For the settings: {on, folder: whether the computers meet in a folder, working, step, at: when all was last in step, why
-         and code: what stopped the last run, left: files that did not go, others: {n: how many other computers' figures are
-         here, at: when the last of them came up}}. */
-      status: () => ({on: on(), folder: place() !== 'webdav', working: !!running, step: status.step, at: status.at, why: status.why, code: status.code, left: status.left,
+      /* For the settings: {on, where: 'webdav', 'folder' or 'google', working, step, at: when all was last in step, why and code:
+         what stopped the last run, left: files that did not go, others: {n: how many other computers' figures are here, at: when
+         the last of them came up}}. */
+      status: () => ({on: on(), where: where(), working: !!running, step: status.step, at: status.at, why: status.why, code: status.code, left: status.left,
         others: {n: heads.size, at: [...heads.values()].map(head => head.at).sort().pop() || ''}})
     };
   }
 
-  const api = Object.freeze({create, webdav, shared, Halt, FOLDER, INDEX, RECORDS, headName, paperName});
+  const api = Object.freeze({create, webdav, shared, direct, Halt, FOLDER, INDEX, RECORDS, headName, paperName, figuresName});
   root.CustomStyleRecordSync = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(globalThis);

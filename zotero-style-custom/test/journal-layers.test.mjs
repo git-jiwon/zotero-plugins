@@ -115,12 +115,13 @@ test('the button that reveals the folder says it opens something, so the self-ch
   assert.equal(button.getAttribute('data-opens'), 'external');
   assert.equal(Schema.schema.settings.find(row => row.key === 'open-journal-folder').opens, 'external');
   // Only what opens a window claims the marker: Zotero's own page for its file
-  // syncing, the system's window for choosing the drive folder, this folder, and
-  // the AI bridge's installer and sign-in windows (Windows PowerShell; install.sh
-  // and Terminal on macOS). None of the rest may claim it and be skipped for free.
+  // syncing, the browser for Google's pages and for signing in there, the system's
+  // window for choosing the drive folder, this folder, and the AI bridge's installer
+  // and sign-in windows (Windows PowerShell; install.sh and Terminal on macOS). None
+  // of the rest may claim it and be skipped for free.
   const marked = [...document.querySelectorAll('[data-setting] button[data-opens]')].map(b => b.closest('[data-setting]').dataset.setting);
-  assert.deepEqual(marked, ['open-file-sync', 'driveFolder', 'open-journal-folder', 'bridge-setup', 'bridge-login-claude', 'bridge-login-codex', 'bridge-check', 'bridge-remove']);
-  for (const key of marked.slice(3)) assert.deepEqual(Schema.schema.settings.find(row => row.key === key).platform, ['windows', 'mac'], key + ' is a row of Windows and macOS');
+  assert.deepEqual(marked, ['open-file-sync', 'googleGuide', 'googleGuide', 'googleGuide', 'google-connect', 'driveFolder', 'open-journal-folder', 'bridge-setup', 'bridge-login-claude', 'bridge-login-codex', 'bridge-check', 'bridge-remove']);
+  for (const key of marked.filter(key => key.startsWith('bridge-'))) assert.deepEqual(Schema.schema.settings.find(row => row.key === key).platform, ['windows', 'mac'], key + ' is a row of Windows and macOS');
   pane.destroy();
   await f.runtime.stop();
 });
